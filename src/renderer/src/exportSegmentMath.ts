@@ -218,14 +218,22 @@ export function buildSegmentConcatFilters({ segments, videoStreamIndex, audioStr
 
 /** More clips than this at once would mean as many decoders open together. */
 const maxOneRunJoinClips = 8;
+/** Frames this close together keep a joined clip within a frame of its length, so texts stay on their clips. */
+const minOneRunJoinFps = 20;
+
+const parseFrameRate = (rate: string | undefined) => {
+  const [numerator, denominator] = (rate ?? '').split('/').map(Number);
+  return denominator ? numerator! / denominator : numerator ?? 0;
+};
 
 /**
  * Whether clips that are encoded anyway (text, speed or zoom) can be joined in one FFmpeg run and come out as they do
  * encoded one by one and then joined. Only the plain case: one picture and at most one sound, both from the recording, with
  * nothing that's written per clip. Resolves with that sound; undefined takes the clip-by-clip route, which handles the rest.
  */
-export function planOneRunJoin({ filePath, segments, copyFileStreams, allFilesMeta, outFormat, preserveMetadataOnMerge, customTagsByFile, paramsByStreamId }: {
+export function planOneRunJoin({ filePath, videoStream, segments, copyFileStreams, allFilesMeta, outFormat, preserveMetadataOnMerge, customTagsByFile, paramsByStreamId }: {
   filePath: string,
+  videoStream: { avg_frame_rate?: string | undefined, r_frame_rate?: string | undefined },
   segments: DefiniteSegmentBase[],
   copyFileStreams: CopyfileStreams,
   allFilesMeta: AllFilesMeta,
@@ -235,6 +243,10 @@ export function planOneRunJoin({ filePath, segments, copyFileStreams, allFilesMe
   paramsByStreamId: ParamsByStreamId,
 }) {
   if (segments.length < 2 || segments.length > maxOneRunJoinClips || preserveMetadataOnMerge) return undefined;
+  // Sparse frames (a low frame rate, or a screen recording that only writes a frame when something changes): each clip would
+  // take its length from its frames, so the joins and the texts would drift. Clip by clip fixes every clip's length.
+  const averageFps = parseFrameRate(videoStream.avg_frame_rate);
+  if (averageFps < minOneRunJoinFps || averageFps < parseFrameRate(videoStream.r_frame_rate) * 0.8) return undefined;
   if (outFormat !== 'mp4' && outFormat !== 'mov' && outFormat !== 'matroska') return undefined;
   const sources = copyFileStreams.filter(({ streamIds }) => streamIds.length > 0);
   const meta = allFilesMeta[filePath];

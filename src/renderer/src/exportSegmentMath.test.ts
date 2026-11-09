@@ -280,6 +280,7 @@ describe('planOneRunJoin', () => {
   const clips = [{ start: 1, end: 5 }, { start: 10, end: 14 }];
   const args = (over: Record<string, unknown> = {}) => ({
     filePath: 'a.mp4',
+    videoStream: { avg_frame_rate: '60/1', r_frame_rate: '60/1' },
     segments: clips,
     copyFileStreams: [{ path: 'a.mp4', streamIds: [0, 1] }],
     allFilesMeta: { 'a.mp4': { streams: allStreams, format: { duration: '120' }, chapters: [] } },
@@ -300,6 +301,11 @@ describe('planOneRunJoin', () => {
     expect(planOneRunJoin(args({ outFormat: 'matroska' }))).toBeDefined();
   });
 
+  it('takes an NTSC frame rate, and a recording a little under its rate', () => {
+    expect(planOneRunJoin(args({ videoStream: { avg_frame_rate: '60000/1001', r_frame_rate: '60000/1001' } }))).toBeDefined();
+    expect(planOneRunJoin(args({ videoStream: { avg_frame_rate: '58/1', r_frame_rate: '60/1' } }))).toBeDefined();
+  });
+
   it('keeps a track volume in the one run', () => {
     expect(planOneRunJoin(args({ paramsByStreamId: new Map([['a.mp4', new Map([[1, { audioGainDb: -6 }]])]]) }))).toBeDefined();
   });
@@ -314,6 +320,10 @@ describe('planOneRunJoin', () => {
     ['subtitles', { copyFileStreams: [{ path: 'a.mp4', streamIds: [0, 1, 2] }] }],
     ['an added file', { copyFileStreams: [{ path: 'a.mp4', streamIds: [0, 1] }, { path: 'b.m4a', streamIds: [0] }] }],
     ['a sound that ends before a clip does', { segments: [{ start: 1, end: 5 }, { start: 200, end: 204 }] }],
+    ['a recording of 5 frames a second', { videoStream: { avg_frame_rate: '5/1', r_frame_rate: '5/1' } }],
+    ['a screen recording with sparse frames', { videoStream: { avg_frame_rate: '12/1', r_frame_rate: '60/1' } }],
+    ['frames that come well below their rate', { videoStream: { avg_frame_rate: '30/1', r_frame_rate: '60/1' } }],
+    ['no known frame rate', { videoStream: {} }],
     ['custom tags', { customTagsByFile: { 'a.mp4': { title: 'x' } } }],
     ['a track tag', { paramsByStreamId: new Map([['a.mp4', new Map([[1, { tag: 'mp4a' }]])]]) }],
     ['a track disposition', { paramsByStreamId: new Map([['a.mp4', new Map([[1, { disposition: 'default' }]])]]) }],
