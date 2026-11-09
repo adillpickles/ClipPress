@@ -237,8 +237,9 @@ const parseFrameRate = (rate: string | undefined) => {
  * encoded one by one and then joined. Only the plain case: one picture and at most one sound, both from the recording, with
  * nothing that's written per clip. Resolves with that sound; undefined takes the clip-by-clip route, which handles the rest.
  */
-export function planOneRunJoin({ filePath, videoStream, segments, copyFileStreams, allFilesMeta, outFormat, preserveMetadataOnMerge, customTagsByFile, paramsByStreamId }: {
+export function planOneRunJoin({ filePath, videoStream, outputPlaybackRate, segments, copyFileStreams, allFilesMeta, outFormat, preserveMetadataOnMerge, customTagsByFile, paramsByStreamId }: {
   filePath: string,
+  outputPlaybackRate: number,
   videoStream: { avg_frame_rate?: string | undefined },
   segments: DefiniteSegmentBase[],
   copyFileStreams: CopyfileStreams,
@@ -249,7 +250,10 @@ export function planOneRunJoin({ filePath, videoStream, segments, copyFileStream
   paramsByStreamId: ParamsByStreamId,
 }) {
   if (segments.length < 2 || segments.length > maxOneRunJoinClips || preserveMetadataOnMerge) return undefined;
-  if (parseFrameRate(videoStream.avg_frame_rate) < minOneRunJoinFps) return undefined;
+  const fps = parseFrameRate(videoStream.avg_frame_rate);
+  if (fps < minOneRunJoinFps) return undefined;
+  // A clip of one frame has no length for the concat filter, so the next clip would land on top of it.
+  if (segments.some((segment) => getSegmentOutputDuration(segment, outputPlaybackRate) * fps < 2)) return undefined;
   // MP4 and MOV play at a constant frame rate, as the join makes its clips. Matroska keeps every frame, which is the old route's way.
   if (outFormat !== 'mp4' && outFormat !== 'mov') return undefined;
   const sources = copyFileStreams.filter(({ streamIds }) => streamIds.length > 0);

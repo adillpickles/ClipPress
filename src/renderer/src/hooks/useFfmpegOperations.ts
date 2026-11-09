@@ -954,14 +954,14 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
   }, [appendFfmpegCommandLog, assertOutPathIsNotSource, enableOverwriteOutput, exportGpuAcceleration, filePath, outputPlaybackRate, shouldSkipExistingFile, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart]);
 
   /** See planOneRunJoin; undefined also when joining at once would give up the GPU's decoder, which one clip at a time keeps. */
-  const planTextJoinInOneRun = useCallback(({ videoStream, ...args }: Omit<Parameters<typeof planOneRunJoin>[0], 'filePath'> & {
+  const planTextJoinInOneRun = useCallback(({ videoStream, ...args }: Omit<Parameters<typeof planOneRunJoin>[0], 'filePath' | 'outputPlaybackRate'> & {
     videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'width' | 'height' | 'avg_frame_rate'>,
   }) => {
     invariant(filePath != null);
     const decodesOnGpu = (inputCount: number) => canUseHardwareDecode({ videoStream, enabled: exportGpuAcceleration, inputCount, width: videoStream.width, height: videoStream.height });
     if (decodesOnGpu(1) && !decodesOnGpu(args.segments.length)) return undefined;
-    return planOneRunJoin({ filePath, videoStream, ...args });
-  }, [exportGpuAcceleration, filePath]);
+    return planOneRunJoin({ filePath, videoStream, outputPlaybackRate, ...args });
+  }, [exportGpuAcceleration, filePath, outputPlaybackRate]);
 
   /**
    * Clips with text, speed or zoom joined in one FFmpeg run with the concat filter, as Fit a file size does, instead of

@@ -280,7 +280,8 @@ describe('planOneRunJoin', () => {
   const clips = [{ start: 1, end: 5 }, { start: 10, end: 14 }];
   const args = (over: Record<string, unknown> = {}) => ({
     filePath: 'a.mp4',
-    videoStream: { avg_frame_rate: '60/1', r_frame_rate: '60/1' },
+    videoStream: { avg_frame_rate: '60/1' },
+    outputPlaybackRate: 1,
     segments: clips,
     copyFileStreams: [{ path: 'a.mp4', streamIds: [0, 1] }],
     allFilesMeta: { 'a.mp4': { streams: allStreams, format: { duration: '120' }, chapters: [] } },
@@ -319,6 +320,7 @@ describe('planOneRunJoin', () => {
     ['an added file', { copyFileStreams: [{ path: 'a.mp4', streamIds: [0, 1] }, { path: 'b.m4a', streamIds: [0] }] }],
     ['a sound that ends before a clip does', { segments: [{ start: 1, end: 5 }, { start: 200, end: 204 }] }],
     ['Matroska, which keeps every frame', { outFormat: 'matroska' }],
+    ['a clip that comes out one frame long', { segments: [{ start: 1, end: 1.5, speed: 16 }, { start: 10, end: 14 }], videoStream: { avg_frame_rate: '30/1' } }],
     ['a recording of 5 frames a second', { videoStream: { avg_frame_rate: '5/1' } }],
     ['no known frame rate', { videoStream: {} }],
     ['custom tags', { customTagsByFile: { 'a.mp4': { title: 'x' } } }],
