@@ -1,4 +1,4 @@
-import type { DefiniteSegmentBase } from './types';
+import type { AllFilesMeta, CopyfileStreams, CustomTagsByFile, DefiniteSegmentBase, ParamsByStreamId } from './types';
 import { getAudioTempoFilter, getSegmentOutputDuration, getSegmentPlaybackRate, getVideoTimingFilter } from './segmentSpeed';
 import { getGpuFramesFilter } from './gpuEncoders';
 import { getSegmentCropFilter } from './segmentCrop';
@@ -214,6 +214,42 @@ export function buildSegmentConcatFilters({ segments, videoStreamIndex, audioStr
     return `${videoLabel}${audioLabel}`;
   });
   return { graph, labels: labels.join('') };
+}
+
+/** More clips than this at once would mean as many decoders open together. */
+const maxOneRunJoinClips = 8;
+
+/**
+ * Whether clips that are encoded anyway (text, speed or zoom) can be joined in one FFmpeg run and come out as they do
+ * encoded one by one and then joined. Only the plain case: one picture and at most one sound, both from the recording, with
+ * nothing that's written per clip. Resolves with that sound; undefined takes the clip-by-clip route, which handles the rest.
+ */
+export function planOneRunJoin({ filePath, segments, copyFileStreams, allFilesMeta, outFormat, preserveMetadataOnMerge, customTagsByFile, paramsByStreamId }: {
+  filePath: string,
+  segments: DefiniteSegmentBase[],
+  copyFileStreams: CopyfileStreams,
+  allFilesMeta: AllFilesMeta,
+  outFormat: string | undefined,
+  preserveMetadataOnMerge: boolean,
+  customTagsByFile: CustomTagsByFile,
+  paramsByStreamId: ParamsByStreamId,
+}) {
+  if (segments.length < 2 || segments.length > maxOneRunJoinClips || preserveMetadataOnMerge) return undefined;
+  if (outFormat !== 'mp4' && outFormat !== 'mov' && outFormat !== 'matroska') return undefined;
+  const sources = copyFileStreams.filter(({ streamIds }) => streamIds.length > 0);
+  const meta = allFilesMeta[filePath];
+  if (sources.length !== 1 || sources[0]!.path !== filePath || meta == null) return undefined;
+  const kept = sources[0]!.streamIds.map((id) => meta.streams.find((stream) => stream.index === id));
+  // The picture is the one the export was asked for; a second sound, subtitles or data are mapped per clip.
+  const others = kept.filter((stream) => stream?.codec_type !== 'video');
+  if (others.length > 1 || others.some((stream) => stream?.codec_type !== 'audio')) return undefined;
+  const [audioStream] = others;
+  // A sound that ends before its clip does is padded with silence per clip.
+  if (audioStream != null && !segments.every(({ end }) => streamReachesTime({ stream: audioStream, format: meta.format, end }))) return undefined;
+  if (Object.keys(customTagsByFile[filePath] ?? {}).length > 0) return undefined;
+  const trackEdits = [...(paramsByStreamId.get(filePath)?.values() ?? [])];
+  if (trackEdits.some(({ disposition, tag, customTags }) => disposition != null || tag != null || customTags != null)) return undefined;
+  return { audioStream };
 }
 
 /**

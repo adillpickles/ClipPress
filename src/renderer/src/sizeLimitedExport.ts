@@ -659,7 +659,7 @@ function getSegmentInputArgs({ filePath, segment, rotation, hardwareDecode, keep
   ];
 }
 
-function getMergeInputArgs({ filePath, segments, rotation, hardwareDecode, keepFramesOnGpu }: {
+export function getMergeInputArgs({ filePath, segments, rotation, hardwareDecode, keepFramesOnGpu }: {
   filePath: string,
   segments: SegmentToExport[],
   rotation: number | undefined,
@@ -722,7 +722,7 @@ async function resolveNextEncoder(strategy: SizeLimitedResolvedStrategy, resolve
   }
 }
 
-function getConcatFilter({ segments, videoStreamIndex, audioStreamIndex, videoProfile, keptFps, overlayAssets, outputPlaybackRate, audioGainDb, videoWidth, videoHeight, gpuFramesFormat, mixedAudioTracks, addedFileCount }: {
+export function getConcatFilter({ segments, videoStreamIndex, audioStreamIndex, videoProfile, keptFps, overlayAssets, outputPlaybackRate, audioGainDb, videoWidth, videoHeight, gpuFramesFormat, mixedAudioTracks, addedFileCount }: {
   segments: SegmentToExport[],
   videoStreamIndex: number,
   audioStreamIndex: number | undefined,

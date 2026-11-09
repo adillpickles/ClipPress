@@ -2340,6 +2340,8 @@ function App() {
     html5ifyDummy,
     cutMultiple,
     cutMultipleWithTextOverlays,
+    planTextJoinInOneRun,
+    joinWithTextOverlays,
     cutSoundOnlyClips,
     concatCutSegments,
     html5ify,
@@ -4495,8 +4497,18 @@ function App() {
           );
         }
 
+        const chapterNames = segmentsToChapters && !invertCutSegments
+          ? segmentsToExport.map((segment) => segment.name)
+          : undefined;
+        // Joined clips that aren't kept apart go through FFmpeg once; whatever that can't carry goes clip by clip below.
+        const oneRunJoin = simpleMode && willMerge && autoDeleteMergedSegments && chaptersToAdd == null && chapterNames == null
+          ? planTextJoinInOneRun({ segments: segmentsToExport, copyFileStreams, allFilesMeta, outFormat: fileFormat, preserveMetadataOnMerge, customTagsByFile, paramsByStreamId, videoStream: textPicture })
+          : undefined;
+
         let cutFileNames: string[];
-        if (willMerge && autoDeleteMergedSegments) {
+        if (oneRunJoin != null) {
+          cutFileNames = [];
+        } else if (willMerge && autoDeleteMergedSegments) {
           const generated = await generateCutFileNames(defaultCutFileTemplate);
           // Made and deleted again: never on a file already there (an earlier export's clips).
           cutFileNames = await getMergePartNames(generated.fileNames, isOutputNameTaken);
@@ -4546,19 +4558,7 @@ function App() {
           onClipWritten,
           onProgress: setProgress,
         });
-        const outFiles = await cutWithTexts(segmentsToExport, cutFileNames, willMerge && autoDeleteMergedSegments ? onMergePartWritten : undefined);
-
-        let mergedOutFilePath: string | undefined;
-        let mergedResult: ExportedFile | undefined;
-
-        if (willMerge) {
-          exportAbort.signal.throwIfAborted();
-          setProgress(0);
-          setExportWorking({ text: i18n.t('Joining your clips'), detailText: withQuickExportLabel(undefined), phase: 'cutting' });
-
-          const chapterNames = segmentsToChapters && !invertCutSegments
-            ? segmentsToExport.map((segment) => segment.name)
-            : undefined;
+        const getMergedOutPath = async () => {
           const { fileNames, problems } = await generateCutMergedFileNames(
             cutMergedFileTemplateOrDefault,
           );
@@ -4570,7 +4570,41 @@ function App() {
 
           const [fileName] = fileNames;
           invariant(fileName != null);
-          mergedOutFilePath = getOutPath({ customOutDir, filePath, fileName });
+          return getOutPath({ customOutDir, filePath, fileName });
+        };
+
+        let mergedOutFilePath: string | undefined;
+        let mergedResult: ExportedFile | undefined;
+        if (oneRunJoin != null) {
+          mergedOutFilePath = await getMergedOutPath();
+          mergedResult = await joinWithTextOverlays({
+            outputDir,
+            outPath: mergedOutFilePath,
+            segments: segmentsToExport,
+            fileDuration,
+            rotation: effectiveRotation,
+            outFormat: fileFormat!,
+            ffmpegExperimental,
+            preserveMovData,
+            movFastStart,
+            paramsByStreamId,
+            overlayClips,
+            videoStream: { ...textPicture, width: videoWidth, height: videoHeight },
+            audioStream: oneRunJoin.audioStream,
+            sourceFps: getStreamFps(textPicture),
+            onProgress: setProgress,
+            signal: exportAbort.signal,
+          });
+        }
+        // The one file made stands for the clips in the checks below: it's what this export set out to write.
+        const outFiles = mergedResult != null ? [mergedResult] : await cutWithTexts(segmentsToExport, cutFileNames, willMerge && autoDeleteMergedSegments ? onMergePartWritten : undefined);
+
+        if (willMerge && oneRunJoin == null) {
+          exportAbort.signal.throwIfAborted();
+          setProgress(0);
+          setExportWorking({ text: i18n.t('Joining your clips'), detailText: withQuickExportLabel(undefined), phase: 'cutting' });
+
+          mergedOutFilePath = await getMergedOutPath();
 
           const { segmentPaths, freshParts } = await getMergeInputs(outFiles, cutFileNames, mergedOutFilePath, (segments, names) => cutWithTexts(segments, names, onMergePartWritten));
           mergedResult = await concatCutSegments({
@@ -5035,6 +5069,8 @@ function App() {
     cutMergedFileTemplateOrDefault,
     cutMultiple,
     cutMultipleWithTextOverlays,
+    planTextJoinInOneRun,
+    joinWithTextOverlays,
     detectedFps,
     effectiveRotation,
     effectiveSizeLimitedTransformSettings,

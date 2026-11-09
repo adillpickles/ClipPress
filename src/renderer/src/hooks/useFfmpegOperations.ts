@@ -15,10 +15,10 @@ import { combineAudioGain, getVolumeFilter } from '../util/audioGain';
 import { needsSmartCut, getCodecParams } from '../smartcut';
 import { getGuaranteedSegments, isDurationValid } from '../segments';
 import { getOverlayFontSize, getRotatedVideoDimensions, renderTextOverlayPng } from '../textOverlays';
-import { buildAddedAudioInputArgs, buildAudioMixFilter, buildOverlayImageInputArgs, getRelativeSegmentOverlapWindow, streamReachesTime } from '../exportSegmentMath';
+import { buildAddedAudioInputArgs, buildAudioMixFilter, buildOverlayImageInputArgs, getRelativeSegmentOverlapWindow, planOneRunJoin, streamReachesTime } from '../exportSegmentMath';
 import type { MixedAudioTrack } from '../exportSegmentMath';
 import { getFrameDropFilter, getGpuFramesFilter, getHardwareDecodeArgs, getRegularExportVideoArgs, maxGpuH264Side, pickGpuEncoder } from '../gpuEncoders';
-import { canUseHardwareDecode, getKeptGpuFramesFormat, getSizeLimitedEncoderCapabilities, markGpuEncoderBasicOnly, markGpuEncoderFailed, runKeepingFramesOnGpu, runWithGpuFallbacks } from '../sizeLimitedExport';
+import { canUseHardwareDecode, getConcatFilter, getKeptGpuFramesFormat, getMergeInputArgs, getSizeLimitedEncoderCapabilities, markGpuEncoderBasicOnly, markGpuEncoderFailed, runKeepingFramesOnGpu, runWithGpuFallbacks } from '../sizeLimitedExport';
 import { getSegmentCropFilter } from '../segmentCrop';
 import { getSizeLimitedRotationArgs } from '../sizeLimitedFfmpegArgs';
 import { getAudioTempoFilter, getSegmentOutputDuration, getSegmentPlaybackRate, getVideoTimingFilter } from '../segmentSpeed';
@@ -178,6 +178,20 @@ async function prepareTextOverlayAssets({
   }, { concurrency: 1 });
 
   return { assets, rotatedVideoDimensions };
+}
+
+async function pickRegularExportH264() {
+  const capabilities = await getSizeLimitedEncoderCapabilities();
+  const gpu = pickGpuEncoder(capabilities, 'h264');
+  return gpu == null ? undefined : { ...gpu, basic: capabilities.basicSettingsOnly?.includes(gpu.capability) === true };
+}
+
+/** After a failed encode: the same encoder's basic settings first (an older card or driver may need them), then the next one. */
+async function getNextRegularExportH264(failed: NonNullable<Awaited<ReturnType<typeof pickRegularExportH264>>>, error: unknown) {
+  console.warn(`${failed.encoder} failed; continuing on the next encoder`, error);
+  if (failed.basic) markGpuEncoderFailed(failed.encoder);
+  else markGpuEncoderBasicOnly(failed.encoder);
+  return pickRegularExportH264();
 }
 
 function buildTextOverlayFilterGraph({
@@ -787,12 +801,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         // Re-encode on the GPU's H.264 encoder when there is one; see runWithGpuFallbacks for recovery.
         // Not above 4096 on a side, which no GPU's H.264 encoder takes (the CPU's does).
         const fitsGpuH264 = (videoWidth ?? 0) <= maxGpuH264Side && (videoHeight ?? 0) <= maxGpuH264Side;
-        const pickGpuH264 = async () => {
-          const capabilities = await getSizeLimitedEncoderCapabilities();
-          const gpu = pickGpuEncoder(capabilities, 'h264');
-          return gpu == null ? undefined : { ...gpu, basic: capabilities.basicSettingsOnly?.includes(gpu.capability) === true };
-        };
-        let gpuH264 = exportGpuAcceleration && fitsGpuH264 ? await pickGpuH264() : undefined;
+        let gpuH264 = exportGpuAcceleration && fitsGpuH264 ? await pickRegularExportH264() : undefined;
         const hardwareDecode = canUseHardwareDecode({ videoStream: videoFormat, enabled: exportGpuAcceleration, inputCount: 1, width: videoWidth, height: videoHeight });
         // MP4 and MOV play at a constant frame rate, so a sped-up clip keeps only one frame in `rate`: those are picked
         // right after its speed (on the GPU when they can stay there, as Fit a file size does), and the crop, text and
@@ -913,11 +922,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
               }),
               onGpuEncoderFailed: async (error) => {
                 if (gpuH264 == null) return false;
-                console.warn(`${gpuH264.encoder} failed; continuing on the next encoder`, error);
-                // First the same encoder with its basic settings, which an older card or driver may need.
-                if (gpuH264.basic) markGpuEncoderFailed(gpuH264.encoder);
-                else markGpuEncoderBasicOnly(gpuH264.encoder);
-                gpuH264 = await pickGpuH264();
+                gpuH264 = await getNextRegularExportH264(gpuH264, error);
                 return true;
               },
             });
@@ -946,6 +951,131 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     } finally {
       if (chaptersPath != null) await tryDeleteFiles([chaptersPath]);
     }
+  }, [appendFfmpegCommandLog, assertOutPathIsNotSource, enableOverwriteOutput, exportGpuAcceleration, filePath, outputPlaybackRate, shouldSkipExistingFile, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart]);
+
+  /** See planOneRunJoin; undefined also when joining at once would give up the GPU's decoder, which one clip at a time keeps. */
+  const planTextJoinInOneRun = useCallback(({ videoStream, ...args }: Omit<Parameters<typeof planOneRunJoin>[0], 'filePath'> & {
+    videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'width' | 'height'>,
+  }) => {
+    invariant(filePath != null);
+    const decodesOnGpu = (inputCount: number) => canUseHardwareDecode({ videoStream, enabled: exportGpuAcceleration, inputCount, width: videoStream.width, height: videoStream.height });
+    if (decodesOnGpu(1) && !decodesOnGpu(args.segments.length)) return undefined;
+    return planOneRunJoin({ filePath, ...args });
+  }, [exportGpuAcceleration, filePath]);
+
+  /**
+   * Clips with text, speed or zoom joined in one FFmpeg run with the concat filter, as Fit a file size does, instead of
+   * each clip encoded on its own and the results joined. Only what planOneRunJoin allows.
+   */
+  const joinWithTextOverlays = useCallback(async ({ outputDir, outPath, segments: segmentsIn, fileDuration, rotation, outFormat, ffmpegExperimental, preserveMovData, movFastStart, paramsByStreamId, overlayClips, videoStream, audioStream, sourceFps, onProgress, signal }: {
+    outputDir: string,
+    outPath: string,
+    segments: SegmentToExport[],
+    fileDuration: number | undefined,
+    rotation: number | undefined,
+    outFormat: string,
+    ffmpegExperimental: boolean,
+    preserveMovData: boolean,
+    movFastStart: boolean,
+    paramsByStreamId: ParamsByStreamId,
+    overlayClips: OverlayClip[],
+    videoStream: Pick<FFprobeStream, 'index' | 'codec_name' | 'pix_fmt'> & { width: number, height: number },
+    audioStream: Pick<FFprobeStream, 'index'> | undefined,
+    sourceFps: number | undefined,
+    onProgress: (progress: number) => void,
+    signal?: AbortSignal | undefined,
+  }) => {
+    invariant(filePath != null);
+    const { width, height } = videoStream;
+    const segments = getGuaranteedSegments(segmentsIn, fileDuration);
+    await assertOutPathIsNotSource(outPath, [filePath]);
+    if (await shouldSkipExistingFile(outPath)) {
+      onProgress(1);
+      return { path: outPath, created: false };
+    }
+
+    await maybeMkDeepOutDir({ outputDir, fileOutPath: outPath });
+    const { assets: overlayAssets } = await prepareTextOverlayAssets({ overlayClips, videoWidth: width, videoHeight: height, rotation });
+    const partialPath = getPartialPath(outPath);
+    try {
+      const clips = segments.map((segment: SegmentToExport) => ({ rate: getSegmentPlaybackRate(segment, outputPlaybackRate), duration: getSegmentOutputDuration(segment, outputPlaybackRate) }));
+      const joinedDuration = sum(clips.map(({ duration }) => duration));
+      // As clip by clip: MP4 and MOV keep only the frames their constant frame rate plays, Matroska keeps every frame.
+      const constantFrameRate = outFormat === 'mp4' || outFormat === 'mov';
+      const dimensions = getRotatedVideoDimensions({ width, height, rotation });
+      const trackGainDb = audioStream != null ? paramsByStreamId.get(filePath)?.get(audioStream.index)?.audioGainDb : undefined;
+      let gpuH264 = exportGpuAcceleration && width <= maxGpuH264Side && height <= maxGpuH264Side ? await pickRegularExportH264() : undefined;
+
+      await runWithGpuFallbacks({
+        videoStream,
+        hardwareDecode: canUseHardwareDecode({ videoStream, enabled: exportGpuAcceleration, inputCount: segments.length, width, height }),
+        run: async (useHardwareDecode) => runKeepingFramesOnGpu({
+          videoStream,
+          gpuFramesFormat: useHardwareDecode && constantFrameRate ? getKeptGpuFramesFormat({ videoStream, clips, rotation, lowestFps: sourceFps }) : undefined,
+          run: async (gpuFramesFormat) => {
+            signal?.throwIfAborted();
+            const ffmpegArgs = [
+              '-hide_banner',
+              ...getMergeInputArgs({ filePath, segments, rotation, hardwareDecode: useHardwareDecode, keepFramesOnGpu: gpuFramesFormat != null }),
+              ...buildOverlayImageInputArgs(overlayAssets.map(({ imagePath }) => imagePath)),
+              '-filter_complex', getConcatFilter({
+                segments,
+                videoStreamIndex: videoStream.index,
+                audioStreamIndex: audioStream?.index,
+                videoProfile: { outputWidth: undefined, outputHeight: undefined, outputFps: undefined },
+                keptFps: constantFrameRate ? sourceFps : undefined,
+                overlayAssets,
+                outputPlaybackRate,
+                audioGainDb: trackGainDb,
+                videoWidth: dimensions.width,
+                videoHeight: dimensions.height,
+                gpuFramesFormat,
+                mixedAudioTracks: undefined,
+                addedFileCount: 0,
+              }),
+              '-map', '[v]',
+              ...getRegularExportVideoArgs(gpuH264?.encoder, { basic: gpuH264?.basic }),
+              // The sound keeps its own tags (its language), as it does when each clip is encoded with it.
+              ...(audioStream != null ? ['-map', '[a]', ...getAdjustedAudioEncodeArgs({ outFormat, outputIndex: 1 }), '-map_metadata:s:1', `0:s:${audioStream.index}`] : []),
+              // A join carries the file's own tags and chapters only when asked to, and then it goes clip by clip.
+              '-map_metadata', '-1',
+              '-map_chapters', '-1',
+              ...getMovFlags({ preserveMovData, movFastStart }),
+              ...getMatroskaFlags(),
+              '-ignore_unknown',
+              ...getExperimentalArgs(ffmpegExperimental),
+              '-t', joinedDuration.toFixed(5),
+              '-f', outFormat,
+              '-y', partialPath,
+            ];
+            appendFfmpegCommandLog(ffmpegArgs);
+            const result = await runFfmpegWithProgress({ ffmpegArgs, duration: joinedDuration, onProgress });
+            logStdoutStderr(result);
+          },
+        }),
+        onGpuEncoderFailed: async (error) => {
+          if (gpuH264 == null) return false;
+          gpuH264 = await getNextRegularExportH264(gpuH264, error);
+          return true;
+        },
+      });
+      await moveExportWithRetry(partialPath, outPath, enableOverwriteOutput);
+    } finally {
+      await removePartial(partialPath);
+      await tryDeleteFiles(overlayAssets.map(({ imagePath }) => imagePath));
+    }
+
+    await transferTimestamps({
+      inPath: filePath,
+      outPath,
+      cutFrom: segments[0]!.start,
+      cutTo: segments[0]!.end,
+      duration: fileDuration,
+      treatInputFileModifiedTimeAsStart,
+      treatOutputFileModifiedTimeAsStart,
+    });
+    onProgress(1);
+    return { path: outPath, created: true };
   }, [appendFfmpegCommandLog, assertOutPathIsNotSource, enableOverwriteOutput, exportGpuAcceleration, filePath, outputPlaybackRate, shouldSkipExistingFile, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart]);
 
   /**
@@ -1701,7 +1831,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
   }, [extractAttachmentStreams, extractNonAttachmentStreams, filePath]);
 
   return {
-    cutMultiple, cutMultipleWithTextOverlays, cutSoundOnlyClips, concatFiles, html5ify, html5ifyDummy, fixInvalidDuration, concatCutSegments, extractStreams, tryDeleteFiles,
+    cutMultiple, cutMultipleWithTextOverlays, planTextJoinInOneRun, joinWithTextOverlays, cutSoundOnlyClips, concatFiles, html5ify, html5ifyDummy, fixInvalidDuration, concatCutSegments, extractStreams, tryDeleteFiles,
   };
 }
 

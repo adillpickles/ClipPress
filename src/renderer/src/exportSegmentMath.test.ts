@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildAddedAudioInputArgs, buildAudioMixFilter, buildConcatSegmentInputArgs, buildMergedOverlayFilters, buildOverlayImageInputArgs, buildSegmentConcatFilters, getRelativeSegmentOverlapWindow, getSizeLimitedMp3Settings, getSoundOnlyCopyFormat, isAudioMix, streamReachesTime } from './exportSegmentMath';
+import { planOneRunJoin, buildAddedAudioInputArgs, buildAudioMixFilter, buildConcatSegmentInputArgs, buildMergedOverlayFilters, buildOverlayImageInputArgs, buildSegmentConcatFilters, getRelativeSegmentOverlapWindow, getSizeLimitedMp3Settings, getSoundOnlyCopyFormat, isAudioMix, streamReachesTime } from './exportSegmentMath';
 
 describe('buildConcatSegmentInputArgs', () => {
   it('applies rotation before each input so the filter graph crops the displayed frame', () => {
@@ -268,6 +268,58 @@ describe("an added file's sound in the mix", () => {
     expect(graph.some((part) => part.startsWith('[4:0]'))).toBe(true);
     expect(graph.some((part) => part.startsWith('[5:0]'))).toBe(true);
     expect(graph.some((part) => part.startsWith('[1:1]aresample'))).toBe(true);
+  });
+});
+
+describe('planOneRunJoin', () => {
+  const video = { index: 0, codec_type: 'video' };
+  const audio = { index: 1, codec_type: 'audio', duration: '120' };
+  const subtitle = { index: 2, codec_type: 'subtitle' };
+  const secondAudio = { index: 3, codec_type: 'audio', duration: '120' };
+  const allStreams = [video, audio, subtitle, secondAudio];
+  const clips = [{ start: 1, end: 5 }, { start: 10, end: 14 }];
+  const args = (over: Record<string, unknown> = {}) => ({
+    filePath: 'a.mp4',
+    segments: clips,
+    copyFileStreams: [{ path: 'a.mp4', streamIds: [0, 1] }],
+    allFilesMeta: { 'a.mp4': { streams: allStreams, format: { duration: '120' }, chapters: [] } },
+    outFormat: 'mp4',
+    preserveMetadataOnMerge: false,
+    customTagsByFile: {},
+    paramsByStreamId: new Map(),
+    ...over,
+  }) as unknown as Parameters<typeof planOneRunJoin>[0];
+
+  it('takes the plain case and names its sound', () => {
+    expect(planOneRunJoin(args())?.audioStream).toMatchObject({ index: 1 });
+  });
+
+  it('takes a silent export, MOV and Matroska', () => {
+    expect(planOneRunJoin(args({ copyFileStreams: [{ path: 'a.mp4', streamIds: [0] }] }))).toEqual({ audioStream: undefined });
+    expect(planOneRunJoin(args({ outFormat: 'mov' }))).toBeDefined();
+    expect(planOneRunJoin(args({ outFormat: 'matroska' }))).toBeDefined();
+  });
+
+  it('keeps a track volume in the one run', () => {
+    expect(planOneRunJoin(args({ paramsByStreamId: new Map([['a.mp4', new Map([[1, { audioGainDb: -6 }]])]]) }))).toBeDefined();
+  });
+
+  it.each([
+    ['one clip', { segments: [clips[0]] }],
+    ['too many clips', { segments: Array.from({ length: 9 }, () => clips[0]) }],
+    ['another format', { outFormat: 'webm' }],
+    ['no known format', { outFormat: undefined }],
+    ['metadata kept on the join', { preserveMetadataOnMerge: true }],
+    ['a second sound', { copyFileStreams: [{ path: 'a.mp4', streamIds: [0, 1, 3] }] }],
+    ['subtitles', { copyFileStreams: [{ path: 'a.mp4', streamIds: [0, 1, 2] }] }],
+    ['an added file', { copyFileStreams: [{ path: 'a.mp4', streamIds: [0, 1] }, { path: 'b.m4a', streamIds: [0] }] }],
+    ['a sound that ends before a clip does', { segments: [{ start: 1, end: 5 }, { start: 200, end: 204 }] }],
+    ['custom tags', { customTagsByFile: { 'a.mp4': { title: 'x' } } }],
+    ['a track tag', { paramsByStreamId: new Map([['a.mp4', new Map([[1, { tag: 'mp4a' }]])]]) }],
+    ['a track disposition', { paramsByStreamId: new Map([['a.mp4', new Map([[1, { disposition: 'default' }]])]]) }],
+    ['track tags', { paramsByStreamId: new Map([['a.mp4', new Map([[1, { customTags: { language: 'eng' } }]])]]) }],
+  ])('leaves %s to the clip-by-clip route', (_name, over) => {
+    expect(planOneRunJoin(args(over))).toBeUndefined();
   });
 });
 
