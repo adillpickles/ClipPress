@@ -722,7 +722,7 @@ async function resolveNextEncoder(strategy: SizeLimitedResolvedStrategy, resolve
   }
 }
 
-export function getConcatFilter({ segments, videoStreamIndex, audioStreamIndex, videoProfile, keptFps, overlayAssets, outputPlaybackRate, audioGainDb, videoWidth, videoHeight, gpuFramesFormat, mixedAudioTracks, addedFileCount }: {
+export function getConcatFilter({ segments, videoStreamIndex, audioStreamIndex, videoProfile, keptFps, overlayAssets, outputPlaybackRate, audioGainDb, videoWidth, videoHeight, gpuFramesFormat, mixedAudioTracks, addedFileCount, exactClipLengths }: {
   segments: SegmentToExport[],
   videoStreamIndex: number,
   audioStreamIndex: number | undefined,
@@ -739,6 +739,7 @@ export function getConcatFilter({ segments, videoStreamIndex, audioStreamIndex, 
   mixedAudioTracks: readonly MixedAudioTrack[] | undefined,
   /** Added files whose sound is mixed in: their inputs come after the clips' (buildAddedAudioInputArgs). */
   addedFileCount: number,
+  exactClipLengths?: boolean | undefined,
 }) {
   const videoFilter = buildSizeLimitedVideoFilter({ videoProfile });
   const addedInputs = addedFileCount > 0 ? { first: segments.length, files: addedFileCount } : undefined;
@@ -751,7 +752,7 @@ export function getConcatFilter({ segments, videoStreamIndex, audioStreamIndex, 
     videoOutputLabel: videoFilter != null ? '[voverlay]' : '[v]',
   });
   const gpuFrames = gpuFramesFormat != null ? { downloadFormat: gpuFramesFormat, outputFps: videoProfile.outputFps } : undefined;
-  const { graph, labels } = buildSegmentConcatFilters({ segments, videoStreamIndex, audioStreamIndex, outputPlaybackRate, videoWidth, videoHeight, gpuFrames, mixedAudioTracks, addedInputs });
+  const { graph, labels } = buildSegmentConcatFilters({ segments, videoStreamIndex, audioStreamIndex, outputPlaybackRate, videoWidth, videoHeight, gpuFrames, mixedAudioTracks, addedInputs, exactClipLengths });
   // One `fps` right after the join (so the joins stay exact) when the frames come off the GPU as they're decoded and a
   // clip is sped up, or when the export lowers its frame rate under text: what the export doesn't keep skips the text
   // and the scale. The text's times are the output's, so they're unchanged.

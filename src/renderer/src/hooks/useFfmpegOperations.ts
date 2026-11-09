@@ -955,7 +955,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
   /** See planOneRunJoin; undefined also when joining at once would give up the GPU's decoder, which one clip at a time keeps. */
   const planTextJoinInOneRun = useCallback(({ videoStream, ...args }: Omit<Parameters<typeof planOneRunJoin>[0], 'filePath'> & {
-    videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'width' | 'height' | 'avg_frame_rate' | 'r_frame_rate'>,
+    videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'width' | 'height' | 'avg_frame_rate'>,
   }) => {
     invariant(filePath != null);
     const decodesOnGpu = (inputCount: number) => canUseHardwareDecode({ videoStream, enabled: exportGpuAcceleration, inputCount, width: videoStream.width, height: videoStream.height });
@@ -1032,6 +1032,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
                 gpuFramesFormat,
                 mixedAudioTracks: undefined,
                 addedFileCount: 0,
+                exactClipLengths: true,
               }),
               '-map', '[v]',
               ...getRegularExportVideoArgs(gpuH264?.encoder, { basic: gpuH264?.basic }),
@@ -1044,8 +1045,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
               ...getMatroskaFlags(),
               '-ignore_unknown',
               ...getExperimentalArgs(ffmpegExperimental),
-              // No -t: the join ends with its last clip. A clip can run a frame over its length, and a cap would take
-              // those frames off the last clip.
+              // No -t: every clip is already exactly its length, and the join ends with its last clip.
               '-f', outFormat,
               '-y', partialPath,
             ];

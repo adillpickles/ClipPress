@@ -295,15 +295,13 @@ describe('planOneRunJoin', () => {
     expect(planOneRunJoin(args())?.audioStream).toMatchObject({ index: 1 });
   });
 
-  it('takes a silent export, MOV and Matroska', () => {
+  it('takes a silent export and MOV', () => {
     expect(planOneRunJoin(args({ copyFileStreams: [{ path: 'a.mp4', streamIds: [0] }] }))).toEqual({ audioStream: undefined });
     expect(planOneRunJoin(args({ outFormat: 'mov' }))).toBeDefined();
-    expect(planOneRunJoin(args({ outFormat: 'matroska' }))).toBeDefined();
   });
 
-  it('takes an NTSC frame rate, and a recording a little under its rate', () => {
-    expect(planOneRunJoin(args({ videoStream: { avg_frame_rate: '60000/1001', r_frame_rate: '60000/1001' } }))).toBeDefined();
-    expect(planOneRunJoin(args({ videoStream: { avg_frame_rate: '58/1', r_frame_rate: '60/1' } }))).toBeDefined();
+  it('takes an NTSC frame rate', () => {
+    expect(planOneRunJoin(args({ videoStream: { avg_frame_rate: '60000/1001' } }))).toBeDefined();
   });
 
   it('keeps a track volume in the one run', () => {
@@ -320,9 +318,8 @@ describe('planOneRunJoin', () => {
     ['subtitles', { copyFileStreams: [{ path: 'a.mp4', streamIds: [0, 1, 2] }] }],
     ['an added file', { copyFileStreams: [{ path: 'a.mp4', streamIds: [0, 1] }, { path: 'b.m4a', streamIds: [0] }] }],
     ['a sound that ends before a clip does', { segments: [{ start: 1, end: 5 }, { start: 200, end: 204 }] }],
-    ['a recording of 5 frames a second', { videoStream: { avg_frame_rate: '5/1', r_frame_rate: '5/1' } }],
-    ['a screen recording with sparse frames', { videoStream: { avg_frame_rate: '12/1', r_frame_rate: '60/1' } }],
-    ['frames that come well below their rate', { videoStream: { avg_frame_rate: '30/1', r_frame_rate: '60/1' } }],
+    ['Matroska, which keeps every frame', { outFormat: 'matroska' }],
+    ['a recording of 5 frames a second', { videoStream: { avg_frame_rate: '5/1' } }],
     ['no known frame rate', { videoStream: {} }],
     ['custom tags', { customTagsByFile: { 'a.mp4': { title: 'x' } } }],
     ['a track tag', { paramsByStreamId: new Map([['a.mp4', new Map([[1, { tag: 'mp4a' }]])]]) }],

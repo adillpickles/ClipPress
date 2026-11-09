@@ -177,7 +177,7 @@ export function buildAudioMixFilter({ inputIndex, tracks, after = [], outputLabe
   return graph;
 }
 
-export function buildSegmentConcatFilters({ segments, videoStreamIndex, audioStreamIndex, outputPlaybackRate, videoWidth, videoHeight, gpuFrames, mixedAudioTracks, addedInputs }: {
+export function buildSegmentConcatFilters({ segments, videoStreamIndex, audioStreamIndex, outputPlaybackRate, videoWidth, videoHeight, gpuFrames, mixedAudioTracks, addedInputs, exactClipLengths }: {
   segments: DefiniteSegmentBase[],
   videoStreamIndex: number,
   audioStreamIndex: number | undefined,
@@ -190,14 +190,20 @@ export function buildSegmentConcatFilters({ segments, videoStreamIndex, audioStr
   mixedAudioTracks?: readonly MixedAudioTrack[] | undefined,
   /** Where the added files' inputs start, and how many files (buildAddedAudioInputArgs). */
   addedInputs?: { first: number, files: number } | undefined,
+  /**
+   * Each clip made exactly its length before the join, on a regular frame grid: the concat filter takes a clip's length from
+   * its frames (the mean gap between them), so a pause in a screen recording or a frame too many would move everything after it.
+   */
+  exactClipLengths?: boolean | undefined,
 }) {
   const graph: string[] = [];
   const labels = segments.map((segment, index) => {
     const rate = getSegmentPlaybackRate(segment, outputPlaybackRate);
     const videoLabel = `[segmentv${index}]`;
+    const clipEnd = exactClipLengths ? getSegmentOutputDuration(segment, outputPlaybackRate).toFixed(5) : undefined;
     const cropFilter = videoWidth != null && videoHeight != null ? getSegmentCropFilter(segment, videoWidth, videoHeight) : undefined;
     const gpuFramesFilter = gpuFrames != null ? getGpuFramesFilter({ rate, ...gpuFrames }) : undefined;
-    graph.push(`[${index}:${videoStreamIndex}]${[getVideoTimingFilter(rate), gpuFramesFilter, cropFilter].filter(Boolean).join(',')}${videoLabel}`);
+    graph.push(`[${index}:${videoStreamIndex}]${[getVideoTimingFilter(rate), gpuFramesFilter, cropFilter, clipEnd != null ? `fps=source_fps,trim=end=${clipEnd}` : undefined].filter(Boolean).join(',')}${videoLabel}`);
     if (audioStreamIndex == null) return videoLabel;
     const audioLabel = `[segmenta${index}]`;
     const tempo = getAudioTempoFilter(rate);
@@ -210,7 +216,7 @@ export function buildSegmentConcatFilters({ segments, videoStreamIndex, audioStr
     }
     // The clip's own volume; the track volume is applied once, after the concat.
     const clipVolume = isClipVolumeChanged(segment) ? getVolumeFilter(combineAudioGain(undefined, segment)) : undefined;
-    graph.push(`[${index}:${audioStreamIndex}]${['asetpts=PTS-STARTPTS', tempo, clipVolume].filter(Boolean).join(',')}${audioLabel}`);
+    graph.push(`[${index}:${audioStreamIndex}]${['asetpts=PTS-STARTPTS', tempo, clipVolume, clipEnd != null ? `atrim=end=${clipEnd}` : undefined].filter(Boolean).join(',')}${audioLabel}`);
     return `${videoLabel}${audioLabel}`;
   });
   return { graph, labels: labels.join('') };
@@ -218,7 +224,7 @@ export function buildSegmentConcatFilters({ segments, videoStreamIndex, audioStr
 
 /** More clips than this at once would mean as many decoders open together. */
 const maxOneRunJoinClips = 8;
-/** Frames this close together keep a joined clip within a frame of its length, so texts stay on their clips. */
+/** Below this, a clip's length rounds to a whole frame by enough to move the texts after it. */
 const minOneRunJoinFps = 20;
 
 const parseFrameRate = (rate: string | undefined) => {
@@ -233,7 +239,7 @@ const parseFrameRate = (rate: string | undefined) => {
  */
 export function planOneRunJoin({ filePath, videoStream, segments, copyFileStreams, allFilesMeta, outFormat, preserveMetadataOnMerge, customTagsByFile, paramsByStreamId }: {
   filePath: string,
-  videoStream: { avg_frame_rate?: string | undefined, r_frame_rate?: string | undefined },
+  videoStream: { avg_frame_rate?: string | undefined },
   segments: DefiniteSegmentBase[],
   copyFileStreams: CopyfileStreams,
   allFilesMeta: AllFilesMeta,
@@ -243,11 +249,9 @@ export function planOneRunJoin({ filePath, videoStream, segments, copyFileStream
   paramsByStreamId: ParamsByStreamId,
 }) {
   if (segments.length < 2 || segments.length > maxOneRunJoinClips || preserveMetadataOnMerge) return undefined;
-  // Sparse frames (a low frame rate, or a screen recording that only writes a frame when something changes): each clip would
-  // take its length from its frames, so the joins and the texts would drift. Clip by clip fixes every clip's length.
-  const averageFps = parseFrameRate(videoStream.avg_frame_rate);
-  if (averageFps < minOneRunJoinFps || averageFps < parseFrameRate(videoStream.r_frame_rate) * 0.8) return undefined;
-  if (outFormat !== 'mp4' && outFormat !== 'mov' && outFormat !== 'matroska') return undefined;
+  if (parseFrameRate(videoStream.avg_frame_rate) < minOneRunJoinFps) return undefined;
+  // MP4 and MOV play at a constant frame rate, as the join makes its clips. Matroska keeps every frame, which is the old route's way.
+  if (outFormat !== 'mp4' && outFormat !== 'mov') return undefined;
   const sources = copyFileStreams.filter(({ streamIds }) => streamIds.length > 0);
   const meta = allFilesMeta[filePath];
   if (sources.length !== 1 || sources[0]!.path !== filePath || meta == null) return undefined;
