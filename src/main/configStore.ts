@@ -671,6 +671,17 @@ export async function init({ customConfigDir }: { customConfigDir: string | unde
     setStored('textShortcutMigrated', true);
   }
 
+  // The clips folder offer once more (Beta 7): "Show them" also marks it answered, and Reset all settings before 6.8
+  // cleared the folder but not that mark, so neither the list nor the offer could come back. Asked once more; a
+  // second "no" sticks.
+  if (store.get('clipsFolderOfferReaskMigrated') !== true) {
+    if (store.get('clipsFolder') == null && store.get('clipsFolderOfferDismissed') === true) {
+      logger.info('Offering the clips folder once more');
+      set('clipsFolderOfferDismissed', false);
+    }
+    setStored('clipsFolderOfferReaskMigrated', true);
+  }
+
   // Ctrl+Y redo for existing settings too, unless Ctrl+Y (either Ctrl key) already does something.
   if (store.get('redoCtrlYShortcutMigrated') !== true) {
     const existingBindings = store.get('keyBindings') as KeyBinding[];

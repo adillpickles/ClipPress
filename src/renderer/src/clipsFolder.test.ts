@@ -67,6 +67,18 @@ describe('listNewestClips', () => {
     expect(await clipsFolder.listNewestClips(join(dir, 'missing'), { limit: 3, exports: [], caseInsensitive: true })).toEqual([]);
   });
 
+  test('looks only in the folder itself when told to (OBS\'s folder, often all of Videos)', async () => {
+    const videos = join(dir, 'videos');
+    await mkdir(join(videos, 'Screen Recordings'), { recursive: true });
+    await writeFile(join(videos, '2026-10-09 13-36-11.mp4'), '');
+    await writeFile(join(videos, 'Screen Recordings', 'Screen Recording 2026-11-04 135106.mp4'), '');
+    await utimes(join(videos, '2026-10-09 13-36-11.mp4'), new Date(Date.UTC(2026, 9, 9)), new Date(Date.UTC(2026, 9, 9)));
+    const newestAnywhere = await clipsFolder.listNewestClips(videos, { limit: 1, exports: [], caseInsensitive: true });
+    expect(newestAnywhere.map((clip) => clip.name)).toEqual(['Screen Recording 2026-11-04 135106.mp4']);
+    const newestInIt = await clipsFolder.listNewestClips(videos, { limit: 1, exports: [], caseInsensitive: true, depth: 0 });
+    expect(newestInIt.map((clip) => clip.name)).toEqual(['2026-10-09 13-36-11.mp4']);
+  });
+
   test('knows ClipPress\'s own export names', () => {
     expect(clipsFolder.isClipPressExportName('19.8MB Quality Valorant.mp4')).toBe(true);
     expect(clipsFolder.isClipPressExportName('1.7MB Original clip.mp4')).toBe(true);

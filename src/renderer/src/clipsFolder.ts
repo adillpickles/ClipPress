@@ -25,7 +25,7 @@ export function isClipPressExportName(name: string) {
  * The newest videos in a folder and the two levels under it, newest first, leaving out ClipPress's own exports. A big
  * library (all of Videos, for OBS) is read a few files at a time, one folder after another, keeping only the newest.
  */
-export async function listNewestClips(folder: string, { limit, exports, caseInsensitive }: { limit: number, exports: readonly ShelfExport[], caseInsensitive: boolean }) {
+export async function listNewestClips(folder: string, { limit, exports, caseInsensitive, depth: maxDepth = clipsFolderDepth }: { limit: number, exports: readonly ShelfExport[], caseInsensitive: boolean, depth?: number | undefined }) {
   const outputs = new Set(exports.flatMap((entry) => entry.outputs.map((output) => shelfPathKey(output, caseInsensitive))));
   let newest: ShelfFile[] = [];
   const walk = async (dir: string, depth: number): Promise<void> => {
@@ -46,7 +46,7 @@ export async function listNewestClips(folder: string, { limit, exports, caseInse
       }
     }, { concurrency: 8 });
     newest = [...newest, ...found.flat()].sort((a, b) => b.modifiedAt - a.modifiedAt).slice(0, limit);
-    if (depth >= clipsFolderDepth) return;
+    if (depth >= maxDepth) return;
     for (const entry of entries) {
       // eslint-disable-next-line no-await-in-loop
       if (entry.isDirectory() && !entry.name.startsWith('.')) await walk(join(dir, entry.name), depth + 1);
@@ -112,7 +112,8 @@ export async function findRecorderFolders({ videosFolder, appDataFolder, exports
   exports: readonly ShelfExport[],
   caseInsensitive: boolean,
 }) {
-  const candidates: RecorderFolder[] = [];
+  // `depth`: how far down to look for its clips when telling which recorder was used last.
+  const candidates: (RecorderFolder & { depth?: number })[] = [];
   // NVIDIA App and GeForce Experience share this value; on some PCs the app also saves under Videos\NVIDIA.
   const nvidia = parseNvidiaSaveFolder(await mainApi.queryNvidiaCaptureSettings().catch(() => ''));
   if (nvidia != null) candidates.push({ recorder: 'NVIDIA', path: nvidia });
@@ -123,7 +124,9 @@ export async function findRecorderFolders({ videosFolder, appDataFolder, exports
   if (obsSettings != null) {
     const profile = parseIni(obsSettings)['Basic']?.['ProfileDir'];
     const basicIni = profile != null ? await readText(join(obsDir, 'basic', 'profiles', profile, 'basic.ini')) : undefined;
-    candidates.push({ recorder: 'OBS', path: (basicIni != null ? getObsRecordingFolder(basicIni) : undefined) ?? videosFolder });
+    // Only the videos right in it: OBS saves there, and its usual folder (Videos) holds other apps' folders, whose
+    // videos (a Snipping Tool screen recording) would otherwise be offered as "your OBS clips".
+    candidates.push({ recorder: 'OBS', path: (basicIni != null ? getObsRecordingFolder(basicIni) : undefined) ?? videosFolder, depth: 0 });
   }
   candidates.push(
     { recorder: 'Xbox Game Bar', path: join(videosFolder, 'Captures') },
@@ -133,12 +136,12 @@ export async function findRecorderFolders({ videosFolder, appDataFolder, exports
   // One after the other: Videos (OBS) holds the others' folders, so reading them at once would read it all twice.
   const seen = new Set<string>();
   const withClips: { candidate: RecorderFolder, newest: ShelfFile }[] = [];
-  for (const candidate of candidates) {
+  for (const { depth, ...candidate } of candidates) {
     const key = shelfPathKey(candidate.path, caseInsensitive).replace(/\/+$/, '');
     if (!seen.has(key)) {
       seen.add(key);
       // eslint-disable-next-line no-await-in-loop
-      const [newest] = await listNewestClips(candidate.path, { limit: 1, exports, caseInsensitive });
+      const [newest] = await listNewestClips(candidate.path, { limit: 1, exports, caseInsensitive, depth });
       if (newest != null) withClips.push({ candidate, newest });
     }
   }
