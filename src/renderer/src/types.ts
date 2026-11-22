@@ -107,6 +107,38 @@ export const textOverlayClipSchema = z.object({
 export type TextOverlayClip = z.infer<typeof textOverlayClipSchema>;
 export type OverlayClip = TextOverlayClip;
 
+/** A stretch of a sound played quieter, or not at all (Beta 7), in the sound's own seconds. */
+export const quietStretchSchema = z.object({
+  start: z.number(),
+  end: z.number(),
+  /** Unset with `muted`: silent. */
+  gainDb: z.number().optional(),
+  muted: z.boolean().optional(),
+});
+
+export type QuietStretch = z.infer<typeof quietStretchSchema>;
+
+/**
+ * A sound added under the video (Beta 7, its own lane): it plays straight through the finished video from `at`, not
+ * cut with the clips.
+ */
+export const addedSoundSchema = z.object({
+  soundId: z.string(),
+  path: z.string(),
+  /** Where it starts, in seconds of the finished video. */
+  at: z.number(),
+  /** The part of the file played, in the file's seconds. */
+  start: z.number(),
+  end: z.number(),
+  /** The file's length. */
+  duration: z.number(),
+  gainDb: z.number().optional(),
+  muted: z.boolean().optional(),
+  quiet: quietStretchSchema.array().optional(),
+});
+
+export type AddedSound = z.infer<typeof addedSoundSchema>;
+
 // todo remove some time in the future
 export const llcProjectV1Schema = z.object({
   version: z.literal(1),
@@ -140,6 +172,10 @@ export const llcProjectV3Schema = z.object({
   overlayClips: textOverlayClipSchema.array().optional(),
   /** The export's shape (Beta 7), when it isn't the recording's own. Older readers ignore it. */
   cropShape: z.enum(cropShapes).optional(),
+  /** Sounds added under the video (Beta 7). Older readers ignore them. */
+  addedSounds: addedSoundSchema.array().optional(),
+  /** Quiet or muted stretches of the recording's own sound (Beta 7), in the recording's seconds. */
+  recordingQuiet: quietStretchSchema.array().optional(),
 });
 
 export type LlcProject = z.infer<typeof llcProjectV3Schema>

@@ -1,0 +1,134 @@
+.lane {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-top: 1px solid var(--cp-line);
+  background: color-mix(in srgb, var(--gray-3) 30%, transparent);
+}
+
+/* An added sound under one exported clip; a sound under several clips is several pieces, joined at the seams. */
+.piece {
+  --sound-color: #9a8be0;
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  box-sizing: border-box;
+  overflow: hidden;
+  color: var(--sound-color);
+  background: color-mix(in srgb, var(--sound-color) 12%, transparent);
+  border-top: 1.5px solid var(--sound-color);
+  border-bottom: 1.5px solid var(--sound-color);
+  cursor: grab;
+}
+
+.pieceFirst {
+  border-left: 1.5px solid var(--sound-color);
+  border-top-left-radius: 7px;
+  border-bottom-left-radius: 7px;
+}
+
+.pieceLast {
+  border-right: 1.5px solid var(--sound-color);
+  border-top-right-radius: 7px;
+  border-bottom-right-radius: 7px;
+}
+
+:global(.light-theme) .piece {
+  --sound-color: #6b58c9;
+}
+
+.wave {
+  position: absolute;
+  inset: 1px 0;
+  width: 100%;
+  height: calc(100% - 2px);
+  pointer-events: none;
+  opacity: .9;
+}
+
+.label {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  transform: translateY(-50%);
+  max-width: calc(100% - 30px);
+  height: 14px;
+  padding: 0 5px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--gray-12);
+  background: color-mix(in srgb, var(--gray-1) 82%, transparent);
+  pointer-events: none;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.remove {
+  all: unset;
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: var(--gray-12);
+  background: color-mix(in srgb, var(--gray-1) 85%, transparent);
+  cursor: pointer;
+}
+
+.remove:hover {
+  color: #fff;
+  background: var(--red-9);
+}
+
+.piece:hover .remove {
+  display: inline-flex;
+}
+
+.handle {
+  all: unset;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  z-index: 1;
+  cursor: ew-resize;
+}
+
+.handle::before {
+  content: '';
+  position: absolute;
+  top: 30%;
+  bottom: 30%;
+  left: 2.5px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--sound-color);
+  opacity: 0;
+  transition: opacity .12s ease;
+}
+
+.piece:hover .handle::before {
+  opacity: .9;
+}
+
+.handleStart {
+  left: 0;
+}
+
+.handleEnd {
+  right: 0;
+}

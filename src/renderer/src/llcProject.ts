@@ -1,7 +1,7 @@
 import isEqual from 'lodash/isEqual';
 
 import { isDurationValid, mapSaveableSegments } from './segments';
-import type { CustomTagsByFile, LlcProject, OverlayClip, ParamsByStreamId, StateSegment, StreamParams } from './types';
+import type { AddedSound, CustomTagsByFile, LlcProject, OverlayClip, ParamsByStreamId, QuietStretch, StateSegment, StreamParams } from './types';
 import type { CropShape } from './segmentCrop';
 
 /** Stream params as stored: unset values (e.g. gain reset to 0 dB) are left out. */
@@ -32,11 +32,23 @@ function serializeProjectStreamEdits({ mediaFilePath, customTagsByFile, paramsBy
   };
 }
 
+/** The sounds of an edit (Beta 7): added under the video, and the quiet stretches of the recording's own. */
+export interface ProjectSounds {
+  added: AddedSound[],
+  recordingQuiet: QuietStretch[],
+}
+
+export const noProjectSounds: ProjectSounds = { added: [], recordingQuiet: [] };
+
+export const getProjectSounds = (project: Pick<LlcProject, 'addedSounds' | 'recordingQuiet'>): ProjectSounds => (
+  project.addedSounds == null && project.recordingQuiet == null ? noProjectSounds : { added: project.addedSounds ?? [], recordingQuiet: project.recordingQuiet ?? [] }
+);
+
 /**
  * A project's contents. No segments means the whole file, untouched: see `encodeLlcProjectFile`
  * for how that is stored.
  */
-export function buildLlcProjectData({ mediaFileName, mediaFilePath, cutSegments, customTagsByFile, paramsByStreamId, overlayClips, cropShape }: {
+export function buildLlcProjectData({ mediaFileName, mediaFilePath, cutSegments, customTagsByFile, paramsByStreamId, overlayClips, cropShape, sounds }: {
   mediaFileName: string,
   mediaFilePath: string,
   cutSegments: StateSegment[],
@@ -45,6 +57,8 @@ export function buildLlcProjectData({ mediaFileName, mediaFilePath, cutSegments,
   overlayClips?: OverlayClip[] | undefined,
   /** The export's shape; the recording's own isn't written. */
   cropShape?: CropShape | undefined,
+  /** Added sounds and quiet stretches (Beta 7). */
+  sounds?: ProjectSounds | undefined,
 }): LlcProject {
   return {
     version: 3,
@@ -54,6 +68,8 @@ export function buildLlcProjectData({ mediaFileName, mediaFilePath, cutSegments,
     streamEdits: serializeProjectStreamEdits({ mediaFilePath, customTagsByFile, paramsByStreamId }),
     ...(overlayClips != null && overlayClips.length > 0 ? { overlayClips } : {}),
     ...(cropShape != null && cropShape !== 'original' ? { cropShape } : {}),
+    ...(sounds != null && sounds.added.length > 0 ? { addedSounds: sounds.added } : {}),
+    ...(sounds != null && sounds.recordingQuiet.length > 0 ? { recordingQuiet: sounds.recordingQuiet } : {}),
   };
 }
 
@@ -112,7 +128,7 @@ function getLoadedEdits(project: LlcProject) {
   const cutSegments = getProjectSegmentsToLoad(project).map(({ start, end, name, tags, selected, speed, crop, audioGainDb, audioMuted }) => ({
     start, end, name: name ?? '', tags, selected: selected ?? true, speed, crop, audioGainDb, audioMuted: audioMuted === true ? true : undefined,
   }));
-  return { cutSegments, streamEdits: project.streamEdits, overlayClips: project.overlayClips ?? [], cropShape: project.cropShape ?? 'original' };
+  return { cutSegments, streamEdits: project.streamEdits, overlayClips: project.overlayClips ?? [], cropShape: project.cropShape ?? 'original', sounds: getProjectSounds(project) };
 }
 
 /** Whether two project files hold the same edits: they load the same, however each was written. */
@@ -122,5 +138,6 @@ export function isSameProjectEdits(a: LlcProject, b: LlcProject) {
 
 /** Whether a project holds anything that opening its media file would not produce by itself. */
 export function hasProjectEdits(project: LlcProject) {
-  return project.cutSegments.length > 0 || project.streamEdits != null || (project.overlayClips?.length ?? 0) > 0 || (project.cropShape ?? 'original') !== 'original';
+  return project.cutSegments.length > 0 || project.streamEdits != null || (project.overlayClips?.length ?? 0) > 0 || (project.cropShape ?? 'original') !== 'original'
+    || (project.addedSounds?.length ?? 0) > 0 || (project.recordingQuiet?.length ?? 0) > 0;
 }

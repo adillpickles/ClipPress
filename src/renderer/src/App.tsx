@@ -69,6 +69,9 @@ import { fitCropToRatio, getCropOutputSize, getCropShapeOptions, getCropShapeRat
 import type { CropShape, SegmentCrop } from './segmentCrop';
 import { getRotatedVideoDimensions } from './textOverlays';
 import { createTimelineMap, getMovedSegments, getPlaybackPieces } from './timelineMap';
+import { addQuietStretch, getExportedClipTimes, getExportLength, getOutputTimeAt, getQuietFactor, removeQuietStretchAt } from './addedSounds';
+import putSoundsIntoExports from './exportSounds';
+import useAddedSoundsPreview from './hooks/useAddedSoundsPreview';
 import { getShapedVideoStream } from './sizeLimitedResolution';
 import VolumeControl from './components/VolumeControl';
 import PlaybackStreamSelector from './components/PlaybackStreamSelector';
@@ -250,11 +253,13 @@ import type {
   EdlFileType,
   EdlImportType,
   FfmpegCommandLog,
+  AddedSound,
   FilesMeta,
   FileStats,
   OverlayClip,
   ParamsByStreamId,
   PlaybackMode,
+  QuietStretch,
   SegmentBase,
   SegmentColorIndex,
   SegmentTags,
@@ -280,14 +285,15 @@ import { parseFfprobeDuration } from '../../common/util.js';
 import useLoading from './hooks/useLoading';
 import useVideo from './hooks/useVideo';
 import { useTimeSelector } from './timeStore';
-import usePreviewAudioGain, { getPreviewGainFactor } from './hooks/usePreviewAudioGain';
+import usePreviewAudioGain, { getClipVolumeFactorAt, getPreviewGainFactor } from './hooks/usePreviewAudioGain';
 import type { PreviewClipVolume } from './hooks/usePreviewAudioGain';
 import useUndoableState from './hooks/useUndoableState';
 import EditHistoryOrder from './editHistoryOrder';
 import type { EditDomainHistory } from './editHistoryOrder';
 import useTimecode from './hooks/useTimecode';
 import useSegmentsAutoSave from './hooks/useSegmentsAutoSave';
-import { getProjectSegmentsToLoad } from './llcProject';
+import { getProjectSegmentsToLoad, getProjectSounds, noProjectSounds } from './llcProject';
+import type { ProjectSounds } from './llcProject';
 import type { ProjectSession } from './projectAutoSave';
 import saveBeforeClose from './saveBeforeClose';
 import { setCloseRequestHandlers } from './closeRequests';
@@ -411,7 +417,7 @@ function addSourceSafetyNotice(
   );
 }
 
-type EditDomain = 'segments' | 'overlays' | 'streamParams' | 'speedControls' | 'cropShape';
+type EditDomain = 'segments' | 'overlays' | 'streamParams' | 'speedControls' | 'cropShape' | 'sounds';
 
 // Not loaded at start, but once the start is over (below), so its first opening doesn't wait for it.
 const loadKeyboardShortcuts = () => import('./components/KeyboardShortcuts');
@@ -489,6 +495,10 @@ function App() {
   // The export's shape (Zoom / Crop's shape menu): one for the whole video; each clip's crop takes its ratio.
   const [cropShape, setCropShape, cropShapeHistory] = useUndoableState<CropShape>('original', {
     tracker: editHistoryOrder.tracker('cropShape'),
+  });
+  // Sounds added under the video and quiet stretches of the recording's own (Beta 7, the simple editor's sound lanes).
+  const [sounds, setSounds, soundsHistory] = useUndoableState<ProjectSounds>(noProjectSounds, {
+    tracker: editHistoryOrder.tracker('sounds'),
   });
   const [selectedOverlayId, setSelectedOverlayId] = useState<string>();
   // The text Add Text just made, typed into once its box shows (after Zoom / Crop closes, too).
@@ -1404,7 +1414,8 @@ function App() {
     streamParams: streamParamsHistory,
     speedControls: speedControlsHistory,
     cropShape: cropShapeHistory,
-  }), [cropShapeHistory, cutSegmentsHistory, overlayClipsHistory, speedControlsHistory, streamParamsHistory]);
+    sounds: soundsHistory,
+  }), [cropShapeHistory, cutSegmentsHistory, overlayClipsHistory, soundsHistory, speedControlsHistory, streamParamsHistory]);
   // Clips picked in the Clips panel (Ctrl or Shift+click, a selection box), for Delete; with none picked, Delete takes
   // the selected clip. Apart from a segment's own `selected`, which is whether it goes in the export.
   const [pickedClipIds, setPickedClipIds] = useState<readonly string[]>([]);
@@ -1486,14 +1497,24 @@ function App() {
   const hasSegmentVolumeChanges = segmentsOrInverse.selected.some((segment) => isClipVolumeChanged(segment));
   // Clip volumes play through the native player too (with the FFmpeg-assisted player they're only in the export).
   const previewClipVolumes = useMemo<PreviewClipVolume[]>(() => {
-    if (invertCutSegments || !cutSegments.some((segment) => segment.end != null && isClipVolumeChanged(segment))) return [];
+    const quiet = simpleMode && !invertCutSegments ? sounds.recordingQuiet : [];
+    if (invertCutSegments || (quiet.length === 0 && !cutSegments.some((segment) => segment.end != null && isClipVolumeChanged(segment)))) return [];
     // Where clips overlap, the same one wins as for the speed preview: the selected clip, then the first one.
     const active = cutSegments[currentSegIndexSafe];
     const ordered = active != null ? [active, ...cutSegments.filter((segment) => segment !== active)] : cutSegments;
-    return ordered.flatMap((segment) => (segment.end != null
+    const clipVolumes = ordered.flatMap((segment) => (segment.end != null
       ? [{ start: segment.start, end: segment.end, factor: getPreviewGainFactor(combineAudioGain(undefined, segment)) }]
       : []));
-  }, [currentSegIndexSafe, cutSegments, invertCutSegments]);
+    // Quiet stretches of the recording's sound (Beta 7) first, on top of the clip's volume: split where clips begin or end.
+    const quietVolumes = quiet.flatMap((stretch) => {
+      const edges = [...new Set([stretch.start, stretch.end, ...clipVolumes.flatMap((clip) => [clip.start, clip.end]).filter((time) => time > stretch.start && time < stretch.end)])].sort((a, b) => a - b);
+      return edges.slice(0, -1).map((start, i) => {
+        const end = edges[i + 1]!;
+        return { start, end, factor: getQuietFactor(stretch) * getClipVolumeFactorAt(clipVolumes, (start + end) / 2) };
+      });
+    });
+    return [...quietVolumes, ...clipVolumes];
+  }, [currentSegIndexSafe, cutSegments, invertCutSegments, simpleMode, sounds.recordingQuiet]);
   usePreviewAudioGain(videoRef, activeAudioStreams.length === 1 ? activeAudioGainByStreamId[activeAudioStreams[0]!.index] : undefined, filePath, previewClipVolumes);
   const [editingCropSegmentId, setEditingCropSegmentId] = useState<string>();
   // Finishes crop editing like its Done button (set by the crop editor while it's open).
@@ -1625,6 +1646,82 @@ function App() {
     if (clipVolumeEditor != null) changeSegmentVolume(clipVolumeEditor.segId, volume, dragId);
   }, [changeSegmentVolume, clipVolumeEditor]);
 
+  // Sounds added under the video (Beta 7): where each exported clip sits in the finished video, which they play along.
+  const exportedClipTimes = useMemo(() => (simpleMode && !invertCutSegments
+    ? getExportedClipTimes(segmentsOrInverse.selected.map((segment) => ({ ...segment, segId: cutSegments[segment.originalIndex]?.segId ?? String(segment.originalIndex) })))
+    : []), [cutSegments, invertCutSegments, segmentsOrInverse.selected, simpleMode]);
+  /** Changes an added sound (`null` removes it). */
+  const changeAddedSound = useCallback((soundId: string, patch: Partial<AddedSound> | null, options?: UndoableSetOptions) => {
+    setSounds((current) => ({
+      ...current,
+      added: patch == null ? current.added.filter((sound) => sound.soundId !== soundId) : current.added.map((sound) => (sound.soundId === soundId ? { ...sound, ...patch } : sound)),
+    }), options);
+  }, [setSounds]);
+  /** The quiet stretches of the recording's sound (`soundId` undefined) or of an added one. */
+  const changeQuietStretches = useCallback((soundId: string | undefined, update: (quiet: QuietStretch[]) => QuietStretch[], options?: UndoableSetOptions) => {
+    setSounds((current) => (soundId == null
+      ? { ...current, recordingQuiet: update(current.recordingQuiet) }
+      : { ...current, added: current.added.map((sound) => (sound.soundId === soundId ? { ...sound, quiet: update(sound.quiet ?? []) } : sound)) }), options);
+  }, [setSounds]);
+  // The simple editor's "Add its sound": its own lane, from the playhead on (in the finished video), the whole file.
+  const addSound = useCallback(async (path: string) => {
+    const meta = await readFileFfprobeMeta(path);
+    const duration = Number(meta.format.duration);
+    if (!(duration > 0) || !meta.streams.some((stream) => stream.codec_type === 'audio')) throw new UserFacingError(i18n.t('This file has no sound to add.'));
+    const at = getOutputTimeAt(exportedClipTimes, getRelevantTime(), currentCutSeg?.segId) ?? 0;
+    setSounds((current) => ({ ...current, added: [...current.added, { soundId: nanoid(), path, at, start: 0, end: duration, duration }] }));
+  }, [currentCutSeg?.segId, exportedClipTimes, getRelevantTime, setSounds]);
+  // The volume popover of an added sound or of a quiet stretch (the recording's when `soundId` is undefined).
+  const [soundVolumeEditor, setSoundVolumeEditor] = useState<{ soundId: string | undefined, stretchAt?: number | undefined, anchor: { x: number, y: number } }>();
+  const closeSoundVolumeEditor = useCallback(() => setSoundVolumeEditor(undefined), []);
+  const editSoundVolume = useCallback((soundId: string, anchor: { x: number, y: number }) => setSoundVolumeEditor({ soundId, anchor }), []);
+  // A drag across the recording's sound mutes that stretch; its button sets how quiet.
+  const addRecordingQuietStretch = useCallback((start: number, end: number) => changeQuietStretches(undefined, (quiet) => addQuietStretch(quiet, { start, end, muted: true })), [changeQuietStretches]);
+  const editRecordingQuiet = useCallback((stretchAt: number, anchor: { x: number, y: number }) => setSoundVolumeEditor({ soundId: undefined, stretchAt, anchor }), []);
+  const soundVolumeEditorSound = soundVolumeEditor?.soundId != null ? sounds.added.find((sound) => sound.soundId === soundVolumeEditor.soundId) : undefined;
+  const soundVolumeEditorStretch = soundVolumeEditor != null && soundVolumeEditor.stretchAt != null
+    ? (soundVolumeEditor.soundId == null ? sounds.recordingQuiet : soundVolumeEditorSound?.quiet ?? []).find((stretch) => soundVolumeEditor.stretchAt! >= stretch.start && soundVolumeEditor.stretchAt! < stretch.end)
+    : undefined;
+  const onSoundVolumeChange = useCallback(({ audioGainDb, audioMuted }: ClipVolumeChange, dragId: number | undefined) => {
+    if (soundVolumeEditor == null) return;
+    const options = dragId != null ? { coalesceKey: `sound-volume:${dragId}` } : undefined;
+    const { soundId, stretchAt } = soundVolumeEditor;
+    if (stretchAt != null) {
+      // Back to 100%: it plays as recorded, so the stretch goes.
+      const unchanged = !audioMuted && (audioGainDb == null || Math.abs(audioGainDb) < 0.05);
+      changeQuietStretches(soundId, (quiet) => (unchanged
+        ? removeQuietStretchAt(quiet, stretchAt)
+        : quiet.map((stretch) => (stretchAt >= stretch.start && stretchAt < stretch.end ? { start: stretch.start, end: stretch.end, ...(audioMuted ? { muted: true } : {}), ...(audioGainDb != null ? { gainDb: audioGainDb } : {}) } : stretch))), options);
+      return;
+    }
+    if (soundId != null) changeAddedSound(soundId, { gainDb: audioGainDb, muted: audioMuted ? true : undefined }, options);
+  }, [changeAddedSound, changeQuietStretches, soundVolumeEditor]);
+
+  /**
+   * After an export (simple editor): the added sounds and the recording's quiet stretches go into the files written,
+   * a file per clip with its clip's stretch of the finished video, a joined one with all of it.
+   */
+  const putExportSounds = useCallback(async ({ segments, files, merged, signal, warnings }: {
+    segments: readonly SegmentToExport[],
+    /** One per clip, in the same order (left out when they aren't). */
+    files: readonly { path: string, created: boolean }[],
+    merged: { path: string, created: boolean } | undefined,
+    signal: AbortSignal,
+    warnings: Set<string>,
+  }) => {
+    if (!simpleMode || invertCutSegments || (sounds.added.length === 0 && sounds.recordingQuiet.length === 0)) return;
+    const clips = getExportedClipTimes(segments.map((segment, index) => ({ ...segment, segId: String(index) })));
+    const perClip = files.length === clips.length ? files.flatMap((file, index) => (file.created && file !== merged ? [{ path: file.path, window: clips[index]! }] : [])) : [];
+    const joined = merged?.created ? [{ path: merged.path, window: { outStart: 0, outEnd: getExportLength(clips) } }] : [];
+    try {
+      await putSoundsIntoExports({ files: [...perClip, ...joined], sounds: sounds.added, recordingQuiet: sounds.recordingQuiet, clips, signal });
+    } catch (err) {
+      if (signal.aborted) throw err;
+      console.error('Putting the sounds into the export failed', err);
+      warnings.add(i18n.t('The added sound or a quiet stretch is missing from the export.'));
+    }
+  }, [invertCutSegments, simpleMode, sounds.added, sounds.recordingQuiet]);
+
   const toggleSegmentSpeedControls = useCallback(() => {
     if (currentCutSeg != null) toggleSpeedControlsForSegment(currentCutSeg.segId);
   }, [currentCutSeg, toggleSpeedControlsForSegment]);
@@ -1704,6 +1801,9 @@ function App() {
       playPieceRef.current = undefined;
     };
   }, [arrangedPieces, playbackMode, playing, videoRef]);
+  // Added sounds play along (Beta 7), with the clip being played: a copied clip is in the finished video twice.
+  const getPlayingSegId = useCallback(() => getPlayheadSegId() ?? currentSegRef.current?.segId, [getPlayheadSegId]);
+  useAddedSoundsPreview({ sounds: sounds.added, clips: exportedClipTimes, videoRef, playing: playing && playbackMode == null, getPlayingSegId });
 
   const hasSpedClips = !invertCutSegments && cutSegments.some((segment) => getSegmentSpeed(segment) !== 1);
   const lastPreviewFrameRef = useRef<PreviewFrame>();
@@ -1750,6 +1850,7 @@ function App() {
     paramsByStreamId,
     overlayClips,
     cropShape,
+    sounds,
   });
 
   // Old backups, and the edits of recordings gone for 30 days, go to the Recycle Bin while ClipPress is idle (#91): not
@@ -1851,14 +1952,14 @@ function App() {
     ];
     return files.flatMap(({ path, streams, added }) => {
       const pictures = getRealVideoStreams(streams);
-      const sounds = streams.filter((stream) => stream.codec_type === 'audio');
+      const soundStreams = streams.filter((stream) => stream.codec_type === 'audio');
       const name = (kind: 'video' | 'audio', number: number | undefined) => {
         if (kind === 'video') return added ? t('Added picture') : (number != null ? t('Picture {{number}}', { number }) : t('Picture'));
         return added ? t('Added sound') : (number != null ? t('Sound {{number}}', { number }) : t('Sound'));
       };
-      return [...pictures, ...sounds].map((stream) => {
+      return [...pictures, ...soundStreams].map((stream) => {
         const kind = stream.codec_type === 'video' ? 'video' as const : 'audio' as const;
-        const sameKind = kind === 'video' ? pictures : sounds;
+        const sameKind = kind === 'video' ? pictures : soundStreams;
         return {
           key: `${path}:${stream.index}`,
           kind,
@@ -2598,6 +2699,7 @@ function App() {
     streamParamsHistory.reset(new Map());
     overlayClipsHistory.reset([]);
     cropShapeHistory.reset('original');
+    soundsHistory.reset(noProjectSounds);
     editHistoryOrder.clear();
     setSelectedOverlayId(undefined);
     setDetectedFps(undefined);
@@ -2624,6 +2726,7 @@ function App() {
     overlayClipsHistory,
     resetVideoPlaybackRate,
     setProgress,
+    soundsHistory,
     streamParamsHistory,
     videoRef,
     setCommandedTime,
@@ -4535,6 +4638,13 @@ function App() {
         );
         appendSizeLimitedResultNotices(finalizedResults, notices, warnings, !exportGpuAcceleration);
 
+        await putExportSounds({
+          segments: sizeLimitedSegmentsForExport,
+          files: shouldProduceSeparateOutputs ? finalizedResults.slice(0, sizeLimitedSegmentsForExport.length) : [],
+          merged: willMerge ? finalizedResults.at(-1) : undefined,
+          signal: exportAbort.signal,
+          warnings,
+        });
         const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(finalizedResults.filter((result) => result.created).map((result) => result.path), warnings);
 
         if (firstCreatedResult != null && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
@@ -4807,6 +4917,7 @@ function App() {
           }
         }
 
+        await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, merged: mergedResult, signal: exportAbort.signal, warnings });
         const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
 
         if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
@@ -5076,6 +5187,7 @@ function App() {
       if (outFiles.some((file) => file.created) && areWeCutting) notices.add(i18n.t('Cutpoints may be inaccurate.'));
 
       // Note: this should be after cleanup, so we don't accidentally open two dialogs at the same time, leading to error *and* success dialog simultaneously https://github.com/mifi/lossless-cut/issues/2609
+      await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, merged: mergedResult, signal: exportAbort.signal, warnings });
       const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
 
       if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
@@ -5277,6 +5389,7 @@ function App() {
     preserveMetadataOnMerge,
     preserveMovData,
     prefersReducedMotion,
+    putExportSounds,
     resolveSafeOutPaths,
     setWorking,
     segmentsOrInverse.selected,
@@ -5631,9 +5744,10 @@ function App() {
       );
       overlayClipsHistory.reset(project.overlayClips ?? []);
       cropShapeHistory.reset(project.cropShape ?? 'original');
+      soundsHistory.reset(getProjectSounds(project));
       setSelectedOverlayId(undefined);
     },
-    [cropShapeHistory, loadCutSegments, overlayClipsHistory, streamParamsHistory],
+    [cropShapeHistory, loadCutSegments, overlayClipsHistory, soundsHistory, streamParamsHistory],
   );
 
   const loadSubtitleTrackToSegments = useCallback(
@@ -6801,6 +6915,10 @@ function App() {
             if (!simpleMode) setStreamsSelectorShown(true);
             return;
           }
+          if (openFileResponse === 'tracksAudio' && simpleMode) {
+            await addSound(firstNewFilePath);
+            return;
+          }
           if (openFileResponse === 'tracksAudio' || openFileResponse === 'tracksVideo') {
             await addStreamSourceFile(firstNewFilePath, openFileResponse === 'tracksAudio' ? 'audio' : 'video');
             return;
@@ -6840,6 +6958,7 @@ function App() {
       closeExportResultDialog,
       loadEdlFile,
       userOpenSingleFile,
+      addSound,
       addStreamSourceFile,
       filePath,
       showNotification,
@@ -7593,6 +7712,7 @@ function App() {
           paramsByStreamId,
           overlayClips,
           cropShape,
+          sounds,
         });
       }, i18n.t('Failed to export project'));
     },
@@ -7606,6 +7726,7 @@ function App() {
       overlayClips,
       paramsByStreamId,
       selectedSegments,
+      sounds,
       withErrorHandling,
     ],
   );
@@ -8472,6 +8593,13 @@ function App() {
                           showAudioLane={showAudioLane}
                           onEditClipVolume={hasAudio && !invertCutSegments ? editClipVolume : undefined}
                           audioHeader={audioHeader}
+                          addedSounds={simpleMode ? sounds.added : undefined}
+                          exportedClipTimes={exportedClipTimes}
+                          onChangeAddedSound={changeAddedSound}
+                          onEditSoundVolume={editSoundVolume}
+                          recordingQuiet={sounds.recordingQuiet}
+                          onAddQuietStretch={simpleMode ? addRecordingQuietStretch : undefined}
+                          onEditQuiet={editRecordingQuiet}
                           getCurrentTime={getRelevantTime}
                           onScrubbingChange={onTimelineScrubbingChange}
                           timeStore={timeStore}
@@ -8607,6 +8735,19 @@ function App() {
                   onChange={onClipVolumeChange}
                   onClose={closeClipVolumeEditor}
                   fallbackFocus={clipVolumeFallbackFocus}
+                />
+              )}
+
+              {soundVolumeEditor != null && (soundVolumeEditorStretch != null || (soundVolumeEditor.stretchAt == null && soundVolumeEditorSound != null)) && (
+                <ClipVolumePopover
+                  anchor={soundVolumeEditor.anchor}
+                  title={soundVolumeEditorStretch != null ? t('Stretch volume') : t('Sound volume')}
+                  clipLabel={soundVolumeEditorStretch != null ? '' : basename(soundVolumeEditorSound!.path)}
+                  audioGainDb={soundVolumeEditorStretch != null ? soundVolumeEditorStretch.gainDb : soundVolumeEditorSound!.gainDb}
+                  audioMuted={soundVolumeEditorStretch != null ? soundVolumeEditorStretch.muted === true || soundVolumeEditorStretch.gainDb == null : soundVolumeEditorSound!.muted === true}
+                  trackGainDb={undefined}
+                  onChange={onSoundVolumeChange}
+                  onClose={closeSoundVolumeEditor}
                 />
               )}
 

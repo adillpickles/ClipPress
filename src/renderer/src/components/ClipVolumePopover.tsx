@@ -17,8 +17,10 @@ export interface ClipVolumeChange {
  * right-clicking the clip on the audio track. It changes the export, on top of the track volume (when that isn't
  * 100%, a line says what the clip really plays at).
  */
-function ClipVolumePopover({ anchor, clipLabel, audioGainDb, audioMuted, trackGainDb, onChange, onClose, fallbackFocus }: {
+function ClipVolumePopover({ anchor, title, clipLabel, audioGainDb, audioMuted, trackGainDb, onChange, onClose, fallbackFocus }: {
   anchor: HTMLElement | { x: number, y: number },
+  /** Its heading: "Clip volume" unless said (an added sound's, a quiet stretch's). */
+  title?: string | undefined,
   clipLabel: string,
   audioGainDb: number | undefined,
   audioMuted: boolean,
@@ -78,12 +80,12 @@ function ClipVolumePopover({ anchor, clipLabel, audioGainDb, audioMuted, trackGa
       side={anchor instanceof HTMLElement ? 'below' : 'above'}
       opener={anchor instanceof HTMLElement ? (anchor.querySelector<HTMLElement>('button') ?? undefined) : undefined}
       onClose={onClose}
-      label={t('Clip volume')}
+      label={title ?? t('Clip volume')}
       keyboardFocus
       fallbackFocus={fallbackFocus}
     >
       <div className={styles['heading']}>
-        <span className={styles['title']}>{t('Clip volume')}</span>
+        <span className={styles['title']}>{title ?? t('Clip volume')}</span>
         <span className={styles['clipName']}>{clipLabel}</span>
       </div>
       <div className={styles['row']}>
@@ -106,7 +108,7 @@ function ClipVolumePopover({ anchor, clipLabel, audioGainDb, audioMuted, trackGa
           step={1}
           value={percent}
           list={ticksId}
-          aria-label={t('Clip volume')}
+          aria-label={title ?? t('Clip volume')}
           aria-valuetext={audioMuted ? t('Muted') : `${percent}%`}
           onPointerDown={() => {
             startInteraction();

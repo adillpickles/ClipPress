@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 
 import { peakBetween } from '../audioPeaks';
 import type { AudioPeaks } from '../audioPeaks';
-import type { StateSegment } from '../types';
+import type { QuietStretch, StateSegment } from '../types';
+import { getQuietFactor, getQuietFactorAt } from '../addedSounds';
 import { getPreviewGainFactor } from '../hooks/usePreviewAudioGain';
 import { combineAudioGain, dbToPercent, isClipVolumeChanged } from '../util/audioGain';
 import styles from './AudioLane.module.css';
@@ -15,7 +16,7 @@ import styles from './AudioLane.module.css';
  * The track volume scales the whole waveform, and a clip's own volume its stretch on top (as they play); a clip's
  * volume also shows as a small badge. Right-click a clip to change it.
  */
-function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTicked, invertCutSegments, toLanePercent, getSegmentLanePercent, pxToTime, lanePx, visibleStartPx, viewportPx, onClipContextMenu, onClipClick }: {
+function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTicked, invertCutSegments, toLanePercent, getSegmentLanePercent, pxToTime, lanePx, visibleStartPx, viewportPx, onClipContextMenu, onClipClick, quiet, pendingQuiet, onEditQuiet }: {
   peaks: AudioPeaks | undefined,
   /** The volume of the drawn track, under every clip's. */
   trackGainDb: number | undefined,
@@ -36,6 +37,12 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
   /** Opens the clip's volume popover at a point on screen. */
   onClipContextMenu?: ((index: number, point: { x: number, y: number }) => void) | undefined,
   onClipClick?: ((index: number) => void) | undefined,
+  /** Quiet or muted stretches of the sound (Beta 7), in the recording's seconds: drawn on each clip they're in. */
+  quiet?: readonly QuietStretch[] | undefined,
+  /** A stretch being dragged across the lane, in lane percent. */
+  pendingQuiet?: { left: number, right: number } | undefined,
+  /** Opens a stretch's volume popover. */
+  onEditQuiet?: ((stretchAt: number, point: { x: number, y: number }) => void) | undefined,
 }) {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -78,7 +85,7 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
     const ordered = active != null ? [active, ...segments.filter((seg) => seg !== active)] : segments;
     const louder = invertCutSegments ? [] : ordered.flatMap((seg) => (seg.end != null ? [{ start: seg.start, end: seg.end, factor: getPreviewGainFactor(combineAudioGain(undefined, seg)) }] : []));
     const trackFactor = getPreviewGainFactor(trackGainDb);
-    const volumeAt = (time: number) => trackFactor * (louder.find((clip) => time >= clip.start && time < clip.end)?.factor ?? 1);
+    const volumeAt = (time: number) => trackFactor * (louder.find((clip) => time >= clip.start && time < clip.end)?.factor ?? 1) * getQuietFactorAt(quiet, time);
 
     const mid = innerHeight / 2;
     // One path per colour, filled once each.
@@ -101,10 +108,10 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
     ctx.globalAlpha = 0.4;
     ctx.fill(cutBars);
     ctx.globalAlpha = 1;
-  }, [activeIndex, canvasLeft, canvasWidth, height, invertCutSegments, lanePx, noneTicked, peaks, pxToTime, segments, trackGainDb, viewportPx]);
+  }, [activeIndex, canvasLeft, canvasWidth, height, invertCutSegments, lanePx, noneTicked, peaks, pxToTime, quiet, segments, trackGainDb, viewportPx]);
 
   return (
-    <div className={styles['lane']} style={{ height }}>
+    <div className={styles['lane']} style={{ height }} data-audio-lane>
       <canvas ref={canvasRef} className={styles['canvas']} style={{ left: canvasLeft }} aria-hidden />
       {segments.map((seg, index) => {
         if (seg.end == null) return null;
@@ -149,6 +156,35 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
           </div>
         );
       })}
+      {/* Over the clips: each stretch where a clip plays it (a moved or copied clip has its own place). */}
+      {!invertCutSegments && quiet?.flatMap((stretch) => segments.flatMap((seg) => {
+        if (seg.end == null) return [];
+        const from = Math.max(stretch.start, seg.start);
+        const to = Math.min(stretch.end, seg.end);
+        if (!(to > from)) return [];
+        const segLanePercent = getSegmentLanePercent?.(seg.segId) ?? toLanePercent;
+        const left = segLanePercent(from);
+        const factor = getQuietFactor(stretch);
+        return [(
+          <div key={`${seg.segId}:${stretch.start}`} className={styles['quiet']} style={{ left: `${left}%`, width: `${segLanePercent(to) - left}%` }}>
+            <button
+              type="button"
+              className={styles['quietButton']}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                onEditQuiet?.(from, { x: rect.left + rect.width / 2, y: rect.top });
+              }}
+              title={t('Stretch volume')}
+              aria-label={t('Stretch volume')}
+            >
+              {factor === 0 ? <FiVolumeX aria-hidden /> : `${Math.round(factor * 100)}%`}
+            </button>
+          </div>
+        )];
+      }))}
+      {pendingQuiet != null && <div className={styles['quietPending']} style={{ left: `${Math.min(pendingQuiet.left, pendingQuiet.right)}%`, width: `${Math.abs(pendingQuiet.right - pendingQuiet.left)}%` }} aria-hidden />}
     </div>
   );
 }

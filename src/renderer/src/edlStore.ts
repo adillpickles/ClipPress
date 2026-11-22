@@ -10,6 +10,7 @@ import type { CustomTagsByFile, EdlExportType, EdlFileType, EdlImportType, GetFr
 import type { CropShape } from './segmentCrop';
 import { llcProjectV1Schema, llcProjectV2Schema, llcProjectV3Schema } from './types';
 import { buildLlcProjectData as buildProjectData, getProjectSegmentsToLoad } from './llcProject';
+import type { ProjectSounds } from './llcProject';
 import isDev from './isDev';
 import { createWriteFileAtomically } from './util/atomicWrite';
 
@@ -197,7 +198,7 @@ export async function askForEdlImport({ type, fps, fileDuration }: { type: EdlIm
   return readEdlFile({ type, path: firstFilePath, fps });
 }
 
-export async function exportEdlFile({ type, cutSegments, customOutDir, filePath, getFrameCount, customTagsByFile, paramsByStreamId, overlayClips, cropShape }: {
+export async function exportEdlFile({ type, cutSegments, customOutDir, filePath, getFrameCount, customTagsByFile, paramsByStreamId, overlayClips, cropShape, sounds }: {
   type: EdlExportType,
   cutSegments: StateSegment[],
   customOutDir?: string | undefined,
@@ -207,6 +208,7 @@ export async function exportEdlFile({ type, cutSegments, customOutDir, filePath,
   paramsByStreamId?: ParamsByStreamId | undefined,
   overlayClips?: OverlayClip[] | undefined,
   cropShape?: CropShape | undefined,
+  sounds?: ProjectSounds | undefined,
 }) {
   invariant(filePath != null);
 
@@ -243,6 +245,6 @@ export async function exportEdlFile({ type, cutSegments, customOutDir, filePath,
   else if (type === 'tsv-human') await saveTsv(savePath, cutSegments);
   else if (type === 'csv-human') await saveCsvHuman(savePath, cutSegments);
   else if (type === 'csv-frames') await saveCsvFrames({ path: savePath, cutSegments, getFrameCount });
-  else if (type === 'llc') await saveLlcProject({ savePath, mediaFilePath: filePath, cutSegments, customTagsByFile, paramsByStreamId, overlayClips, cropShape });
+  else if (type === 'llc') await saveLlcProject({ savePath, mediaFilePath: filePath, cutSegments, customTagsByFile, paramsByStreamId, overlayClips, cropShape, sounds });
   else if (type === 'srt') await saveSrt(savePath, cutSegments);
 }
