@@ -147,3 +147,13 @@
   box-shadow: var(--cp-focus-ring);
 }
 
+
+/* The simple editor's Split, Zoom / Crop and Add Text: square icon buttons (their tooltips name them). */
+.iconButton {
+  width: 2rem;
+  padding: 0;
+}
+
+.iconButton svg {
+  font-size: .95rem;
+}

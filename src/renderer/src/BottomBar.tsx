@@ -826,28 +826,45 @@ function BottomBar({
         </div>
 
         <div className={styles['transportRight']}>
+          {/* The simple editor shows these as icons: the tooltip names each and its key. */}
           {simpleMode && isFileOpened && (
             <Button
               size="sm"
+              className={styles['iconButton']}
               onClick={onSplitClip}
               disabled={!canSplitClip}
               title={canSplitClip ? t('Split the clip at the playhead') : t('Move the playhead onto the clip you want to split')}
+              aria-label={t('Split')}
               data-tip-keys={canSplitClip ? shortcutKeys('splitCurrentSegment') : undefined}
             >
               <FiScissors aria-hidden />
-              {t('Split')}
             </Button>
           )}
           {hasVideo && (
-            <Button size="sm" onClick={onEditSegmentCrop} disabled={!canEditSegmentCrop} title={t('Zoom in on part of the picture for this clip')} data-tip-keys={shortcutKeys('editCurrentSegmentCrop')}>
+            <Button
+              size="sm"
+              className={simpleMode ? styles['iconButton'] : undefined}
+              onClick={onEditSegmentCrop}
+              disabled={!canEditSegmentCrop}
+              title={t('Zoom in on part of the picture for this clip')}
+              aria-label={t('Zoom / Crop')}
+              data-tip-keys={shortcutKeys('editCurrentSegmentCrop')}
+            >
               <FiCrop aria-hidden />
-              {t('Zoom / Crop')}
+              {!simpleMode && t('Zoom / Crop')}
             </Button>
           )}
           {hasVideo && (
-            <Button size="sm" onClick={onAddTextOverlay} title={t('Add a caption at the current time')} data-tip-keys={shortcutKeys('addTextOverlay')}>
+            <Button
+              size="sm"
+              className={simpleMode ? styles['iconButton'] : undefined}
+              onClick={onAddTextOverlay}
+              title={t('Add a caption at the current time')}
+              aria-label={t('Add Text')}
+              data-tip-keys={shortcutKeys('addTextOverlay')}
+            >
               <FiType aria-hidden />
-              {t('Add Text')}
+              {!simpleMode && t('Add Text')}
             </Button>
           )}
         </div>

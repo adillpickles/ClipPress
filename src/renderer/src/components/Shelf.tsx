@@ -64,12 +64,15 @@ function ShelfRowInner({ item, state, thumbnail, requestThumbnail, onOpen }: {
         <span className={styles['name']} data-cuttable="">{basename(file.name, extname(file.name))}</span>
         <span className={styles['meta']}>
           {dateFormat.format(file.modifiedAt)} · {prettyBytes(file.size, { maximumFractionDigits: 0 })}
-          {file.edited && !exported && <span className={styles['edited']}> · {t('Edited')}</span>}
+          {/* "Up next" takes the tag's place, so there it stays in words. */}
+          {file.edited && !exported && state === 'next' && <span className={styles['edited']}> · {t('Edited')}</span>}
         </span>
       </span>
       {/* A status, not an action, so it isn't worded or drawn like a button. */}
       {state === 'open' && <span className={[styles['tag'], styles['tagCurrent']].join(' ')}>{t('Editing')}</span>}
       {state === 'next' && <span className={[styles['tag'], styles['tagNext']].join(' ')}>{t('Up next')}</span>}
+      {/* Saved edits, as Recent marks them on the start screen: easy to spot down the list. */}
+      {state == null && file.edited && !exported && <span className={[styles['tag'], styles['tagEdited']].join(' ')} title={t('Your edits to this clip are saved')}>{t('Edited')}</span>}
       {state == null && exported && <span className={styles['done']} title={t('Exported')}><FiCheck aria-label={t('Exported')} /></span>}
     </button>
   );
