@@ -165,3 +165,10 @@
   height: 1px;
   margin-top: -.5px;
 }
+
+/* Where the selected text's style bar sits (TextStyleBar), under the text; the bar itself takes the clicks. */
+.styleBarAnchor {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+}

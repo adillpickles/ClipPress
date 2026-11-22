@@ -160,7 +160,7 @@ async function prepareTextOverlayAssets({
   const written: string[] = [];
   const assets = await pMap(overlayClips, async (overlayClip, index) => {
     const width = Math.max(8, Math.round(rotatedVideoDimensions.width * overlayClip.box.width));
-    const imageData = await renderTextOverlayPng({ text: overlayClip.text, width, fontSize: getOverlayFontSize(overlayClip) * rotatedVideoDimensions.height });
+    const imageData = await renderTextOverlayPng({ text: overlayClip.text, width, fontSize: getOverlayFontSize(overlayClip) * rotatedVideoDimensions.height, style: overlayClip });
     // In ClipPress's temporary folder, so nothing appears next to the export while it runs (#51).
     const imagePath = join(getTempWorkDir(), `text-overlay-${nanoid()}-${index}.png`);
     try {

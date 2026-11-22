@@ -92,6 +92,16 @@ export const textOverlayClipSchema = z.object({
   /** Fraction of the video height. Older projects omit it and derive it from the box height. */
   fontSize: z.number().optional(),
   box: overlayBoxSchema,
+  // Its look (Beta 7): unset is the original white Arial with a soft shadow. Older readers ignore these.
+  /** A font installed on the PC; Arial where it isn't. */
+  fontFamily: z.string().optional(),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  underline: z.boolean().optional(),
+  /** "#rrggbb" */
+  color: z.string().regex(/^#[\da-f]{6}$/i).optional(),
+  /** The outline's colour ("#rrggbb"); none when unset. */
+  outline: z.string().regex(/^#[\da-f]{6}$/i).optional(),
 });
 
 export type TextOverlayClip = z.infer<typeof textOverlayClipSchema>;

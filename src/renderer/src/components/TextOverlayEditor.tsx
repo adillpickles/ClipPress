@@ -5,15 +5,21 @@ import { useTranslation } from 'react-i18next';
 import type { OverlayClip } from '../types';
 import type { UndoableSetOptions } from '../undoableHistory';
 import {
-  defaultTextOverlayFontFamily,
   fitTextOverlayBox,
   getOverlayFontSize,
   getRotatedVideoDimensions,
+  getTextOverlayFont,
   getTextOverlayOffsetAt,
+  getTextOverlayOutlineWidth,
+  getTextOverlayUnderlineRects,
   isOverlayActiveAtTime,
   layoutTextOverlay,
+  maxTextOverlayFontSize,
+  minTextOverlayFontSize,
   textOverlayLineHeight,
 } from '../textOverlays';
+import type { TextOverlayStyle } from '../textOverlays';
+import TextStyleBar from './TextStyleBar';
 import { moveTextBox, resizeTextBoxWidth, scaleTextBox } from '../textBox';
 import type { TextBoxCorner, TextBoxSide, TextBoxStart } from '../textBox';
 import holdDragCursor from '../dragCursor';
@@ -29,13 +35,20 @@ const snapPx = 6;
 
 type Gesture = { kind: 'move' } | { kind: 'corner', corner: TextBoxCorner } | { kind: 'side', side: TextBoxSide };
 
-const textStyle: CSSProperties = {
-  fontFamily: defaultTextOverlayFontFamily,
-  lineHeight: textOverlayLineHeight,
-  color: 'rgba(255, 255, 255, 0.98)',
-  textShadow: '0 1px 4px rgba(0, 0, 0, 0.9)',
-  whiteSpace: 'pre',
-};
+/** A text as the export draws it (renderTextOverlayPng): its font, colour, outline and underline, at the export's size. */
+function getPreviewTextStyle(style: TextOverlayStyle, fontSizePx: number): CSSProperties {
+  return {
+    font: getTextOverlayFont(style, fontSizePx),
+    lineHeight: textOverlayLineHeight,
+    color: style.color ?? 'rgba(255, 255, 255, 0.98)',
+    textShadow: '0 1px 4px rgba(0, 0, 0, 0.9)',
+    whiteSpace: 'pre',
+    ...(style.outline != null ? { WebkitTextStroke: `${getTextOverlayOutlineWidth(fontSizePx)}px ${style.outline}`, paintOrder: 'stroke fill' } : {}),
+  };
+}
+
+/** The size buttons' step, in the exported picture's pixels. */
+const sizeStepPx = 4;
 
 /**
  * One text's text box. Its ref callback stays the same while the box is there (an inline one changes every render, and
@@ -138,6 +151,10 @@ function TextOverlayEditor({
   // The text box only takes keyboard focus when the user asks to type: a text just added, a double-click or Enter.
   // Not when a box is selected or playback reaches it, which would take the keys from playback (Space, #67).
   const textAreasRef = useRef(new Map<string, HTMLTextAreaElement>());
+  const overlayClipsRef = useRef(overlayClips);
+  useEffect(() => {
+    overlayClipsRef.current = overlayClips;
+  }, [overlayClips]);
 
   const startTyping = useCallback((overlayId: string, at?: { x: number, y: number }) => {
     const textArea = textAreasRef.current.get(overlayId);
@@ -148,7 +165,8 @@ function TextOverlayEditor({
       // From the text's own layout (the box is laid out at the export's size, then scaled down to the preview).
       const rect = content.getBoundingClientRect();
       const scale = rect.width / content.offsetWidth;
-      caret = getTextOverlayOffsetAt({ text: textArea.value, widthPx: content.offsetWidth, fontSizePx: Number.parseFloat(getComputedStyle(textArea).fontSize), x: (at.x - rect.left) / scale, y: (at.y - rect.top) / scale });
+      const style = overlayClipsRef.current.find((overlayClip) => overlayClip.overlayId === overlayId) ?? {};
+      caret = getTextOverlayOffsetAt({ text: textArea.value, widthPx: content.offsetWidth, fontSizePx: Number.parseFloat(getComputedStyle(textArea).fontSize), x: (at.x - rect.left) / scale, y: (at.y - rect.top) / scale, style });
     }
     textArea.focus();
     // Where it was clicked, the caret alone (nothing selected); from Enter or Add Text, all of it, to type over.
@@ -183,6 +201,8 @@ function TextOverlayEditor({
       const { target } = event;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable)) return;
       if (target instanceof Element && target !== document.body && target !== document.documentElement && wrapperRef.current?.contains(target) !== true) return;
+      // The style bar's buttons keep their own Enter.
+      if (target instanceof Element && target.closest('[data-text-style-bar]') != null) return;
       event.preventDefault();
       event.stopPropagation();
       if (event.key === 'Enter') startTyping(overlayId);
@@ -202,8 +222,8 @@ function TextOverlayEditor({
     setTypingId((id) => (id === overlayId ? undefined : id));
   }, []);
 
-  const measureHeight = useCallback((text: string) => (fontSize: number, width: number) => (
-    layoutTextOverlay({ text, widthPx: width * video.width, fontSizePx: fontSize * video.height }).heightPx / video.height
+  const measureHeight = useCallback((overlayClip: OverlayClip) => (fontSize: number, width: number) => (
+    layoutTextOverlay({ text: overlayClip.text, widthPx: width * video.width, fontSizePx: fontSize * video.height, style: overlayClip }).heightPx / video.height
   ), [video.height, video.width]);
 
   const gestureCleanupRef = useRef<() => void>();
@@ -219,9 +239,9 @@ function TextOverlayEditor({
     if (active instanceof HTMLTextAreaElement && active !== textAreasRef.current.get(overlayClip.overlayId)) active.blur();
     onSelectOverlay?.(overlayClip.overlayId);
 
-    const { overlayId, text } = overlayClip;
+    const { overlayId } = overlayClip;
     const fontSize = getOverlayFontSize(overlayClip);
-    const fitHeight = measureHeight(text);
+    const fitHeight = measureHeight(overlayClip);
     const start: TextBoxStart = { box: overlayClip.box, height: fitHeight(fontSize, overlayClip.box.width), fontSize };
     const surface = { ...surfaceSize };
     const pointer = { x: event.clientX, y: event.clientY };
@@ -266,6 +286,19 @@ function TextOverlayEditor({
     window.addEventListener('blur', finish, { signal: listeners.signal });
   }, [measureHeight, onSelectOverlay, onUpdateOverlay, selectedOverlayId, startTyping, surfaceSize, typingId]);
 
+  // The style bar, for the selected text while it's on the picture (not while it's read-only, inside Zoom / Crop).
+  const styleBarClip = editable ? visibleOverlays.find((overlayClip) => overlayClip.overlayId === selectedOverlayId) : undefined;
+  const styleBarRef = useRef<HTMLDivElement>(null);
+  const [styleBarSize, setStyleBarSize] = useState({ width: 0, height: 0 });
+  const hasStyleBar = styleBarClip != null;
+  useEffect(() => {
+    const element = styleBarRef.current;
+    if (!hasStyleBar || element == null) return undefined;
+    const observer = new ResizeObserver(() => setStyleBarSize({ width: element.offsetWidth, height: element.offsetHeight }));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasStyleBar]);
+
   const surfaceStyle = useMemo<CSSProperties>(() => ({
     position: 'relative',
     width: surfaceSize.width,
@@ -281,11 +314,10 @@ function TextOverlayEditor({
           const typing = selected && typingId === overlayClip.overlayId;
           const fontSizePx = getOverlayFontSize(overlayClip) * video.height;
           const widthPx = overlayClip.box.width * video.width;
-          const layout = layoutTextOverlay({ text: overlayClip.text, widthPx, fontSizePx });
+          const layout = layoutTextOverlay({ text: overlayClip.text, widthPx, fontSizePx, style: overlayClip });
           const height = layout.heightPx * previewScale;
           const scaledTextStyle: CSSProperties = {
-            ...textStyle,
-            fontSize: fontSizePx,
+            ...getPreviewTextStyle(overlayClip, fontSizePx),
             padding: `${layout.paddingY}px ${layout.paddingX}px`,
           };
           // The side handles fit between the corners on a short box.
@@ -333,6 +365,11 @@ function TextOverlayEditor({
                     ))}
                   </div>
                 )}
+                {/* The underline, drawn where the export draws it (an outline would cover a CSS underline). */}
+                {overlayClip.underline === true && getTextOverlayUnderlineRects({ lines: layout.lines, fontSizePx, style: overlayClip, paddingX: layout.paddingX, paddingY: layout.paddingY, lineHeightPx: layout.lineHeightPx }).map((rect, index) => (
+                  // eslint-disable-next-line react/no-array-index-key
+                  <span key={index} aria-hidden style={{ position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height, background: overlayClip.color ?? 'rgba(255, 255, 255, 0.98)', pointerEvents: 'none' }} />
+                ))}
               </div>
 
               {selected && (
@@ -365,6 +402,33 @@ function TextOverlayEditor({
             </div>
           );
         })}
+        {styleBarClip != null && onUpdateOverlay != null && (() => {
+          // Under the text, or over it when there's no room below; within the preview at the sides.
+          const boxLeft = styleBarClip.box.x * surfaceSize.width;
+          const boxTop = styleBarClip.box.y * surfaceSize.height;
+          const boxHeight = layoutTextOverlay({ text: styleBarClip.text, widthPx: styleBarClip.box.width * video.width, fontSizePx: getOverlayFontSize(styleBarClip) * video.height, style: styleBarClip }).heightPx * previewScale;
+          const barWidth = styleBarSize.width || 420;
+          const barHeight = styleBarSize.height || 40;
+          const spare = (wrapperSize.width - surfaceSize.width) / 2;
+          const left = Math.min(Math.max(boxLeft + (styleBarClip.box.width * surfaceSize.width) / 2 - barWidth / 2, -spare + 8), surfaceSize.width + spare - barWidth - 8);
+          const below = boxTop + boxHeight + 12;
+          const top = below + barHeight <= surfaceSize.height + (wrapperSize.height - surfaceSize.height) / 2 - 8 ? below : boxTop - barHeight - 12;
+          const update = (change: Partial<TextOverlayStyle>, undo?: UndoableSetOptions) => onUpdateOverlay(styleBarClip.overlayId, (clip) => fitTextOverlayBox({ ...clip, ...change }, video.width, video.height), undo);
+          return (
+            <div ref={styleBarRef} className={styles['styleBarAnchor']} style={{ left, top }}>
+              <TextStyleBar
+                style={styleBarClip}
+                sizePx={getOverlayFontSize(styleBarClip) * video.height}
+                onChange={(change) => update(change)}
+                onColorDrag={(change) => update(change, { coalesceKey: `text-colour:${styleBarClip.overlayId}` })}
+                onSizeStep={(direction) => onUpdateOverlay(styleBarClip.overlayId, (clip) => {
+                  const fontSize = Math.min(maxTextOverlayFontSize, Math.max(minTextOverlayFontSize, getOverlayFontSize(clip) + (direction * sizeStepPx) / video.height));
+                  return fitTextOverlayBox({ ...clip, fontSize }, video.width, video.height);
+                })}
+              />
+            </div>
+          );
+        })()}
         {guides?.vertical && <div className={styles['guideVertical']} />}
         {guides?.horizontal && <div className={styles['guideHorizontal']} />}
       </div>

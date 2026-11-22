@@ -264,29 +264,87 @@ export function getOverlayFontSize(overlayClip: Pick<TextOverlayClip, 'fontSize'
   return clamp(Number.isFinite(fontSize) ? fontSize : defaultTextOverlayFontSize, minTextOverlayFontSize, maxTextOverlayFontSize);
 }
 
+/** A text's look: unset fields are the original white Arial with a soft shadow. */
+export type TextOverlayStyle = Pick<TextOverlayClip, 'fontFamily' | 'bold' | 'italic' | 'underline' | 'color' | 'outline'>;
+
+export const defaultTextOverlayColor = '#ffffff';
+
+/** The text's font, then Arial where the PC doesn't have it (a project opened on another PC). */
+export function getTextOverlayFontFamily(style: TextOverlayStyle) {
+  const family = style.fontFamily?.replaceAll(/["\\]/g, '').trim();
+  return family != null && family !== '' ? `"${family}", ${defaultTextOverlayFontFamily}` : defaultTextOverlayFontFamily;
+}
+
+/** The CSS / canvas font, one string for the layout, the preview and the exported picture. */
+export function getTextOverlayFont(style: TextOverlayStyle, fontSizePx: number) {
+  return `${style.italic === true ? 'italic ' : ''}${style.bold === true ? 'bold ' : ''}${fontSizePx}px ${getTextOverlayFontFamily(style)}`;
+}
+
+/** The outline's full width (half of it outside the letters): readable on busy game footage without swallowing them. */
+export const getTextOverlayOutlineWidth = (fontSizePx: number) => Math.max(1, fontSizePx * 0.1);
+/** The underline: under the baseline, as thick as a stroke of the letters. */
+export const getTextOverlayUnderline = (fontSizePx: number) => ({ offset: fontSizePx * 0.1, thickness: Math.max(1, fontSizePx * 0.06) });
+
 type MeasureContext = Pick<CanvasRenderingContext2D, 'font' | 'measureText'>;
 
-let sharedMeasureContext: MeasureContext | undefined;
+let sharedMeasureContext: CanvasRenderingContext2D | undefined;
 function getMeasureContext() {
   sharedMeasureContext ??= document.createElement('canvas').getContext('2d') ?? undefined;
   if (sharedMeasureContext == null) throw new Error('Failed to create text measuring canvas');
   return sharedMeasureContext;
 }
 
+type BaselineContext = Pick<CanvasRenderingContext2D, 'font' | 'measureText' | 'textBaseline'>;
+
+/**
+ * How far below a line's top its letters stand: where the browser puts the baseline in the preview (the font's ascent,
+ * below half of the line's extra height). The exported picture draws each line there too, so it matches the preview
+ * whatever the font (drawing from the em box's top, as before Beta 7, sat a little higher, most visibly in some fonts).
+ */
+export function getTextOverlayBaselineFromTop(style: TextOverlayStyle, fontSizePx: number, givenContext?: BaselineContext) {
+  const ctx = givenContext ?? getMeasureContext();
+  ctx.font = getTextOverlayFont(style, fontSizePx);
+  const { textBaseline: previousBaseline } = ctx;
+  ctx.textBaseline = 'alphabetic';
+  const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('Hg');
+  ctx.textBaseline = previousBaseline;
+  return ((fontSizePx * textOverlayLineHeight) - (ascent + descent)) / 2 + ascent;
+}
+
+/** Where a text's underlines go (video pixels from its box's top left): one geometry for the preview and the export. */
+export function getTextOverlayUnderlineRects({ lines, fontSizePx, style, paddingX, paddingY, lineHeightPx, ctx: givenContext }: {
+  lines: string[],
+  fontSizePx: number,
+  style: TextOverlayStyle,
+  paddingX: number,
+  paddingY: number,
+  lineHeightPx: number,
+  ctx?: BaselineContext | undefined,
+}) {
+  const ctx = givenContext ?? getMeasureContext();
+  const baselineFromTop = getTextOverlayBaselineFromTop(style, fontSizePx, ctx);
+  const { offset, thickness } = getTextOverlayUnderline(fontSizePx);
+  return lines.flatMap((line, index) => {
+    const { width } = ctx.measureText(line);
+    return width > 0 ? [{ x: paddingX, y: paddingY + (index * lineHeightPx) + baselineFromTop + offset, width, height: thickness }] : [];
+  });
+}
+
 /**
  * Wraps text to the box width at a fixed font size. The box grows to fit every line, so the
  * editor preview and the exported image share one layout (all values in video pixels).
  */
-export function layoutTextOverlay({ text, widthPx, fontSizePx, ctx: measureContext }: {
+export function layoutTextOverlay({ text, widthPx, fontSizePx, style = {}, ctx: measureContext }: {
   text: string,
   widthPx: number,
   fontSizePx: number,
+  style?: TextOverlayStyle | undefined,
   ctx?: MeasureContext | undefined,
 }) {
   const paddingX = fontSizePx * 0.35;
   const paddingY = fontSizePx * 0.2;
   const ctx = measureContext ?? getMeasureContext();
-  ctx.font = `${fontSizePx}px ${defaultTextOverlayFontFamily}`;
+  ctx.font = getTextOverlayFont(style, fontSizePx);
   const lines = wrapTextLines({ ctx, text, maxWidth: Math.max(1, widthPx - (paddingX * 2)) });
   const lineHeightPx = fontSizePx * textOverlayLineHeight;
   return { lines, lineHeightPx, paddingX, paddingY, heightPx: (lines.length * lineHeightPx) + (paddingY * 2) };
@@ -297,18 +355,19 @@ export function layoutTextOverlay({ text, widthPx, fontSizePx, ctx: measureConte
  * the export use: the line under it, then the letter boundary nearest it. For a click that starts typing: the
  * browser's own answer for a text box counts within the clicked line only.
  */
-export function getTextOverlayOffsetAt({ text, widthPx, fontSizePx, x, y, ctx: measureContext }: {
+export function getTextOverlayOffsetAt({ text, widthPx, fontSizePx, x, y, style = {}, ctx: measureContext }: {
   text: string,
   widthPx: number,
   fontSizePx: number,
   x: number,
   y: number,
+  style?: TextOverlayStyle | undefined,
   ctx?: MeasureContext | undefined,
 }) {
   const paddingX = fontSizePx * 0.35;
   const paddingY = fontSizePx * 0.2;
   const ctx = measureContext ?? getMeasureContext();
-  ctx.font = `${fontSizePx}px ${defaultTextOverlayFontFamily}`;
+  ctx.font = getTextOverlayFont(style, fontSizePx);
   const lines = wrapTextLinesAt({ ctx, text, maxWidth: Math.max(1, widthPx - (paddingX * 2)) });
   const lineHeightPx = fontSizePx * textOverlayLineHeight;
   const line = lines[clamp(Math.floor((y - paddingY) / lineHeightPx), 0, lines.length - 1)]!;
@@ -329,7 +388,7 @@ export function getTextOverlayOffsetAt({ text, widthPx, fontSizePx, x, y, ctx: m
 /** Box height (fraction of video height) that fits the clip's text; also pins the font size. */
 export function fitTextOverlayBox(overlayClip: TextOverlayClip, videoWidth: number, videoHeight: number, ctx?: MeasureContext): TextOverlayClip {
   const fontSize = getOverlayFontSize(overlayClip);
-  const { heightPx } = layoutTextOverlay({ text: overlayClip.text, widthPx: overlayClip.box.width * videoWidth, fontSizePx: fontSize * videoHeight, ctx });
+  const { heightPx } = layoutTextOverlay({ text: overlayClip.text, widthPx: overlayClip.box.width * videoWidth, fontSizePx: fontSize * videoHeight, style: overlayClip, ctx });
   return { ...overlayClip, fontSize, box: { ...overlayClip.box, height: Math.min(1, heightPx / videoHeight) } };
 }
 
@@ -337,12 +396,14 @@ export async function renderTextOverlayPng({
   text,
   width,
   fontSize,
+  style = {},
 }: {
   text: string,
   width: number,
   fontSize: number,
+  style?: TextOverlayStyle | undefined,
 }) {
-  const { lines, lineHeightPx, paddingX, paddingY, heightPx } = layoutTextOverlay({ text, widthPx: width, fontSizePx: fontSize });
+  const { lines, lineHeightPx, paddingX, paddingY, heightPx } = layoutTextOverlay({ text, widthPx: width, fontSizePx: fontSize, style });
 
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(8, Math.round(width));
@@ -352,16 +413,32 @@ export async function renderTextOverlayPng({
   if (ctx == null) throw new Error('Failed to create text overlay canvas');
 
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.font = `${fontSize}px ${defaultTextOverlayFontFamily}`;
-  ctx.textBaseline = 'top';
+  ctx.font = getTextOverlayFont(style, fontSize);
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-  ctx.shadowBlur = Math.max(2, fontSize * 0.12);
-  ctx.shadowOffsetX = Math.max(1, fontSize * 0.04);
-  ctx.shadowOffsetY = Math.max(1, fontSize * 0.04);
-
-  lines.forEach((line, index) => ctx.fillText(line, paddingX, paddingY + (index * lineHeightPx)));
+  const baselineFromTop = getTextOverlayBaselineFromTop(style, fontSize, ctx);
+  ctx.textBaseline = 'alphabetic';
+  const baselineOf = (index: number) => paddingY + (index * lineHeightPx) + baselineFromTop;
+  const setShadow = (on: boolean) => {
+    ctx.shadowColor = on ? 'rgba(0, 0, 0, 0.9)' : 'transparent';
+    ctx.shadowBlur = on ? Math.max(2, fontSize * 0.12) : 0;
+    ctx.shadowOffsetX = on ? Math.max(1, fontSize * 0.04) : 0;
+    ctx.shadowOffsetY = on ? Math.max(1, fontSize * 0.04) : 0;
+  };
+  // The soft shadow goes under whatever is drawn first: the outline when there is one, else the letters.
+  setShadow(true);
+  if (style.outline != null) {
+    ctx.strokeStyle = style.outline;
+    ctx.lineWidth = getTextOverlayOutlineWidth(fontSize);
+    ctx.lineJoin = 'round';
+    lines.forEach((line, index) => ctx.strokeText(line, paddingX, baselineOf(index)));
+    setShadow(false);
+  }
+  ctx.fillStyle = style.color ?? 'rgba(255, 255, 255, 0.98)';
+  lines.forEach((line, index) => ctx.fillText(line, paddingX, baselineOf(index)));
+  if (style.underline === true) {
+    getTextOverlayUnderlineRects({ lines, fontSizePx: fontSize, style, paddingX, paddingY, lineHeightPx, ctx })
+      .forEach((rect) => ctx.fillRect(rect.x, rect.y, rect.width, rect.height));
+  }
 
   // Encoded off the main thread (toDataURL blocked it, then went through base64 and back).
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
