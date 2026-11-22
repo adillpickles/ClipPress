@@ -1049,6 +1049,11 @@ function App() {
   const mainVideoStream = useMemo(() => videoStreams[0], [videoStreams]);
   const mainAudioStream = useMemo(() => audioStreams[0], [audioStreams]);
 
+  // Cut's "the original too" never recycles the recording open here (src/main/cutFiles.ts).
+  useEffect(() => {
+    mainApi.setOpenRecording(filePath);
+  }, [filePath]);
+
   // Without the extension: this names the exports, and "clip.mp4" looked like renaming the recording itself.
   useEffect(() => {
     setCurrentClipName(filePath != null ? parsePath(filePath).name : undefined);
@@ -3340,7 +3345,7 @@ function App() {
     exportedPaths: string[],
     mergedPath?: string | undefined,
     closeAfter: boolean,
-    showResult: (extras: { autoCopied?: Promise<boolean> | undefined, nextClipName?: string | undefined, mergedPath?: string | undefined }) => Promise<'next' | undefined>,
+    showResult: (extras: { autoCopied?: Promise<boolean> | undefined, nextClipName?: string | undefined, mergedPath?: string | undefined, originalPath?: string | undefined }) => Promise<'next' | undefined>,
   }) => {
     const copyPaths = mergedPath != null ? [mergedPath] : exportedPaths;
     const autoCopied = copyAfterExport && isWindows && copyPaths.length > 0
@@ -3350,7 +3355,7 @@ function App() {
       })
       : undefined;
     const next = simpleMode && exportedPaths.length > 0 ? nextClip : undefined;
-    const result = hideAllNotifications ? undefined : showResult({ autoCopied, nextClipName: next?.name, mergedPath });
+    const result = hideAllNotifications ? undefined : showResult({ autoCopied, nextClipName: next?.name, mergedPath, originalPath: filePath });
     if (result == null || next == null) {
       if (closeAfter) closeCurrentFileAfterExport();
       return;
@@ -3359,7 +3364,7 @@ function App() {
       if (choice === 'next') openShelfClipRef.current?.(next.path);
       else if (closeAfter) closeCurrentFileAfterExport();
     });
-  }, [closeCurrentFileAfterExport, copyAfterExport, hideAllNotifications, nextClip, simpleMode]);
+  }, [closeCurrentFileAfterExport, copyAfterExport, filePath, hideAllNotifications, nextClip, simpleMode]);
 
   /**
    * An export that came out empty (an MP4 header with no picture or sound: a few hundred bytes) is never shown as

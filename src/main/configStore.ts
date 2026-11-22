@@ -38,6 +38,7 @@ const defaults: Config = {
   exportConfirmEnabled: true,
   trashSourceAfterExport: false,
   trashProjectWithSource: true,
+  cutRecyclesOriginal: false,
   copyAfterExport: true,
   playOnOpen: false,
   askBeforeClose: false,

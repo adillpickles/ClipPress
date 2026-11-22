@@ -45,6 +45,8 @@ interface ExportResultExtras {
   nextClipName?: string | undefined,
   /** The merged file, when the export made one: it's the one a click or Ctrl+C copies. */
   mergedPath?: string | undefined,
+  /** The recording it was exported from, for the card's "Cut the original too". */
+  originalPath?: string | undefined,
 }
 
 export type ShowGenericDialog = (dialog: GenericDialogParams) => void;
@@ -258,7 +260,7 @@ export function useDialog() {
    * After an export: the result (ExportResult, where a file's name shows it in its folder), then Close, and when the
    * shelf has another clip to do, Next clip as the main button. Resolves with 'next' when that was chosen.
    */
-  const openExportResultDialog = useCallback(({ title, files, copyFiles, warnings, highlight, details, autoCopied, nextClipName }: {
+  const openExportResultDialog = useCallback(({ title, files, copyFiles, warnings, highlight, details, autoCopied, nextClipName, originalPath }: {
     title: string,
     files: string[],
     copyFiles: string[],
@@ -267,6 +269,7 @@ export function useDialog() {
     details?: ReactNode,
     autoCopied?: Promise<boolean> | undefined,
     nextClipName?: string | undefined,
+    originalPath?: string | undefined,
   }) => new Promise<'next' | undefined>((resolve) => {
     function ExportResultDialog() {
       const { onOpenChange } = useGenericDialogContext();
@@ -307,6 +310,7 @@ export function useDialog() {
             highlight={highlight}
             details={details}
             autoCopied={autoCopied}
+            originalPath={originalPath}
             // A panel: its X closes it; the only button is the one that does something.
             actions={nextClipName != null && (
               <DialogButton primary ref={mainRef} onClick={onNextClick} title={nextClipName}>{t('Next clip')}</DialogButton>
@@ -400,6 +404,7 @@ export function useDialog() {
     highlight,
     autoCopied: extras.autoCopied,
     nextClipName: extras.nextClipName,
+    originalPath: extras.originalPath,
     details: (notices.length > 0 || showAdvice) ? (
       <ul className={styles['detailsList']}>
         {notices.map((notice) => <li key={notice}>{notice}</li>)}
@@ -431,6 +436,7 @@ export function useDialog() {
     highlight,
     autoCopied: extras.autoCopied,
     nextClipName: extras.nextClipName,
+    originalPath: extras.originalPath,
     // The limit it was made for, with whatever else is worth knowing, kept out of the way.
     details: showDetails ? (
       <ul className={styles['detailsList']}>

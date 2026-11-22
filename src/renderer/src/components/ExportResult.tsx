@@ -9,6 +9,8 @@ import { readFileSize, showItemInFolder } from '../util';
 import { runSelfFileDrag } from '../selfFileDrag';
 import { formatClipLength } from '../util/clockTime';
 import { bytesPerMb } from '../sizeLimitedPlanner';
+import useUserSettings from '../hooks/useUserSettings';
+import renderKeys from './renderKeys';
 import styles from './ExportResult.module.css';
 
 /** The file name to show, without the folder it landed in. */
@@ -85,14 +87,26 @@ function makeDragIcon(img: HTMLImageElement) {
  * A picture of an exported file: hovering shows it can be copied, a click copies the video file itself (to paste into
  * a chat or a folder), its copy icon turning into a check mark for a moment, and it can be dragged out of the window.
  */
-function FileCard({ path, thumbnail, copied, onCopy, small = false }: {
+function FileCard({ path, thumbnail, copied, onCopy, onCut, canCutOriginal = false, small = false }: {
   path: string,
   thumbnail: string | null | undefined,
   copied: boolean,
   onCopy: (() => void) | undefined,
+  /** Cut, from the copy icon's menu: only on the big card. */
+  onCut?: (() => void) | undefined,
+  /** "Cut the original too" applies: the recording it came from is known. */
+  canCutOriginal?: boolean,
   small?: boolean,
 }) {
   const { t } = useTranslation();
+  const { cutRecyclesOriginal, setCutRecyclesOriginal } = useUserSettings();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
+  // Pointing at the copy icon opens Copy / Cut; the menu stays while the pointer is on the icon or on it.
+  const keepMenu = () => { clearTimeout(closeTimer.current); setMenuOpen(true); };
+  const leaveMenu = () => { clearTimeout(closeTimer.current); closeTimer.current = setTimeout(() => setMenuOpen(false), 250); };
+  const choose = (action: (() => void) | undefined) => { setMenuOpen(false); action?.(); };
   const dragIconRef = useRef<string>();
   const name = getResultFileName(path);
   const onDragStart = (e: DragEvent) => {
@@ -100,7 +114,7 @@ function FileCard({ path, thumbnail, copied, onCopy, small = false }: {
     runSelfFileDrag(() => mainApi.startFileDrag([path], dragIconRef.current)).catch((err: unknown) => console.warn('Unable to drag the exported file', err));
   };
   const onLoad = (e: SyntheticEvent<HTMLImageElement>) => { dragIconRef.current = makeDragIcon(e.currentTarget); };
-  return (
+  const card = (
     <button
       type="button"
       className={[styles['thumb'], ...(small ? [styles['thumbSmall']] : []), ...(copied ? [styles['thumbCopied']] : [])].join(' ')}
@@ -121,6 +135,52 @@ function FileCard({ path, thumbnail, copied, onCopy, small = false }: {
         </span>
       )}
     </button>
+  );
+  if (onCopy == null || onCut == null) return card;
+  return (
+    <div className={[styles['thumbWrap'], ...(copied ? [styles['thumbWrapCopied']] : [])].join(' ')}>
+      {card}
+      {/* Over the picture's copy icon, its own target: a click copies like the picture, pointing at it opens the menu. */}
+      <button
+        type="button"
+        className={styles['copyTarget']}
+        onClick={() => choose(onCopy)}
+        onPointerEnter={keepMenu}
+        onPointerLeave={leaveMenu}
+        onFocus={keepMenu}
+        onBlur={leaveMenu}
+        aria-label={t('Copy or cut {{file}}', { file: name })}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+      />
+      {menuOpen && (
+        <div className={styles['copyMenu']} role="menu" onPointerEnter={keepMenu} onPointerLeave={leaveMenu} onFocus={keepMenu} onBlur={leaveMenu}>
+          <button type="button" role="menuitem" className={styles['copyMenuItem']} onClick={() => choose(onCopy)}>
+            <span>{t('Copy')}</span>
+            <span className={styles['copyMenuKeys']}>{renderKeys(['ControlLeft', 'KeyC'])}</span>
+          </button>
+          <button type="button" role="menuitem" className={styles['copyMenuItem']} onClick={() => choose(onCut)}>
+            <span>{t('Cut')}</span>
+            <span className={styles['copyMenuKeys']}>{renderKeys(['ControlLeft', 'KeyX'])}</span>
+          </button>
+          {canCutOriginal && (
+            <>
+              <div className={styles['copyMenuLine']} />
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={cutRecyclesOriginal}
+                className={[styles['copyMenuItem'], styles['copyMenuCheck']].join(' ')}
+                onClick={() => setCutRecyclesOriginal(!cutRecyclesOriginal)}
+              >
+                <span className={styles['copyMenuBox']} aria-hidden>{cutRecyclesOriginal && <FiCheck />}</span>
+                <span>{t('Cut the original too')}</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -149,7 +209,7 @@ function getShowMs({ auto, ok }: { auto: boolean, ok: boolean }) {
  * The body of the dialog after an export: the exported video as a picture with its name, size and length; a click on
  * it copies the video file, and it can be dragged out. Real problems show plainly; everything else is under Details.
  */
-export default function ExportResult({ files, copyFiles, warnings, highlight, details, autoCopied, actions }: {
+export default function ExportResult({ files, copyFiles, warnings, highlight, details, autoCopied, actions, originalPath }: {
   /** Every file the export made, the merged one last. Empty when nothing was written. */
   files: string[],
   /** What a click on the main picture or Ctrl+C copies: the merged file when there is one, else every file. */
@@ -162,8 +222,11 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
   autoCopied?: Promise<boolean> | undefined,
   /** The dialog's buttons, bottom right, with Details tucked away at the left of the same row. */
   actions: ReactNode,
+  /** The recording the export came from, for "Cut the original too". */
+  originalPath?: string | undefined,
 }) {
   const { t } = useTranslation();
+  const { cutRecyclesOriginal } = useUserSettings();
   const facts = useFileFacts(files);
   const [canCopy, setCanCopy] = useState(false);
   // The last copy's outcome, for a moment: its files (as one key), and whether it was a click (or Ctrl+C), which
@@ -202,6 +265,19 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
     });
   }, [setOutcomeFor]);
 
+  // Cut: copied as Ctrl+C, then ClipPress sends the export (and with the tick, its original) to the Recycle Bin once
+  // nothing can still paste it (src/main/cutFiles.ts).
+  const cutPaths = useCallback((paths: string[]) => {
+    const key = paths.join('\n');
+    lastCopyRef.current += 1;
+    const copy = lastCopyRef.current;
+    setOutcomeFor({ key, auto: false, ok: true });
+    mainApi.cutFilesToClipboard(paths, cutRecyclesOriginal ? originalPath : undefined).catch((err: unknown) => {
+      console.warn('Unable to cut the exported file', err);
+      if (copy === lastCopyRef.current) setOutcomeFor({ key, auto: false, ok: false });
+    });
+  }, [cutRecyclesOriginal, originalPath, setOutcomeFor]);
+
   // The copy helper stays ready while the result is up (an export started it).
   useEffect(() => {
     if (canCopy) mainApi.warmCopyHelper().catch((err: unknown) => console.warn('Unable to start the copy helper', err));
@@ -212,18 +288,19 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
     if (autoCopied != null) showOutcome(mainKey, true, autoCopied);
   }, [autoCopied, mainKey, showOutcome]);
 
-  // Ctrl+C in the dialog copies the video, unless some text is selected.
+  // Ctrl+C in the dialog copies the video, unless some text is selected; Ctrl+X cuts it.
   useEffect(() => {
     if (!canCopy || copyFiles.length === 0) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.code !== 'KeyC' || e.shiftKey || e.altKey) return;
+      if (!(e.ctrlKey || e.metaKey) || (e.code !== 'KeyC' && e.code !== 'KeyX') || e.shiftKey || e.altKey) return;
       if ((window.getSelection()?.toString() ?? '') !== '') return;
       e.preventDefault();
-      copyPaths(copyFiles);
+      if (e.code === 'KeyX') cutPaths(copyFiles);
+      else copyPaths(copyFiles);
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [canCopy, copyFiles, copyPaths]);
+  }, [canCopy, copyFiles, copyPaths, cutPaths]);
 
   const single = files.length === 1 ? files[0] : undefined;
   // A click or Ctrl+C ticks every picture it took.
@@ -237,7 +314,14 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
     <div className={styles['result']}>
       {single != null && (
         <div className={styles['single']}>
-          <FileCard path={single} thumbnail={facts[single]?.thumbnail} copied={isCopied(single)} onCopy={canCopy ? () => copyPaths(copyFiles) : undefined} />
+          <FileCard
+            path={single}
+            thumbnail={facts[single]?.thumbnail}
+            copied={isCopied(single)}
+            onCopy={canCopy ? () => copyPaths(copyFiles) : undefined}
+            onCut={canCopy ? () => cutPaths(copyFiles) : undefined}
+            canCutOriginal={originalPath != null}
+          />
           <FileName path={single} />
           <div className={styles['facts']}>{formatFacts(facts[single] ?? {}) || ' '}</div>
         </div>

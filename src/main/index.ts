@@ -36,6 +36,7 @@ import { getInstallationDir } from './installation.js';
 import * as ffmpeg from './ffmpeg.js';
 import * as compatPlayer from './compatPlayer.js';
 import { canCopyFiles, copyFilesToClipboard, startFileDrag, warmCopyHelper } from './fileClipboard.js';
+import { cutFilesToClipboard, finishEarlierCuts, setOpenRecording } from './cutFiles.js';
 import { forgetEncoderCheck, getGpuAdapterVendors, readSavedEncoderCheck, saveEncoderCheck } from './encoderCheck.js';
 import { downloadMediaUrl } from './ffmpeg.js';
 import type UpdateController from './updateController.js';
@@ -583,8 +584,11 @@ async function init() {
     });
 
     ipcMain.on('renderer-ready', () => {
+      const firstReady = !rendererReady;
       rendererReady = true;
       preloadAfterFirstPage();
+      // Exports cut (Ctrl+X) last time go to the Recycle Bin now: whatever they were pasted into has had them.
+      if (firstReady) setTimeout(() => finishEarlierCuts().catch((err: unknown) => logger.warn('Could not finish earlier cuts', err)), 6000).unref();
       if (filesToOpen.length > 0) openFiles(filesToOpen);
       // An installed copy cleans up after its last update (updaterCache.ts) a moment after the start, whether or not
       // it checks for updates.
@@ -821,6 +825,8 @@ const remoteApi = {
   sendOsNotification,
   canCopyFiles: () => canCopyFiles,
   copyFilesToClipboard,
+  cutFilesToClipboard,
+  setOpenRecording,
   // Text on the clipboard: the page can't reach it itself since Electron 44.
   writeClipboardText: (text: string) => clipboard.writeText(text),
   readClipboardText: () => clipboard.readText(),

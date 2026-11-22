@@ -358,3 +358,116 @@
 :global(html.reduce-motion) .checkIcon {
   transition: none;
 }
+
+/* The big card's copy icon has its own target over the picture (ExportResult's FileCard): pointing at it opens Copy /
+   Cut. While the pointer is on it, the picture keeps its hover look. */
+.thumbWrap {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.thumbWrap:has(.copyTarget:hover) .thumb,
+.thumbWrap:has(.copyMenu) .thumb {
+  border-color: var(--cp-accent);
+}
+
+.thumbWrap:has(.copyTarget:hover) .thumb::after,
+.thumbWrap:has(.copyMenu) .thumb::after {
+  opacity: 1;
+}
+
+.thumbWrap:has(.copyTarget:hover) .copyBadge,
+.thumbWrap:has(.copyMenu) .copyBadge {
+  opacity: 1;
+  transform: scale(1);
+  background: rgb(10 14 20 / 80%);
+}
+
+.copyTarget {
+  all: unset;
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: 50%;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+}
+
+.copyTarget:focus-visible {
+  box-shadow: var(--cp-focus-ring);
+}
+
+/* The same surface as the app's popovers, drawn inside the card (a menu outside the dialog would close it). */
+.copyMenu {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  top: calc(50% + 1.5rem);
+  transform: translateX(-50%);
+  min-width: 13.5rem;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--cp-line-strong);
+  background: var(--cp-raised);
+  box-shadow: var(--cp-shadow-popover);
+  animation: copy-menu-in .12s ease;
+}
+
+@keyframes copy-menu-in {
+  from { opacity: 0; transform: translate(-50%, 3px); }
+  to { opacity: 1; transform: translateX(-50%); }
+}
+
+.copyMenuItem {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  width: 100%;
+  padding: .4rem .6rem;
+  border-radius: 8px;
+  color: var(--cp-text);
+  font-size: .85rem;
+  cursor: pointer;
+}
+
+.copyMenuItem:hover,
+.copyMenuItem:focus-visible {
+  background: var(--cp-accent-soft);
+}
+
+.copyMenuKeys {
+  margin-left: auto;
+  font-size: .8rem;
+}
+
+.copyMenuLine {
+  height: 1px;
+  margin: .3rem .4rem;
+  background: var(--cp-line);
+}
+
+.copyMenuCheck {
+  color: var(--cp-text-muted);
+  font-size: .82rem;
+}
+
+.copyMenuBox {
+  display: grid;
+  place-items: center;
+  width: .95rem;
+  height: .95rem;
+  border-radius: 4px;
+  border: 1.5px solid var(--cp-text-subtle);
+  color: var(--cp-accent);
+  font-size: .75rem;
+}
+
+.copyMenuCheck[aria-checked='true'] .copyMenuBox {
+  border-color: var(--cp-accent);
+}

@@ -122,6 +122,8 @@ export default function useUserSettingsRoot() {
   useEffect(() => safeSetConfig({ trashSourceAfterExport }), [trashSourceAfterExport]);
   const [trashProjectWithSource, setTrashProjectWithSource] = useState(safeGetConfigInitial('trashProjectWithSource'));
   useEffect(() => safeSetConfig({ trashProjectWithSource }), [trashProjectWithSource]);
+  const [cutRecyclesOriginal, setCutRecyclesOriginal] = useState(safeGetConfigInitial('cutRecyclesOriginal'));
+  useEffect(() => safeSetConfig({ cutRecyclesOriginal }), [cutRecyclesOriginal]);
   const [copyAfterExport, setCopyAfterExport] = useState(safeGetConfigInitial('copyAfterExport'));
   useEffect(() => safeSetConfig({ copyAfterExport }), [copyAfterExport]);
   const [playOnOpen, setPlayOnOpen] = useState(safeGetConfigInitial('playOnOpen'));
@@ -329,6 +331,7 @@ export default function useUserSettingsRoot() {
       keyBindings: setKeyBindings,
       autoSaveProjectFile: setAutoSaveProjectFile,
       trashProjectWithSource: setTrashProjectWithSource,
+      cutRecyclesOriginal: setCutRecyclesOriginal,
       enableUpdateCheck: setEnableUpdateCheck,
       updateMode: setUpdateMode,
       customFfPath: setCustomFfPath,
@@ -471,6 +474,7 @@ export default function useUserSettingsRoot() {
     exportConfirmEnabled,
     trashSourceAfterExport,
     trashProjectWithSource,
+    cutRecyclesOriginal,
     copyAfterExport,
     playOnOpen,
     segmentsToChapters,
@@ -577,6 +581,7 @@ export default function useUserSettingsRoot() {
     exportConfirmEnabled,
     trashSourceAfterExport,
     trashProjectWithSource,
+    cutRecyclesOriginal,
     copyAfterExport,
     playOnOpen,
     segmentsToChapters,
@@ -701,6 +706,7 @@ export default function useUserSettingsRoot() {
     setExportConfirmEnabled,
     setTrashSourceAfterExport,
     setTrashProjectWithSource,
+    setCutRecyclesOriginal,
     setCopyAfterExport,
     setPlayOnOpen,
     setSegmentsToChapters,

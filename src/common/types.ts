@@ -116,6 +116,8 @@ export interface Config {
   trashSourceAfterExport: boolean,
   /** When ClipPress moves the source recording to the Recycle Bin after an export, move every copy of its edits there too. */
   trashProjectWithSource: boolean,
+  /** Cut (Ctrl+X) on the Exported card also sends the recording it came from to the Recycle Bin, with the export. */
+  cutRecyclesOriginal: boolean,
   /** After an export, put the exported video on the clipboard (Windows), to paste it straight into a chat. */
   copyAfterExport: boolean,
   /** Start playing a clip as soon as it opens. */
