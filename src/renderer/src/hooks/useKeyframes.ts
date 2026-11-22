@@ -1,6 +1,5 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import sortBy from 'lodash/sortBy';
-import useDebounceOld from 'react-use/lib/useDebounce'; // Want to phase out this
 import { useTranslation } from 'react-i18next';
 
 import type { Frame } from '../ffmpeg';
@@ -8,14 +7,15 @@ import { readFramesAroundTime, findNearestKeyFrameTime as ffmpegFindNearestKeyFr
 import type { FFprobeStream } from '../../../common/ffprobe';
 import { getFrameCountRaw } from '../edlFormats';
 import type { HandleError } from '../contexts';
+import type { TimeStore } from '../timeStore';
 
 
 const toObj = (map: Frame[]) => Object.fromEntries(map.map((frame) => [frame.time, frame]));
 
-function useKeyframes({ keyframesEnabled, filePath, commandedTime, videoStream, detectedFps, ffmpegExtractWindow, maxKeyframes, currentCutSegOrWholeTimeline, setWorking, setMaxKeyframes, handleError }: {
+function useKeyframes({ keyframesEnabled, filePath, timeStore, videoStream, detectedFps, ffmpegExtractWindow, maxKeyframes, currentCutSegOrWholeTimeline, setWorking, setMaxKeyframes, handleError }: {
   keyframesEnabled: boolean,
   filePath: string | undefined,
-  commandedTime: number,
+  timeStore: TimeStore,
   videoStream: FFprobeStream | undefined,
   detectedFps: number | undefined,
   ffmpegExtractWindow: number,
@@ -56,9 +56,11 @@ function useKeyframes({ keyframesEnabled, filePath, commandedTime, videoStream, 
     setNeighbouringKeyFrames({});
   }, [filePath, videoStream]);
 
-  // (react-use's debounce ignores a returned cleanup, so a read can't be cancelled from here: see fileGenerationRef.)
-  useDebounceOld(() => {
-    (async () => {
+  // Half a second after the playhead was last put somewhere (or a setting below changed). The time comes from the
+  // store, so a scrub doesn't render the editor for this. (A read can't be cancelled from here: see fileGenerationRef.)
+  useEffect(() => {
+    const read = async () => {
+      const commandedTime = timeStore.getCommandedTime();
       // See getIntervalAroundTime
       // We still want to calculate keyframes even if not shouldShowKeyframes because maybe we want to be able to step to the closest keyframe
       const shouldRun = keyframesEnabled && filePath != null && videoStream && commandedTime != null && !readingKeyframesPromise.current;
@@ -97,9 +99,21 @@ function useKeyframes({ keyframesEnabled, filePath, commandedTime, videoStream, 
       } finally {
         if (readingKeyframesPromise.current === promise) readingKeyframesPromise.current = undefined;
       }
-    })();
-    // NOTE: you have to manually pass dependencies here, eslint doesn't recognize it
-  }, 500, [keyframesEnabled, filePath, commandedTime, videoStream, ffmpegExtractWindow, maxKeyframes]);
+    };
+    let timer = setTimeout(read, 500);
+    let lastTime = timeStore.getCommandedTime();
+    const unsubscribe = timeStore.subscribe(() => {
+      const time = timeStore.getCommandedTime();
+      if (time === lastTime) return;
+      lastTime = time;
+      clearTimeout(timer);
+      timer = setTimeout(read, 500);
+    });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [keyframesEnabled, filePath, timeStore, videoStream, ffmpegExtractWindow, maxKeyframes]);
 
   const readAllKeyframes = useCallback(async () => {
     const { start, end } = currentCutSegOrWholeTimeline;

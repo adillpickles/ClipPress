@@ -37,6 +37,7 @@ import Select from './components/Select';
 import Button from './components/Button';
 import styles from './BottomBar.module.css';
 import formatClockTime from './util/clockTime';
+import { useRelevantTime, type TimeStore } from './timeStore';
 import { useSegColors } from './contexts';
 
 import { withBlur, mirrorTransform } from './util';
@@ -331,6 +332,11 @@ const CutTimeInput = memo(
   },
 );
 
+/** The playhead's time. Its own component, so playing and scrubbing render these few characters and nothing else. */
+function CurrentTime({ timeStore, format }: { timeStore: TimeStore, format: (seconds: number) => string }) {
+  return format(useRelevantTime(timeStore));
+}
+
 function BottomBar({
   zoom,
   setZoom,
@@ -382,7 +388,7 @@ function BottomBar({
   canEditSegmentCrop,
   onSplitClip,
   canSplitClip,
-  relevantTime,
+  timeStore,
   fileDuration,
   goToTimecode,
   formatTimeAndFrames,
@@ -439,7 +445,7 @@ function BottomBar({
   /** Simple mode's Split button: splits the clip under the playhead in two. */
   onSplitClip: () => void;
   canSplitClip: boolean;
-  relevantTime: number;
+  timeStore: TimeStore;
   fileDuration: number | undefined;
   goToTimecode: () => void;
   formatTimeAndFrames: (seconds: number) => string;
@@ -583,9 +589,9 @@ function BottomBar({
   );
 
   const showHours = (fileDuration ?? 0) >= 3600;
-  const currentTimeLabel = simpleMode
-    ? formatClockTime(relevantTime + startTimeOffset, { decimals: 2, showHours })
-    : formatTimeAndFrames(relevantTime + startTimeOffset);
+  const formatCurrentTime = useCallback((seconds: number) => (simpleMode
+    ? formatClockTime(seconds + startTimeOffset, { decimals: 2, showHours })
+    : formatTimeAndFrames(seconds + startTimeOffset)), [formatTimeAndFrames, showHours, simpleMode, startTimeOffset]);
   const durationLabel = fileDuration != null
     ? (simpleMode ? formatClockTime(fileDuration + startTimeOffset, { decimals: 2, showHours }) : formatTimecode({ seconds: fileDuration + startTimeOffset }))
     : undefined;
@@ -619,7 +625,7 @@ function BottomBar({
             title={t('Go to a time')}
             data-tip-keys={shortcutKeys('goToTimecode')}
           >
-            <span className={styles['timeCurrent']}>{currentTimeLabel}</span>
+            <span className={styles['timeCurrent']}><CurrentTime timeStore={timeStore} format={formatCurrentTime} /></span>
             {durationLabel != null && <span className={styles['timeDuration']}>{` / ${durationLabel}`}</span>}
           </button>
 

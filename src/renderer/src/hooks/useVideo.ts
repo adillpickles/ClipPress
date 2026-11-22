@@ -4,12 +4,13 @@ import type { ChromiumHTMLVideoElement, PlaybackMode } from '../types';
 import { showPlaybackFailedMessage } from '../swal';
 import { createSeekQueue } from '../seekQueue';
 import { getVideoPlaybackRate, stepUserPlaybackRate } from '../previewPlaybackRate';
+import { createTimeStore } from '../timeStore';
 
 export default ({ filePath }: { filePath: string | undefined }) => {
-  const [commandedTime, setCommandedTimeRaw] = useState(0);
+  // The playhead's time lives in a store, not in state: see timeStore.ts.
+  const timeStore = useMemo(() => createTimeStore(), []);
   const [playbackRate, setPlaybackRateState] = useState(1);
   const [outputPlaybackRate, setOutputPlaybackRateState] = useState(1);
-  const [playerTime, setPlayerTime] = useState<number>();
   const [playbackMode, setPlaybackModeState] = useState<PlaybackMode>();
   const playbackModeRef = useRef<PlaybackMode>();
 
@@ -74,7 +75,7 @@ export default ({ filePath }: { filePath: string | undefined }) => {
     applyPlaybackRate();
   }, [applyPlaybackRate]);
 
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlayingState] = useState(false);
   const playingRef = useRef(false);
 
   // Coalesces seeks while scrubbing; see seekQueue.ts.
@@ -90,12 +91,12 @@ export default ({ filePath }: { filePath: string | undefined }) => {
 
   const onSeeked = useCallback<ReactEventHandler<HTMLVideoElement>>(() => seekQueue.landed(), [seekQueue]);
 
-  const commandedTimeRef = useRef(commandedTime);
+  const commandedTimeRef = useRef(0);
 
   const setCommandedTime = useCallback((t: number) => {
     commandedTimeRef.current = t;
-    setCommandedTimeRaw(t);
-  }, []);
+    timeStore.update({ commandedTime: t });
+  }, [timeStore]);
 
   const seekAbs = useCallback((val: number | undefined) => {
     if (filePath == null) return;
@@ -110,34 +111,45 @@ export default ({ filePath }: { filePath: string | undefined }) => {
   }, [filePath, setCommandedTime, smoothSeek]);
 
   // Relevant time is the player's playback position if we're currently playing - if not, it's the user's commanded time.
-  const relevantTime = useMemo(() => (playing ? playerTime : commandedTime) || 0, [commandedTime, playerTime, playing]);
-  // The reason why we also have a getter is because it can be used when we need to get the time, but don't want to re-render for every time update (which can be heavy!)
+  // What renders with it reads the store (timeStore.ts); this getter is for code that needs the time right now.
   const getRelevantTime = useCallback(() => (playingRef.current ? videoRef.current?.currentTime : commandedTimeRef.current) || 0, []);
 
   const seekRel = useCallback((val: number) => {
     seekAbs(getRelevantTime() + val);
   }, [getRelevantTime, seekAbs]);
 
+  const setPlaying = useCallback((val: boolean) => {
+    playingRef.current = val;
+    timeStore.update({ playing: val });
+    setPlayingState(val);
+  }, [timeStore]);
+
   const onPlayingChange = useCallback((val: boolean) => {
     playingRef.current = val;
-    setPlaying(val);
-    // Timeupdates are only kept while playing, so start from where the video is.
-    if (val && videoRef.current) setPlayerTime(videoRef.current.currentTime);
-    if (!val && videoRef.current) {
+    setPlayingState(val);
+    if (videoRef.current == null) {
+      timeStore.update({ playing: val });
+    } else if (val) {
+      // Timeupdates are only kept while playing, so start from where the video is.
+      timeStore.update({ playing: val, playerTime: videoRef.current.currentTime });
+    } else {
       // A seek still on its way (e.g. playback paused for a scrub) is where the user asked to be.
-      setCommandedTime(seekQueue.latestTarget() ?? videoRef.current.currentTime);
+      const commandedTime = seekQueue.latestTarget() ?? videoRef.current.currentTime;
+      commandedTimeRef.current = commandedTime;
+      timeStore.update({ playing: val, commandedTime });
     }
-  }, [seekQueue, setCommandedTime]);
+  }, [seekQueue, timeStore]);
+
+  const setPlayerTime = useCallback((playerTime: number) => timeStore.update({ playerTime }), [timeStore]);
 
   const onStopPlaying = useCallback(() => {
     onPlayingChange(false);
   }, [onPlayingChange]);
 
   const onVideoAbort = useCallback(() => {
-    playingRef.current = false;
     setPlaying(false); // we want to preserve current time https://github.com/mifi/lossless-cut/issues/1674#issuecomment-1658937716
     setPlaybackMode(undefined);
-  }, [setPlaybackMode]);
+  }, [setPlaybackMode, setPlaying]);
 
   const onStartPlaying = useCallback(() => onPlayingChange(true), [onPlayingChange]);
 
@@ -174,7 +186,7 @@ export default ({ filePath }: { filePath: string | undefined }) => {
     setSegmentPreviewSpeed,
     outputPlaybackRate,
     setOutputPlaybackRate,
-    commandedTime,
+    timeStore,
     setCommandedTime,
     commandedTimeRef,
     playing,
@@ -187,14 +199,12 @@ export default ({ filePath }: { filePath: string | undefined }) => {
     seekRel,
     play,
     pause,
-    relevantTime,
     getRelevantTime,
     onVideoAbort,
     setOutputPlaybackRateState: setOutputPlaybackRateQuietly,
     playbackMode,
     setPlaybackMode,
     playbackModeRef,
-    playerTime,
     setPlayerTime,
   };
 };

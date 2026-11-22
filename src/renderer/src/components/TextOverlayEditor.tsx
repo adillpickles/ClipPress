@@ -17,6 +17,7 @@ import {
 import { moveTextBox, resizeTextBoxWidth, scaleTextBox } from '../textBox';
 import type { TextBoxCorner, TextBoxSide, TextBoxStart } from '../textBox';
 import holdDragCursor from '../dragCursor';
+import { useTimeSelector, type TimeStore } from '../timeStore';
 import styles from './TextOverlayEditor.module.css';
 
 const corners: TextBoxCorner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
@@ -57,7 +58,7 @@ function OverlayTextArea({ overlayId, onTextAreaRef, ...props }: { overlayId: st
 function TextOverlayEditor({
   overlayClips,
   selectedOverlayId,
-  relevantTime,
+  timeStore,
   videoWidth,
   videoHeight,
   rotation,
@@ -70,7 +71,7 @@ function TextOverlayEditor({
 }: {
   overlayClips: OverlayClip[],
   selectedOverlayId: string | undefined,
-  relevantTime: number,
+  timeStore: TimeStore,
   videoWidth: number,
   videoHeight: number,
   rotation: number | undefined,
@@ -125,7 +126,12 @@ function TextOverlayEditor({
   // Preview pixels per video pixel.
   const previewScale = surfaceSize.height / video.height;
 
-  const visibleOverlays = useMemo(() => overlayClips.filter((overlayClip) => isOverlayActiveAtTime(overlayClip, relevantTime)), [overlayClips, relevantTime]);
+  // Renders when the texts on screen change, not for every new time.
+  const visibleIds = useTimeSelector(timeStore, ({ relevantTime }) => overlayClips.filter((overlayClip) => isOverlayActiveAtTime(overlayClip, relevantTime)).map((overlayClip) => overlayClip.overlayId).join('\n'));
+  const visibleOverlays = useMemo(() => {
+    const ids = new Set(visibleIds.split('\n'));
+    return overlayClips.filter((overlayClip) => ids.has(overlayClip.overlayId));
+  }, [overlayClips, visibleIds]);
   const editable = !readOnly && onUpdateOverlay != null && onSelectOverlay != null;
   const selectedVisible = editable && visibleOverlays.some((overlayClip) => overlayClip.overlayId === selectedOverlayId);
 

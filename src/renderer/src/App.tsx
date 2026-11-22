@@ -274,6 +274,7 @@ import { parseFfprobeDuration } from '../../common/util.js';
 
 import useLoading from './hooks/useLoading';
 import useVideo from './hooks/useVideo';
+import { useTimeSelector } from './timeStore';
 import usePreviewAudioGain, { getPreviewGainFactor } from './hooks/usePreviewAudioGain';
 import type { PreviewClipVolume } from './hooks/usePreviewAudioGain';
 import useUndoableState from './hooks/useUndoableState';
@@ -742,20 +743,18 @@ function App() {
     setSegmentPreviewSpeed,
     outputPlaybackRate,
     setOutputPlaybackRate,
-    commandedTime,
+    timeStore,
     seekAbs,
     playingRef,
     getRelevantTime,
     setPlaying,
     onSeeked,
-    relevantTime,
     onStartPlaying,
     setCommandedTime,
     setOutputPlaybackRateState,
     commandedTimeRef,
     onStopPlaying,
     onVideoAbort,
-    playerTime,
     setPlayerTime,
     playbackMode,
     setPlaybackMode,
@@ -1439,7 +1438,7 @@ function App() {
   // Finishes crop editing like its Done button (set by the crop editor while it's open).
   const cropFinishRef = useRef<() => void>();
   const editingCropSegment = !invertCutSegments && currentCutSeg?.segId === editingCropSegmentId ? currentCutSeg : undefined;
-  const previewSegment = invertCutSegments ? undefined : getPreviewSegment(cutSegments, currentSegIndexSafe, relevantTime, fileDuration);
+  const previewSegment = useTimeSelector(timeStore, ({ relevantTime }) => (invertCutSegments ? undefined : getPreviewSegment(cutSegments, currentSegIndexSafe, relevantTime, fileDuration)));
   const previewCrop = useMemo(() => getSegmentCrop(editingCropSegment ?? previewSegment ?? {}), [editingCropSegment, previewSegment]);
 
   const editSegmentCrop = useCallback((index: number) => {
@@ -1569,7 +1568,7 @@ function App() {
     if (currentCutSeg != null) toggleSpeedControlsForSegment(currentCutSeg.segId);
   }, [currentCutSeg, toggleSpeedControlsForSegment]);
 
-  const previewSegmentSpeed = invertCutSegments ? 1 : getPreviewSegmentSpeed(cutSegments, currentSegIndexSafe, relevantTime, fileDuration);
+  const previewSegmentSpeed = useTimeSelector(timeStore, ({ relevantTime }) => (invertCutSegments ? 1 : getPreviewSegmentSpeed(cutSegments, currentSegIndexSafe, relevantTime, fileDuration)));
   // Playing, a clip's speed starts on its first frame: the time above follows `timeupdate`, which comes only every
   // ~250 ms (up to 4 s of a 1600% clip), so the frame loop below sets it then. Paused, once the last sped-up clip is
   // gone, or with no new frames shown (an audio-only file, a still stretch), from the time above; applied again as
@@ -1577,9 +1576,15 @@ function App() {
   const hasSpedClips = !invertCutSegments && cutSegments.some((segment) => getSegmentSpeed(segment) !== 1);
   const lastPreviewFrameRef = useRef<PreviewFrame>();
   useEffect(() => {
-    const frameLoopAhead = playing && hasSpedClips && isFrameLoopAhead({ lastFrame: lastPreviewFrameRef.current, time: relevantTime, now: performance.now() });
-    if (!frameLoopAhead) setSegmentPreviewSpeed(previewSegmentSpeed);
-  }, [hasSpedClips, playing, previewSegmentSpeed, relevantTime, setSegmentPreviewSpeed]);
+    // On every new time, like the frame loop below, and without a render of the editor for it.
+    const apply = () => {
+      const time = timeStore.getRelevantTime();
+      const frameLoopAhead = playing && hasSpedClips && isFrameLoopAhead({ lastFrame: lastPreviewFrameRef.current, time, now: performance.now() });
+      if (!frameLoopAhead) setSegmentPreviewSpeed(invertCutSegments ? 1 : getPreviewSegmentSpeed(cutSegments, currentSegIndexSafe, time, fileDuration));
+    };
+    apply();
+    return timeStore.subscribe(apply);
+  }, [currentSegIndexSafe, cutSegments, fileDuration, hasSpedClips, invertCutSegments, playing, setSegmentPreviewSpeed, timeStore]);
   useEffect(() => {
     const video = videoRef.current;
     if (!playing || !hasSpedClips || video == null) return undefined;
@@ -1786,14 +1791,7 @@ function App() {
     [maybeCreateFullLengthSegment],
   );
 
-  const segmentsAtCursor = useMemo(
-    () => findSegmentsAtCursor(commandedTime).map((index) => cutSegments[index]),
-    [commandedTime, cutSegments, findSegmentsAtCursor],
-  );
-  const firstSegmentAtCursor = useMemo(
-    () => segmentsAtCursor[0],
-    [segmentsAtCursor],
-  );
+  const firstSegmentAtCursor = useTimeSelector(timeStore, ({ commandedTime }) => cutSegments[findSegmentsAtCursor(commandedTime)[0] ?? -1]);
 
   const segmentAtCursorRef = useRef<StateSegment>();
   useEffect(() => {
@@ -1802,11 +1800,11 @@ function App() {
 
   // Simple mode's Split button: the playhead has to be inside a clip, not on its edge, where splitting does nothing.
   // Uses the same time and clip as splitCurrentSegment.
-  const canSplitAtPlayhead = useMemo(() => {
+  const canSplitAtPlayhead = useTimeSelector(timeStore, ({ relevantTime }) => {
     if (!simpleMode) return false;
     const segment = cutSegments[findSegmentsAtCursor(relevantTime)[0] ?? -1];
     return segment?.end != null && relevantTime > segment.start && relevantTime < segment.end;
-  }, [cutSegments, findSegmentsAtCursor, relevantTime, simpleMode]);
+  });
 
   // Simple mode renames a clip in place in the Clips panel, as its pencil does, opening the panel if it's hidden.
   const labelCurrentSegment = useCallback(() => {
@@ -2268,7 +2266,7 @@ function App() {
     // Simple mode doesn't show keyframes, so they're read once the recording has opened.
     keyframesEnabled: keyframesEnabled && !openWorkPending,
     filePath,
-    commandedTime,
+    timeStore,
     videoStream: activeVideoStream,
     detectedFps,
     ffmpegExtractWindow,
@@ -2280,18 +2278,18 @@ function App() {
   });
   const { waveforms, overviewWaveform, renderOverviewWaveform } = useWaveform({
     filePath,
-    relevantTime,
+    timeStore,
     waveformEnabled,
     audioStream: activeAudioStreams[0],
     ffmpegExtractWindow,
     fileDuration,
   });
 
-  const currentFrame = useMemo(() => {
+  const currentFrame = useTimeSelector(timeStore, ({ commandedTime }) => {
     const frameNum = getFrameCount(commandedTime);
     if (frameNum == null) return undefined;
     return keyframeByNumber[frameNum];
-  }, [commandedTime, getFrameCount, keyframeByNumber]);
+  });
 
   const generateOverviewWaveform = useCallback(async () => {
     if (working) return;
@@ -2655,7 +2653,7 @@ function App() {
       // Paused, the commanded time is what's shown (relevantTime ignores the player's); a landed seek's
       // timeupdate shouldn't re-render the whole editor a second time.
       if (!playingRef.current) return;
-      if (playerTime === currentTime) return;
+      if (timeStore.getPlayerTime() === currentTime) return;
       setPlayerTime(currentTime);
 
       const segmentsAtCursorIndexes = findSegmentsAtCursor(
@@ -2730,13 +2728,13 @@ function App() {
       findSegmentsAtCursor,
       pause,
       playbackModeRef,
-      playerTime,
       playingRef,
       seekAbs,
       selectedSegments,
       setCurrentSegIndex,
       setPlaybackMode,
       setPlayerTime,
+      timeStore,
     ],
   );
 
@@ -7910,7 +7908,7 @@ function App() {
                                 readOnly
                                 overlayClips={overlayClips}
                                 selectedOverlayId={undefined}
-                                relevantTime={relevantTime}
+                                timeStore={timeStore}
                                 videoWidth={activeVideoStream.width}
                                 videoHeight={activeVideoStream.height}
                                 rotation={effectiveRotation}
@@ -7981,7 +7979,7 @@ function App() {
                           <TextOverlayEditor
                             overlayClips={overlayClips}
                             selectedOverlayId={selectedOverlayId}
-                            relevantTime={relevantTime}
+                            timeStore={timeStore}
                             videoWidth={activeVideoStream.width}
                             videoHeight={activeVideoStream.height}
                             rotation={effectiveRotation}
@@ -7997,7 +7995,7 @@ function App() {
                         {bigWaveformEnabled && (
                         <BigWaveform
                           waveforms={waveforms}
-                          relevantTime={relevantTime}
+                          timeStore={timeStore}
                           playing={playing}
                           fileDurationNonZero={fileDurationNonZero}
                           zoom={zoomUnrounded}
@@ -8148,7 +8146,7 @@ function App() {
                           canEditSegmentCrop={!invertCutSegments && currentCutSeg?.end != null}
                           onSplitClip={splitCurrentSegment}
                           canSplitClip={canSplitAtPlayhead}
-                          relevantTime={relevantTime}
+                          timeStore={timeStore}
                           fileDuration={fileDuration}
                           goToTimecode={goToTimecode}
                           formatTimeAndFrames={formatTimeAndFrames}
@@ -8175,8 +8173,7 @@ function App() {
                           audioHeader={audioHeader}
                           getCurrentTime={getRelevantTime}
                           onScrubbingChange={onTimelineScrubbingChange}
-                          commandedTime={commandedTime}
-                          relevantTime={relevantTime}
+                          timeStore={timeStore}
                           commandedTimeRef={commandedTimeRef}
                           startTimeOffset={startTimeOffset}
                           zoom={zoom}

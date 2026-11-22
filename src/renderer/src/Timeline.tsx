@@ -4,6 +4,7 @@ import { useMotionValue, useSpring } from 'motion/react';
 import debounce from 'lodash/debounce';
 import { useTranslation } from 'react-i18next';
 import invariant from 'tiny-invariant';
+import { useCommandedTime, type TimeStore } from './timeStore';
 
 import TimelineSeg from './TimelineSeg';
 import BetweenSegments from './BetweenSegments';
@@ -102,14 +103,15 @@ const FilmTape = memo(({ tiles, loading }: { tiles: readonly FilmTile[], loading
  * every display frame, written straight to the element (no React render, no easing), so it moves smoothly
  * rather than in steps each time the video reports its position (about 4 times a second).
  */
-function Playhead({ playing, commandedTime, getCurrentTime, calculateTimelinePos, lanePx }: {
+function Playhead({ playing, timeStore, getCurrentTime, calculateTimelinePos, lanePx }: {
   playing: boolean,
-  commandedTime: number,
+  timeStore: TimeStore,
   getCurrentTime: () => number,
   calculateTimelinePos: (time: number | undefined) => number | undefined,
   /** The lane's width: the playhead moves with a transform (no layout or repaint of the lanes each frame). */
   lanePx: number,
 }) {
+  const commandedTime = useCommandedTime(timeStore);
   const ref = useRef<HTMLDivElement>(null);
   const calculateTimelinePosRef = useRef(calculateTimelinePos);
   const lanePxRef = useRef(lanePx);
@@ -183,8 +185,7 @@ function Timeline({
   startTimeOffset,
   getCurrentTime,
   onScrubbingChange,
-  commandedTime,
-  relevantTime,
+  timeStore,
   zoom,
   neighbouringKeyFrames,
   seekAbs,
@@ -247,8 +248,8 @@ function Timeline({
   getCurrentTime: () => number,
   /** Dragging along the timeline starts and ends a scrub: playback pauses during it and resumes after. */
   onScrubbingChange: (scrubbing: boolean) => void,
-  commandedTime: number,
-  relevantTime: number,
+  /** The playhead's time. Read from here, so playing and scrubbing don't render the timeline. */
+  timeStore: TimeStore,
   zoom: number,
   neighbouringKeyFrames: Frame[],
   seekAbs: (a: number) => void,
@@ -404,14 +405,6 @@ function Timeline({
   }, [calculateTimelinePos]);
 
 
-  const timeOfInterestPosPixels = useMemo(() => {
-    // https://github.com/mifi/lossless-cut/issues/676
-    const pos = calculateTimelinePos(relevantTime);
-    // eslint-disable-next-line react-hooks/refs
-    if (pos != null && timelineScrollerRef.current) return pos * (laneWidthPercent / 100) * timelineScrollerRef.current!.offsetWidth;
-    return undefined;
-  }, [calculateTimelinePos, laneWidthPercent, relevantTime]);
-
   const calcZoomWindowStartTime = useCallback(() => (timelineScrollerRef.current
     ? timelineMap.toSource((timelineScrollerRef.current.scrollLeft / (timelineScrollerRef.current!.offsetWidth * (laneWidthPercent / 100))) * laneDuration)
     : 0), [laneDuration, laneWidthPercent, timelineMap]);
@@ -448,19 +441,31 @@ function Timeline({
   }, [spring]);
 
   // Pan timeline when cursor moves out of timeline window
+  const lastPanRef = useRef<string>();
   useEffect(() => {
-    if (timeOfInterestPosPixels == null || timelineScrollerSkipEventRef.current || retimeDragging) return;
+    const pan = () => {
+      const scroller = timelineScrollerRef.current;
+      // https://github.com/mifi/lossless-cut/issues/676
+      const pos = calculateTimelinePos(timeStore.getRelevantTime());
+      const timeOfInterestPosPixels = pos != null && scroller != null ? pos * (laneWidthPercent / 100) * scroller.offsetWidth : undefined;
+      // Only when the playhead's place changed (or a speed drag began or ended): a view scrolled elsewhere stays there.
+      const key = `${timeOfInterestPosPixels} ${retimeDragging}`;
+      if (key === lastPanRef.current) return;
+      lastPanRef.current = key;
+      if (timeOfInterestPosPixels == null || scroller == null || timelineScrollerSkipEventRef.current || retimeDragging) return;
 
-    invariant(timelineScrollerRef.current != null);
-    if (timeOfInterestPosPixels > timelineScrollerRef.current.scrollLeft + timelineScrollerRef.current.offsetWidth) {
-      const timelineWidth = timelineWrapperRef.current!.offsetWidth;
-      const scrollLeft = timeOfInterestPosPixels - (timelineScrollerRef.current.offsetWidth * 0.1);
-      scrollLeftMotion.set(Math.min(scrollLeft, timelineWidth - timelineScrollerRef.current.offsetWidth));
-    } else if (timeOfInterestPosPixels < timelineScrollerRef.current.scrollLeft) {
-      const scrollLeft = timeOfInterestPosPixels - (timelineScrollerRef.current.offsetWidth * 0.9);
-      scrollLeftMotion.set(Math.max(scrollLeft, 0));
-    }
-  }, [timeOfInterestPosPixels, scrollLeftMotion, retimeDragging]);
+      if (timeOfInterestPosPixels > scroller.scrollLeft + scroller.offsetWidth) {
+        const timelineWidth = timelineWrapperRef.current!.offsetWidth;
+        const scrollLeft = timeOfInterestPosPixels - (scroller.offsetWidth * 0.1);
+        scrollLeftMotion.set(Math.min(scrollLeft, timelineWidth - scroller.offsetWidth));
+      } else if (timeOfInterestPosPixels < scroller.scrollLeft) {
+        const scrollLeft = timeOfInterestPosPixels - (scroller.offsetWidth * 0.9);
+        scrollLeftMotion.set(Math.max(scrollLeft, 0));
+      }
+    };
+    pan();
+    return timeStore.subscribe(pan);
+  }, [calculateTimelinePos, laneWidthPercent, retimeDragging, scrollLeftMotion, timeStore]);
 
   // Keep cursor in middle while zooming
   useEffect(() => {
@@ -546,7 +551,14 @@ function Timeline({
 
   useEffect(() => {
     hoverStore.set(undefined);
-  }, [hoverStore, relevantTime]);
+    let lastTime = timeStore.getRelevantTime();
+    return timeStore.subscribe(() => {
+      const time = timeStore.getRelevantTime();
+      if (time === lastTime) return;
+      lastTime = time;
+      hoverStore.set(undefined);
+    });
+  }, [hoverStore, timeStore]);
 
   // for performance
   const currentCutSegRef = useRef<StateSegment | undefined>(currentCutSeg);
@@ -1192,7 +1204,7 @@ function Timeline({
               <div key={edgeSnapCue.id} className={styles['edgeSnapCue']} style={{ left: `${toLanePercent(edgeSnapCue.time)}%` }} aria-hidden />
             )}
 
-            <Playhead playing={playing} commandedTime={commandedTime} getCurrentTime={getCurrentTime} calculateTimelinePos={calculateTimelinePos} lanePx={lanePx} />
+            <Playhead playing={playing} timeStore={timeStore} getCurrentTime={getCurrentTime} calculateTimelinePos={calculateTimelinePos} lanePx={lanePx} />
           </div>
         </div>
       </div>

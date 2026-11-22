@@ -6,17 +6,19 @@ import { ffmpegExtractWindow } from '../util/constants';
 import type { WaveformSlice } from '../types';
 import Spinner from './Spinner';
 import isDev from '../isDev';
+import { useRelevantTime, type TimeStore } from '../timeStore';
 
 
-function BigWaveform({ waveforms, relevantTime, playing, fileDurationNonZero, zoom, seekRel, darkMode }: {
+function BigWaveform({ waveforms, timeStore, playing, fileDurationNonZero, zoom, seekRel, darkMode }: {
   waveforms: WaveformSlice[],
-  relevantTime: number,
+  timeStore: TimeStore,
   playing: boolean,
   fileDurationNonZero: number,
   zoom: number,
   seekRel: (a: number) => void,
   darkMode: boolean,
 }) {
+  const relevantTime = useRelevantTime(timeStore);
   const windowSize = ffmpegExtractWindow * 2;
   const windowStart = Math.max(0, relevantTime - windowSize);
   const windowEnd = relevantTime + windowSize;

@@ -4,13 +4,14 @@ import invariant from 'tiny-invariant';
 import { renderWaveformPng, safeCreateBlob } from '../ffmpeg';
 import type { OverviewWaveform, WaveformSlice } from '../types';
 import type { FFprobeStream } from '../../../common/ffprobe';
+import { useTimeSelector, type TimeStore } from '../timeStore';
 
 const maxWaveforms = 100;
 const color = '#ffffff';
 
-export default ({ filePath, relevantTime, fileDuration, waveformEnabled, audioStream, ffmpegExtractWindow }: {
+export default ({ filePath, timeStore, fileDuration, waveformEnabled, audioStream, ffmpegExtractWindow }: {
   filePath: string | undefined,
-  relevantTime: number,
+  timeStore: TimeStore,
   fileDuration: number | undefined,
   waveformEnabled: boolean,
   audioStream: FFprobeStream | undefined,
@@ -21,7 +22,7 @@ export default ({ filePath, relevantTime, fileDuration, waveformEnabled, audioSt
   const cache = useRef<WaveformSlice[]>([]);
   const overviewRequest = useRef<AbortController>();
   const streamIndex = audioStream?.index;
-  const waveformStartTime = Math.floor(relevantTime / ffmpegExtractWindow) * ffmpegExtractWindow;
+  const waveformStartTime = useTimeSelector(timeStore, ({ relevantTime }) => Math.floor(relevantTime / ffmpegExtractWindow) * ffmpegExtractWindow);
 
   useEffect(() => {
     setWaveforms([]);
