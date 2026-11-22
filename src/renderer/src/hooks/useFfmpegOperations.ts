@@ -31,7 +31,7 @@ import mainApi from '../mainApi';
 import { formatFfmpegNumber, getHwaccelArgs } from '../../../common/util';
 import { getTempWorkDir } from '../util/tempFiles';
 
-const { join, resolve, dirname, extname } = window.require('path');
+const { join, resolve, dirname, extname, parse } = window.require('path');
 const { writeFile, mkdir, access, rm, constants: { W_OK } } = window.require('fs/promises');
 
 /**
@@ -1528,7 +1528,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     console.log('html5ifyAndLoad', { speed, hasVideo, hasAudio });
 
     if (speed === 'fastest') {
-      const path = getSuffixedOutPath({ customOutDir, filePath: filePathArg, nameSuffix: `${html5ifiedPrefix}${html5dummySuffix}.mkv` });
+      // In ClipPress's own temporary folder, never next to the recording: it's only a stand-in for this session.
+      const path = join(getTempWorkDir(), `${parse(filePathArg).name}-${html5ifiedPrefix}${html5dummySuffix}.mkv`);
       await html5ifyDummy({ filePath: filePathArg, outPath: path, onProgress });
       return path;
     }

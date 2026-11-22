@@ -5,6 +5,7 @@ import { showPlaybackFailedMessage } from '../swal';
 import { createSeekQueue } from '../seekQueue';
 import { getVideoPlaybackRate, stepUserPlaybackRate } from '../previewPlaybackRate';
 import { createTimeStore } from '../timeStore';
+import { getSeekTimeAvoidingDamage, type DamagedStretch } from '../damageRecovery';
 
 export default ({ filePath }: { filePath: string | undefined }) => {
   // The playhead's time lives in a store, not in state: see timeStore.ts.
@@ -78,14 +79,21 @@ export default ({ filePath }: { filePath: string | undefined }) => {
   const [playing, setPlayingState] = useState(false);
   const playingRef = useRef(false);
 
+  // Stretches of the open recording the player can't show (damaged frames; see damageRecovery.ts): a seek into one
+  // shows the frame after it, while the playhead stays where it was put.
+  const damagedStretchesRef = useRef<DamagedStretch[]>([]);
+
   // Coalesces seeks while scrubbing; see seekQueue.ts.
   const seekQueue = useMemo(() => createSeekQueue({
     seek: (time) => {
-      if (videoRef.current != null) videoRef.current.currentTime = time;
+      if (videoRef.current != null) videoRef.current.currentTime = getSeekTimeAvoidingDamage(damagedStretchesRef.current, time);
     },
   }), []);
 
-  useEffect(() => () => seekQueue.reset(), [filePath, seekQueue]);
+  useEffect(() => () => {
+    seekQueue.reset();
+    damagedStretchesRef.current = [];
+  }, [filePath, seekQueue]);
 
   const smoothSeek = useCallback((seekTo: number) => seekQueue.request(seekTo), [seekQueue]);
 
@@ -180,6 +188,7 @@ export default ({ filePath }: { filePath: string | undefined }) => {
   return {
     videoRef,
     videoContainerRef,
+    damagedStretchesRef,
     playbackRate,
     changeUserPlaybackRate,
     resetPlaybackRate,

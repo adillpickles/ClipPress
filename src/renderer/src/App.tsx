@@ -117,7 +117,9 @@ import {
   extractSubtitleTrackToSegments,
   mapRecommendedDefaultFormat,
   getFfCommandLine,
+  readKeyframesAroundTime,
 } from './ffmpeg';
+import { addDamagedStretch, createRecoveryBudget, getResumeTimes, reloadAt } from './damageRecovery';
 import {
   shouldCopyStreamByDefault,
   getAudioStreams,
@@ -737,6 +739,7 @@ function App() {
   const {
     videoRef,
     videoContainerRef,
+    damagedStretchesRef,
     playbackRate,
     changeUserPlaybackRate,
     resetPlaybackRate: resetVideoPlaybackRate,
@@ -788,6 +791,8 @@ function App() {
   // A recording's first frame comes before the work that reads the whole file again (its waveform), so the two don't
   // fight over the disk as it opens: that work waits for the video to load, 400 ms at most.
   const videoLoadedRef = useRef<{ path: string | undefined, waiters: { path: string, done: () => void }[] }>({ path: undefined, waiters: [] });
+  // True while the player reloads past damaged frames (recoverFromDamage): its own events don't change the editor.
+  const recoveringRef = useRef(false);
   const whenVideoLoaded = useCallback((path: string) => new Promise<void>((resolve) => {
     if (videoLoadedRef.current.path === path) {
       resolve();
@@ -2511,13 +2516,15 @@ function App() {
   }, [resetFileState]);
 
   const showNotNativelySupportedMessage = useCallback(() => {
+    // The simple editor just plays what it can, without telling how ("never give the machinery away").
+    if (simpleMode) return;
     showNotification({
       timer: 13000,
       text: i18n.t(
         'File is not natively supported. Preview playback may be slow and of low quality, but the final export will be lossless. You may convert the file from the menu for a better preview.',
       ),
     });
-  }, [showNotification]);
+  }, [showNotification, simpleMode]);
 
   const showPreviewFileLoadedMessage = useCallback(
     (fileName: string) => {
@@ -2652,7 +2659,7 @@ function App() {
       const { currentTime } = e.currentTarget;
       // Paused, the commanded time is what's shown (relevantTime ignores the player's); a landed seek's
       // timeupdate shouldn't re-render the whole editor a second time.
-      if (!playingRef.current) return;
+      if (!playingRef.current || recoveringRef.current) return;
       if (timeStore.getPlayerTime() === currentTime) return;
       setPlayerTime(currentTime);
 
@@ -5679,17 +5686,21 @@ function App() {
         // Projects saved next to the recording are written to its folder, so ensure access to that one too
         if (projectFileLocation === 'recording' || projectFileLocation === 'both') await ensureAccessToSourceDir(fp);
 
-        const existingHtml5FriendlyFile = await findExistingHtml5FriendlyFile(
+        const foundHtml5FriendlyFile = await findExistingHtml5FriendlyFile(
           fp,
           cod,
         );
+        const playerHandlesVideo = willPlayerProperlyHandleVideo({
+          streams: ffprobeMeta.streams,
+          hevcPlaybackSupported,
+          isMasBuild,
+        });
+        // A sound-only stand-in left beside a recording the player can show (made for damaged frames before Beta 7)
+        // no longer forces the slow preview: damaged frames are skipped now.
+        const existingHtml5FriendlyFile = foundHtml5FriendlyFile?.usingDummyVideo && playerHandlesVideo ? undefined : foundHtml5FriendlyFile;
 
         const needsAutoHtml5ify = !existingHtml5FriendlyFile
-          && !willPlayerProperlyHandleVideo({
-            streams: ffprobeMeta.streams,
-            hevcPlaybackSupported,
-            isMasBuild,
-          })
+          && !playerHandlesVideo
           && validDuration;
 
         console.log('loadMedia', {
@@ -7185,12 +7196,60 @@ function App() {
     [batchFiles],
   );
 
+  // Damaged frames (see damageRecovery.ts): reload the player and start again at the next keyframe that shows, hopping
+  // on if that one is damaged too. Playing carries on from there; paused, the playhead stays where the user put it.
+  const damageBudgetRef = useRef(createRecoveryBudget());
+  const recoverFromDamage = useCallback(async (path: string, streamIndex: number) => {
+    const video = videoRef.current;
+    if (video == null || recoveringRef.current || !damageBudgetRef.current.take(performance.now())) return false;
+    recoveringRef.current = true;
+    const source = video.currentSrc;
+    const errorTime = video.currentTime;
+    const wasPlaying = playingRef.current;
+    try {
+      const keyframes = await readKeyframesAroundTime({ filePath: path, streamIndex, aroundTime: errorTime + 4, window: 10 })
+        .then((frames) => frames.map((frame) => frame.time), () => []);
+      for (const time of getResumeTimes({ keyframes, errorTime, duration: video.duration })) {
+        // Another recording opened meanwhile: not ours to touch.
+        if (video.currentSrc !== source) return true;
+        // eslint-disable-next-line no-await-in-loop
+        if (await reloadAt(video, time)) {
+          damagedStretchesRef.current = addDamagedStretch(damagedStretchesRef.current, { from: errorTime, to: time });
+          console.log('Carried on after damaged frames', { from: errorTime, to: time });
+          if (wasPlaying) {
+            setPlayerTime(time);
+            await video.play().catch(() => undefined);
+          }
+          return true;
+        }
+      }
+      // Nothing after it shows either: back to how the editor was before the error, for the old fallback.
+      if (wasPlaying) {
+        setCommandedTime(errorTime);
+        setPlaying(false);
+      }
+      return false;
+    } finally {
+      recoveringRef.current = false;
+    }
+  }, [damagedStretchesRef, playingRef, setCommandedTime, setPlayerTime, setPlaying, videoRef]);
+  useEffect(() => damageBudgetRef.current.reset(), [filePath]);
+
   const onVideoError = useCallback(async () => {
     const error = videoRef.current?.error;
     if (!error) return;
     if (!fileUri) return; // Probably MEDIA_ELEMENT_ERROR: Empty src attribute
+    // A reload of our own, on its way past damaged frames: it reports its own errors.
+    if (recoveringRef.current) return;
 
     console.error('onVideoError', error.message, error.code);
+
+    // A decode error in a recording that has already shown its picture is a few damaged frames, not a format the
+    // player can't handle: carry on from the next keyframe, without a message or a slow preview.
+    if (
+      error.code === 3 && !usingPreviewFile && !compatPlayerEnabled && filePath != null && videoLoadedRef.current.path === filePath
+      && activeVideoStream != null && await recoverFromDamage(filePath, activeVideoStream.index)
+    ) return;
 
     try {
       const PIPELINE_ERROR_READ = 2; // e.g. file has been moved after opening https://github.com/mifi/lossless-cut/issues/2423
@@ -7268,6 +7327,9 @@ function App() {
     html5ifyAndLoadWithPreferences,
     customOutDir,
     showNotNativelySupportedMessage,
+    compatPlayerEnabled,
+    activeVideoStream,
+    recoverFromDamage,
   ]);
 
   const onVideoFocus = useCallback<FocusEventHandler<HTMLVideoElement>>((e) => {
@@ -7923,9 +7985,9 @@ function App() {
                               ref={videoRef}
                               style={videoStyle}
                               src={fileUri}
-                              onPlay={onStartPlaying}
-                              onPause={onStopPlaying}
-                              onAbort={() => { setVideoBusy(false); onVideoAbort(); }}
+                              onPlay={() => { if (!recoveringRef.current) onStartPlaying(); }}
+                              onPause={() => { if (!recoveringRef.current) onStopPlaying(); }}
+                              onAbort={() => { if (recoveringRef.current) return; setVideoBusy(false); onVideoAbort(); }}
                               onDurationChange={onDurationChange}
                               onLoadedMetadata={() => setSegmentPreviewSpeed(previewSegmentSpeed)}
                               onTimeUpdate={onTimeUpdate}
@@ -7935,6 +7997,7 @@ function App() {
                               onFocusCapture={onVideoFocus}
                               onSeeked={onSeeked}
                               onLoadStart={() => {
+                                if (recoveringRef.current) return;
                                 setVideoBusy(true);
                                 // A new load, even of the same recording: its first frame is waited for again.
                                 onVideoLoaded(undefined);
