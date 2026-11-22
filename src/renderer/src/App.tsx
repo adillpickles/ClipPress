@@ -315,6 +315,7 @@ import { pickHintKeyBindings } from './util/keyNames';
 import useAudioPeaks from './hooks/useAudioPeaks';
 import AudioTrackHeader from './components/AudioTrackHeader';
 import ClipVolumePopover from './components/ClipVolumePopover';
+import MagnifyLayer from './components/MagnifyLayer';
 import { ShelfUpNext } from './components/Shelf';
 import useShelf, { listShelfFolder } from './hooks/useShelf';
 import useThumbnailStore from './hooks/useThumbnailStore';
@@ -1545,6 +1546,26 @@ function App() {
     }
     addTextOverlay();
   }, [addTextOverlay, editingCropSegmentId]);
+
+  // Magnify (Beta 7, from the Zoom / Crop bar): a part of the picture enlarged from the playhead for 5 s (to the end of
+  // the clip there, at most), selected so it can be placed: a corner (where a counter or the kill feed usually is),
+  // twice as big at the other side.
+  const addMagnify = useCallback(() => {
+    const start = getRelevantTime();
+    const clipEnd = currentCutSeg?.end != null && start >= currentCutSeg.start && start < currentCutSeg.end ? currentCutSeg.end : fileDuration;
+    const end = Math.min(start + 5, clipEnd ?? start + 5);
+    if (!(end - start >= 0.1)) return;
+    const overlayId = nanoid();
+    setOverlayClips((existing) => [...existing, {
+      overlayId,
+      type: 'magnify',
+      start,
+      end,
+      source: { x: 0.74, y: 0.04, width: 0.22, height: 0.22 },
+      box: { x: 0.04, y: 0.06, width: 0.44, height: 0.44 },
+    }]);
+    setSelectedOverlayId(overlayId);
+  }, [currentCutSeg, fileDuration, getRelevantTime, setOverlayClips]);
 
   const changeSegmentCrop = useCallback((crop: SegmentCrop) => {
     if (editingCropSegmentId == null || workingRef.current) return;
@@ -8323,6 +8344,7 @@ function App() {
                             shape={cropShape}
                             shapeOptions={cropShapeOptions}
                             onShapeChange={changeCropShape}
+                            onMagnify={simpleMode ? addMagnify : undefined}
                             frameContent={editingCropSegment != null && activeVideoStream?.width != null && activeVideoStream.height != null && (
                               // The export crops first and then draws the texts, so while cropping they sit in the frame.
                               <TextOverlayEditor
@@ -8396,6 +8418,20 @@ function App() {
                             />
                             )}
                           </SegmentCropPreview>
+                          {activeVideoStream?.width != null && activeVideoStream.height != null && editingCropSegment == null && overlayClips.some((clip) => clip.type === 'magnify') && (
+                            <MagnifyLayer
+                              overlayClips={overlayClips}
+                              selectedOverlayId={selectedOverlayId}
+                              timeStore={timeStore}
+                              videoRef={videoRef}
+                              crop={previewCrop}
+                              videoWidth={textFrame?.width ?? activeVideoStream.width}
+                              videoHeight={textFrame?.height ?? activeVideoStream.height}
+                              rotation={textFrame?.rotation}
+                              onSelectOverlay={setSelectedOverlayId}
+                              onUpdateOverlay={updateOverlayClip}
+                            />
+                          )}
                           {activeVideoStream?.width != null
                         && activeVideoStream.height != null && editingCropSegment == null && (
                           <TextOverlayEditor

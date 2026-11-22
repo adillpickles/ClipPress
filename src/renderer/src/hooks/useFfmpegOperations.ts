@@ -15,8 +15,8 @@ import { combineAudioGain, getVolumeFilter } from '../util/audioGain';
 import { needsSmartCut, getCodecParams } from '../smartcut';
 import { getGuaranteedSegments, isDurationValid } from '../segments';
 import { getOverlayFontSize, getRotatedVideoDimensions, renderTextOverlayPng } from '../textOverlays';
-import { buildAddedAudioInputArgs, buildAudioMixFilter, buildOverlayImageInputArgs, getRelativeSegmentOverlapWindow, planOneRunJoin, streamReachesTime } from '../exportSegmentMath';
-import type { MixedAudioTrack } from '../exportSegmentMath';
+import { buildAddedAudioInputArgs, buildAudioMixFilter, buildMagnifySteps, buildOverlayImageInputArgs, chainSteps, getMagnifyAssets, getRelativeSegmentOverlapWindow, getSegmentMagnifyWindows, planOneRunJoin, streamReachesTime } from '../exportSegmentMath';
+import type { MagnifyAsset, MixedAudioTrack } from '../exportSegmentMath';
 import { getFrameDropFilter, getGpuFramesFilter, getHardwareDecodeArgs, getRegularExportVideoArgs, maxGpuH264Side, pickGpuEncoder } from '../gpuEncoders';
 import { canUseHardwareDecode, getConcatFilter, getKeptGpuFramesFormat, getMergeInputArgs, getSizeLimitedEncoderCapabilities, markGpuEncoderBasicOnly, markGpuEncoderFailed, runKeepingFramesOnGpu, runWithGpuFallbacks } from '../sizeLimitedExport';
 import { getCropOutputSize, getSegmentCropFilter, getSegmentsCropRatio } from '../segmentCrop';
@@ -24,7 +24,7 @@ import { getSizeLimitedRotationArgs } from '../sizeLimitedFfmpegArgs';
 import { getAudioTempoFilter, getSegmentOutputDuration, getSegmentPlaybackRate, getVideoTimingFilter } from '../segmentSpeed';
 import type { FFprobeStream } from '../../../common/ffprobe';
 import type { AvoidNegativeTs, FfmpegHwAccel, Html5ifyMode, PreserveMetadata } from '../../../common/types';
-import type { AllFilesMeta, Chapter, CopyfileStreams, CustomTagsByFile, LiteFFprobeStream, OverlayClip, ParamsByStreamId, SegmentToExport } from '../types';
+import type { AllFilesMeta, Chapter, CopyfileStreams, CustomTagsByFile, LiteFFprobeStream, OverlayClip, ParamsByStreamId, SegmentToExport, TextOverlayClip } from '../types';
 import type { LossyMode } from '../../../main';
 import { UserFacingError } from '../../errors';
 import mainApi from '../mainApi';
@@ -158,7 +158,8 @@ async function prepareTextOverlayAssets({
   const shown = getRotatedVideoDimensions({ width: videoWidth, height: videoHeight, rotation });
   const rotatedVideoDimensions = frameRatio != null && Math.abs(frameRatio - 1) > 1e-6 ? getCropOutputSize(frameRatio, shown.width, shown.height) : shown;
   const written: string[] = [];
-  const assets = await pMap(overlayClips, async (overlayClip, index) => {
+  const texts = overlayClips.filter((clip): clip is TextOverlayClip => clip.type === 'text');
+  const assets = await pMap(texts, async (overlayClip, index) => {
     const width = Math.max(8, Math.round(rotatedVideoDimensions.width * overlayClip.box.width));
     const imageData = await renderTextOverlayPng({ text: overlayClip.text, width, fontSize: getOverlayFontSize(overlayClip) * rotatedVideoDimensions.height, style: overlayClip });
     // In ClipPress's temporary folder, so nothing appears next to the export while it runs (#51).
@@ -181,7 +182,7 @@ async function prepareTextOverlayAssets({
     } satisfies PreparedTextOverlayAsset;
   }, { concurrency: 1 });
 
-  return { assets, rotatedVideoDimensions };
+  return { assets, rotatedVideoDimensions, magnifyAssets: getMagnifyAssets(overlayClips, rotatedVideoDimensions) };
 }
 
 async function pickRegularExportH264() {
@@ -202,6 +203,7 @@ function buildTextOverlayFilterGraph({
   videoInputLabel,
   imageInputStartIndex,
   overlayAssets,
+  magnifyAssets,
   segmentStart,
   segmentEnd,
   outputPlaybackRate,
@@ -211,6 +213,8 @@ function buildTextOverlayFilterGraph({
   videoInputLabel: string,
   imageInputStartIndex: number,
   overlayAssets: PreparedTextOverlayAsset[],
+  /** Magnifies (Beta 7), drawn under the texts. */
+  magnifyAssets: readonly MagnifyAsset[],
   segmentStart: number,
   segmentEnd: number,
   outputPlaybackRate: number,
@@ -224,7 +228,7 @@ function buildTextOverlayFilterGraph({
   graph.push(`${videoInputLabel}${baseFilters.length > 0 ? baseFilters.join(',') : 'null'}${currentLabel}`);
 
   const overlappingAssets = overlayAssets.filter((overlayAsset) => overlayAsset.start < segmentEnd && overlayAsset.end > segmentStart);
-  overlappingAssets.forEach((overlayAsset, index) => {
+  const textSteps = overlappingAssets.map((overlayAsset, index) => (inputLabel: string, outputLabel: string) => {
     const overlapWindow = getRelativeSegmentOverlapWindow({
       overlayStart: overlayAsset.start,
       overlayEnd: overlayAsset.end,
@@ -233,10 +237,12 @@ function buildTextOverlayFilterGraph({
       outputPlaybackRate,
     });
     invariant(overlapWindow != null);
-    const nextLabel = `[video${index + 1}]`;
-    graph.push(`${currentLabel}[${imageInputStartIndex + index}:v]overlay=${overlayAsset.x}:${overlayAsset.y}:enable='between(t,${overlapWindow.start.toFixed(5)},${overlapWindow.end.toFixed(5)})'${nextLabel}`);
-    currentLabel = nextLabel;
+    return [`${inputLabel}[${imageInputStartIndex + index}:v]overlay=${overlayAsset.x}:${overlayAsset.y}:enable='between(t,${overlapWindow.start.toFixed(5)},${overlapWindow.end.toFixed(5)})'${outputLabel}`];
   });
+  const magnifySteps = buildMagnifySteps(magnifyAssets, getSegmentMagnifyWindows(magnifyAssets, segmentStart, segmentEnd, outputPlaybackRate), 'magnify');
+  const chained = chainSteps([...magnifySteps, ...textSteps], currentLabel, '[videoOverlays]', 'overlaid');
+  graph.push(...chained.graph);
+  currentLabel = chained.outputLabel;
 
   return { filterGraph: graph.join(';'), videoOutputLabel: currentLabel };
 }
@@ -730,7 +736,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     };
 
     try {
-      const { assets: preparedOverlayAssets } = await prepareTextOverlayAssets({
+      const { assets: preparedOverlayAssets, magnifyAssets } = await prepareTextOverlayAssets({
         overlayClips,
         videoWidth,
         videoHeight,
@@ -844,6 +850,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
             videoInputLabel: `[${mainInputFileIndex}:${videoStreamIndex}]`,
             imageInputStartIndex: copyFileStreamsFiltered.length,
             overlayAssets: segmentOverlayAssets,
+            magnifyAssets,
             segmentStart: start,
             segmentEnd: end,
             outputPlaybackRate: segmentRate,
@@ -1000,7 +1007,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     }
 
     await maybeMkDeepOutDir({ outputDir, fileOutPath: outPath });
-    const { assets: overlayAssets } = await prepareTextOverlayAssets({ overlayClips, videoWidth: width, videoHeight: height, rotation, frameRatio: getSegmentsCropRatio(segments) });
+    const { assets: overlayAssets, magnifyAssets } = await prepareTextOverlayAssets({ overlayClips, videoWidth: width, videoHeight: height, rotation, frameRatio: getSegmentsCropRatio(segments) });
     const partialPath = getPartialPath(outPath);
     try {
       const clips = segments.map((segment: SegmentToExport) => ({ rate: getSegmentPlaybackRate(segment, outputPlaybackRate), duration: getSegmentOutputDuration(segment, outputPlaybackRate) }));
@@ -1030,6 +1037,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
                 videoProfile: { outputWidth: undefined, outputHeight: undefined, outputFps: undefined },
                 keptFps: constantFrameRate ? sourceFps : undefined,
                 overlayAssets,
+                magnifyAssets,
                 outputPlaybackRate,
                 audioGainDb: trackGainDb,
                 videoWidth: dimensions.width,

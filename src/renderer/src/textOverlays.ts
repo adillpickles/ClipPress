@@ -452,6 +452,13 @@ export function sanitizeOverlayClip(overlayClip: OverlayClip, fileDuration?: num
   const maxEnd = safeDuration != null ? safeDuration : Number.POSITIVE_INFINITY;
   const desiredEnd = Math.max(clampedStart + minTextOverlayDuration, overlayClip.end);
   const clampedEnd = Math.min(desiredEnd, maxEnd);
+  const clampBox = (box: OverlayBox) => clampOverlayBox({
+    x: clampOverlayNumber(box.x),
+    y: clampOverlayNumber(box.y),
+    width: clampOverlayNumber(box.width),
+    height: clampOverlayNumber(box.height),
+  });
+  if (overlayClip.type === 'magnify') return { ...overlayClip, start: clampedStart, end: clampedEnd, source: clampBox(overlayClip.source), box: clampBox(overlayClip.box) };
   return {
     ...overlayClip,
     start: clampedStart,

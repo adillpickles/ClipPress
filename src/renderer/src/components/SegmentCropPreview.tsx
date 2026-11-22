@@ -1,7 +1,7 @@
 import type { CSSProperties, MutableRefObject, PointerEvent as ReactPointerEvent, ReactNode, WheelEvent as ReactWheelEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FiChevronDown, FiZoomIn, FiZoomOut } from 'react-icons/fi';
+import { FiChevronDown, FiSearch, FiZoomIn, FiZoomOut } from 'react-icons/fi';
 
 import type { CropCorner, CropShape, SegmentCrop } from '../segmentCrop';
 import { cropZoomSliderSteps, cropZoomToSlider, getCropShapeAspect, getCropZoom, getFullCrop, getSegmentCropPixels, isSameSegmentCrop, minCropSize, moveSegmentCrop, resizeSegmentCrop, sliderToCropZoom, stepCropZoom, zoomSegmentCrop } from '../segmentCrop';
@@ -37,7 +37,7 @@ function ShapeGlyph({ aspect }: { aspect: number }) {
  * around it. So the texts (drawn on the exported picture) never move while cropping, and the picture keeps its size
  * when editing starts.
  */
-export default function SegmentCropPreview({ children, frameContent, videoWidth, videoHeight, rotation, crop, editing, clipLabel, onChange, onDone, doneKeys, finishRef, keysBlocked = false, shape = 'original', shapeOptions = [], onShapeChange }: {
+export default function SegmentCropPreview({ children, frameContent, videoWidth, videoHeight, rotation, crop, editing, clipLabel, onChange, onDone, doneKeys, finishRef, keysBlocked = false, shape = 'original', shapeOptions = [], onShapeChange, onMagnify }: {
   children: ReactNode,
   /** Drawn in the crop frame while editing, under its handles (the texts, which the export puts on the cropped picture). */
   frameContent?: ReactNode,
@@ -60,6 +60,8 @@ export default function SegmentCropPreview({ children, frameContent, videoWidth,
   shape?: CropShape,
   shapeOptions?: readonly CropShape[],
   onShapeChange?: ((nextShape: CropShape) => void) | undefined,
+  /** Magnify (Beta 7): closes Zoom / Crop and enlarges a part of the picture for a stretch of time. */
+  onMagnify?: (() => void) | undefined,
 }) {
   const { t } = useTranslation();
   const [shapeMenuWanted, setShapeMenuOpen] = useState(false);
@@ -396,6 +398,12 @@ export default function SegmentCropPreview({ children, frameContent, videoWidth,
             />
             <button type="button" className={styles['iconButton']} onClick={() => setZoom((current) => stepCropZoom(current, 1), true)} disabled={zoom >= maxZoom - 0.001} title={t('Zoom in')} aria-label={t('Zoom in')}><FiZoomIn aria-hidden /></button>
             <output className={styles['zoomValue']}>{Math.round(zoom * 100)}%</output>
+            {onMagnify != null && (
+              <button type="button" className={styles['shapeButton']} onClick={() => { finish(); onMagnify(); }} title={t('Enlarge a part of the picture for a while')}>
+                <FiSearch aria-hidden />
+                <span>{t('Magnify')}</span>
+              </button>
+            )}
             <span className={styles['divider']} />
             <button type="button" className={styles['textButton']} onClick={() => { cancelGesture(); onChange(getFullCrop(crop)); }} disabled={zoom <= 1.001 && isSameSegmentCrop(currentCrop, getFullCrop(crop))}>{t('Reset')}</button>
             <button type="button" className={styles['doneButton']} onClick={finish} title={t('Done')} data-tip-keys={doneKeys}>{t('Done')}</button>

@@ -1,4 +1,4 @@
-import type { AllFilesMeta, CopyfileStreams, CustomTagsByFile, DefiniteSegmentBase, ParamsByStreamId } from './types';
+import type { AllFilesMeta, CopyfileStreams, CustomTagsByFile, DefiniteSegmentBase, OverlayClip, ParamsByStreamId } from './types';
 import { getAudioTempoFilter, getSegmentOutputDuration, getSegmentPlaybackRate, getVideoTimingFilter } from './segmentSpeed';
 import { getGpuFramesFilter } from './gpuEncoders';
 import { getSegmentCropFilter } from './segmentCrop';
@@ -88,15 +88,83 @@ export function buildConcatSegmentInputArgs({
   ]);
 }
 
-/** Reuse each image input across its occurrences, including repeated source ranges. */
-export function buildMergedOverlayFilters({ overlayAssets, segments, outputPlaybackRate, imageInputStartIndex, videoInputLabel, videoOutputLabel }: {
+/** A Magnify (Beta 7) in the exported picture's pixels: the part enlarged (`crop`) and where its copy goes (`box`). */
+export interface MagnifyAsset {
+  start: number,
+  end: number,
+  crop: { x: number, y: number, width: number, height: number },
+  box: { x: number, y: number, width: number, height: number },
+}
+
+const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
+
+/** The Magnifies among the overlays, in pixels of the exported picture (`frame`), kept inside it. */
+export function getMagnifyAssets(overlayClips: readonly OverlayClip[] | undefined, frame: { width: number, height: number }): MagnifyAsset[] {
+  return (overlayClips ?? []).flatMap((clip) => {
+    if (clip.type !== 'magnify') return [];
+    const rect = (box: { x: number, y: number, width: number, height: number }) => {
+      const width = Math.min(even(box.width * frame.width), even(frame.width) - 2);
+      const height = Math.min(even(box.height * frame.height), even(frame.height) - 2);
+      const x = Math.min(Math.max(0, Math.round(box.x * frame.width)), frame.width - width);
+      const y = Math.min(Math.max(0, Math.round(box.y * frame.height)), frame.height - height);
+      return { x: Math.max(0, x), y: Math.max(0, y), width, height };
+    };
+    return [{ start: clip.start, end: clip.end, crop: rect(clip.source), box: rect(clip.box) }];
+  });
+}
+
+/**
+ * The filters that lay a Magnify over a picture while it shows: a copy of the picture, cropped to the part and scaled
+ * to its box. Each `window` is one stretch (output seconds) a Magnify shows in.
+ */
+export function buildMagnifySteps(assets: readonly MagnifyAsset[], windows: readonly { assetIndex: number, start: number, end: number }[], labelPrefix: string) {
+  return windows.map(({ assetIndex, start, end }, index) => (inputLabel: string, outputLabel: string) => {
+    const { crop, box } = assets[assetIndex]!;
+    const base = `[${labelPrefix}base${index}]`;
+    const part = `[${labelPrefix}part${index}]`;
+    const big = `[${labelPrefix}big${index}]`;
+    return [
+      `${inputLabel}split${base}${part}`,
+      `${part}crop=${crop.width}:${crop.height}:${crop.x}:${crop.y},scale=${box.width}:${box.height}${big}`,
+      `${base}${big}overlay=${box.x}:${box.y}:enable='between(t,${start.toFixed(5)},${end.toFixed(5)})'${outputLabel}`,
+    ];
+  });
+}
+
+/** Where each Magnify shows in one clip's own file (output seconds from its start). */
+export function getSegmentMagnifyWindows(assets: readonly MagnifyAsset[], segmentStart: number, segmentEnd: number, outputPlaybackRate: number) {
+  return assets.flatMap((asset, assetIndex) => {
+    const overlap = getRelativeSegmentOverlapWindow({ overlayStart: asset.start, overlayEnd: asset.end, segmentStart, segmentEnd, outputPlaybackRate });
+    return overlap != null ? [{ assetIndex, ...overlap }] : [];
+  });
+}
+
+/** A filter step from one picture label to the next. */
+export type FilterStep = (from: string, to: string) => string[];
+
+/** Chains filter steps from one label to another; with none, nothing (the input label stays the picture). */
+export function chainSteps(steps: readonly FilterStep[], inputLabel: string, outputLabel: string, labelPrefix: string) {
+  const graph: string[] = [];
+  let currentLabel = inputLabel;
+  steps.forEach((step, index) => {
+    const nextLabel = index === steps.length - 1 ? outputLabel : `[${labelPrefix}${index}]`;
+    graph.push(...step(currentLabel, nextLabel));
+    currentLabel = nextLabel;
+  });
+  return { graph, outputLabel: currentLabel };
+}
+
+/** Reuse each image input across its occurrences, including repeated source ranges. Magnifies go under the texts. */
+export function buildMergedOverlayFilters({ overlayAssets, magnifyAssets = [], segments, outputPlaybackRate, imageInputStartIndex, videoInputLabel, videoOutputLabel }: {
   overlayAssets: { start: number, end: number, x: number, y: number }[],
+  magnifyAssets?: readonly MagnifyAsset[] | undefined,
   segments: DefiniteSegmentBase[],
   outputPlaybackRate: number,
   imageInputStartIndex: number,
   videoInputLabel: string,
   videoOutputLabel: string,
 }) {
+  const magnifyWindows: { assetIndex: number, start: number, end: number }[] = [];
   const occurrences: { start: number, end: number, x: number, y: number, assetIndex: number }[] = [];
   let cursor = 0;
   for (const segment of segments) {
@@ -112,6 +180,17 @@ export function buildMergedOverlayFilters({ overlayAssets, segments, outputPlayb
       });
       if (overlap != null) occurrences.push({ ...overlap, x: asset.x, y: asset.y, assetIndex });
     });
+    magnifyAssets.forEach((asset, assetIndex) => {
+      const overlap = getRelativeSegmentOverlapWindow({
+        overlayStart: asset.start,
+        overlayEnd: asset.end,
+        segmentStart: segment.start,
+        segmentEnd: segment.end,
+        outputPlaybackRate: getSegmentPlaybackRate(segment, outputPlaybackRate),
+        timelineOffset: segmentOffset,
+      });
+      if (overlap != null) magnifyWindows.push({ assetIndex, ...overlap });
+    });
     cursor += getSegmentOutputDuration(segment, outputPlaybackRate);
   }
 
@@ -124,13 +203,12 @@ export function buildMergedOverlayFilters({ overlayAssets, segments, outputPlayb
     graph.push(`[${imageInputStartIndex + assetIndex}:v]split=${indexes.length}${indexes.map((index) => imageLabels[index]).join('')}`);
   });
 
-  let currentLabel = videoInputLabel;
-  occurrences.forEach((occurrence, index) => {
-    const nextLabel = index === occurrences.length - 1 ? videoOutputLabel : `[overlayVideo${index}]`;
-    graph.push(`${currentLabel}${imageLabels[index]}overlay=${occurrence.x}:${occurrence.y}:enable='between(t,${occurrence.start.toFixed(5)},${occurrence.end.toFixed(5)})'${nextLabel}`);
-    currentLabel = nextLabel;
-  });
-  return { graph, videoOutputLabel: currentLabel };
+  const textSteps = occurrences.map((occurrence, index) => (inputLabel: string, outputLabel: string) => [
+    `${inputLabel}${imageLabels[index]}overlay=${occurrence.x}:${occurrence.y}:enable='between(t,${occurrence.start.toFixed(5)},${occurrence.end.toFixed(5)})'${outputLabel}`,
+  ]);
+  const chained = chainSteps([...buildMagnifySteps(magnifyAssets, magnifyWindows, 'magnify'), ...textSteps], videoInputLabel, videoOutputLabel, 'overlayVideo');
+  graph.push(...chained.graph);
+  return { graph, videoOutputLabel: chained.outputLabel };
 }
 
 /**

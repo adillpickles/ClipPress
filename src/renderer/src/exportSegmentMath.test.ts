@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { planOneRunJoin, buildAddedAudioInputArgs, buildAudioMixFilter, buildConcatSegmentInputArgs, buildMergedOverlayFilters, buildOverlayImageInputArgs, buildSegmentConcatFilters, getRelativeSegmentOverlapWindow, getSizeLimitedMp3Settings, getSoundOnlyCopyFormat, isAudioMix, streamReachesTime } from './exportSegmentMath';
+import { planOneRunJoin, buildAddedAudioInputArgs, buildAudioMixFilter, buildConcatSegmentInputArgs, buildMergedOverlayFilters, buildOverlayImageInputArgs, buildSegmentConcatFilters, getMagnifyAssets, getRelativeSegmentOverlapWindow, getSegmentMagnifyWindows, getSizeLimitedMp3Settings, getSoundOnlyCopyFormat, isAudioMix, streamReachesTime } from './exportSegmentMath';
 
 describe('buildConcatSegmentInputArgs', () => {
   it('applies rotation before each input so the filter graph crops the displayed frame', () => {
@@ -369,5 +369,43 @@ describe('sound-only files', () => {
   });
   it('says when nothing fits', () => {
     expect(getSizeLimitedMp3Settings({ sizeMb: 1, durationSeconds: 3600 })).toBeUndefined();
+  });
+});
+
+describe('Magnify', () => {
+  const assets = getMagnifyAssets([
+    { overlayId: 'm', type: 'magnify', start: 5, end: 9, source: { x: 0.75, y: 0, width: 0.25, height: 0.25 }, box: { x: 0, y: 0, width: 0.5, height: 0.5 } },
+    { overlayId: 't', type: 'text', start: 0, end: 1, text: 'hi', box: { x: 0, y: 0, width: 0.2, height: 0.1 } },
+  ], { width: 1920, height: 1080 });
+
+  it('only the Magnifies, in even pixels of the exported picture', () => {
+    expect(assets).toEqual([{ start: 5, end: 9, crop: { x: 1440, y: 0, width: 480, height: 270 }, box: { x: 0, y: 0, width: 960, height: 540 } }]);
+  });
+
+  it('a joined file: each stretch it shows in, under the texts', () => {
+    const { graph, videoOutputLabel } = buildMergedOverlayFilters({
+      overlayAssets: [{ start: 4, end: 6, x: 10, y: 10 }],
+      magnifyAssets: assets,
+      segments: [{ start: 4, end: 8 }, { start: 8, end: 12, speed: 2 }],
+      outputPlaybackRate: 1,
+      imageInputStartIndex: 2,
+      videoInputLabel: '[vconcat]',
+      videoOutputLabel: '[v]',
+    });
+    expect(graph).toEqual([
+      '[vconcat]split[magnifybase0][magnifypart0]',
+      '[magnifypart0]crop=480:270:1440:0,scale=960:540[magnifybig0]',
+      "[magnifybase0][magnifybig0]overlay=0:0:enable='between(t,1.00000,4.00000)'[overlayVideo0]",
+      '[overlayVideo0]split[magnifybase1][magnifypart1]',
+      '[magnifypart1]crop=480:270:1440:0,scale=960:540[magnifybig1]',
+      "[magnifybase1][magnifybig1]overlay=0:0:enable='between(t,4.00000,4.50000)'[overlayVideo1]",
+      "[overlayVideo1][2:v]overlay=10:10:enable='between(t,0.00000,2.00000)'[v]",
+    ]);
+    expect(videoOutputLabel).toBe('[v]');
+  });
+
+  it('a clip\'s own file: only where it shows in that clip', () => {
+    expect(getSegmentMagnifyWindows(assets, 8, 12, 2)).toEqual([{ assetIndex: 0, start: 0, end: 0.5 }]);
+    expect(getSegmentMagnifyWindows(assets, 10, 12, 1)).toEqual([]);
   });
 });

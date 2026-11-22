@@ -28,10 +28,10 @@ import { planSizeLimitedEncode, relaxQualityCapForGenerousBudget } from './sizeL
 import { getEncodedFrameRate, getGpuProbeVideoArgs, hasQualityCap, parseFfprobeRate } from './sizeLimitedEncoderArgs';
 import type { SizeLimitedEncodedFrame } from './sizeLimitedEncoderArgs';
 import { parseFfmpegEncoderNames, resolveSizeLimitedStrategy } from './sizeLimitedStrategy';
-import { buildAddedAudioInputArgs, buildAudioMixFilter, buildConcatSegmentInputArgs, buildMergedOverlayFilters, buildOverlayImageInputArgs, buildSegmentConcatFilters, getRelativeSegmentOverlapWindow, isAudioMix } from './exportSegmentMath';
-import type { MixedAudioTrack } from './exportSegmentMath';
+import { buildAddedAudioInputArgs, buildAudioMixFilter, buildConcatSegmentInputArgs, buildMagnifySteps, buildMergedOverlayFilters, buildOverlayImageInputArgs, buildSegmentConcatFilters, chainSteps, getMagnifyAssets, getRelativeSegmentOverlapWindow, getSegmentMagnifyWindows, isAudioMix } from './exportSegmentMath';
+import type { MagnifyAsset, MixedAudioTrack } from './exportSegmentMath';
 import { getAudioTempoFilter, getSegmentOutputDuration, getSegmentPlaybackRate, getVideoTimingFilter } from './segmentSpeed';
-import type { OverlayClip, SegmentToExport, SizeLimitedEncoderCapabilities, SizeLimitedExecutionResult, SizeLimitedProgressMetadata, SizeLimitedResolvedStrategy, SizeLimitedRetryStep } from './types';
+import type { OverlayClip, SegmentToExport, TextOverlayClip, SizeLimitedEncoderCapabilities, SizeLimitedExecutionResult, SizeLimitedProgressMetadata, SizeLimitedResolvedStrategy, SizeLimitedRetryStep } from './types';
 import type { SizeLimitedVideoTransformProfile } from './sizeLimitedResolution';
 import { isMutedAudioGain, isNeutralAudioGain } from './util/streams';
 import { assertFileExists, isAbortedError, isExecaError, isOutOfSpaceError, readFileSize, moveExportWithRetry, transferTimestamps, unlinkWithRetry } from './util';
@@ -552,6 +552,12 @@ interface PreparedTextOverlayAsset {
   end: number;
 }
 
+/** The exported picture the overlays sit on: the recording's (turned), or the shape's size when there is one. */
+function getOverlayFrame({ videoWidth, videoHeight, rotation, frameRatio }: { videoWidth: number, videoHeight: number, rotation: number | undefined, frameRatio?: number | undefined }) {
+  const shown = getRotatedVideoDimensions({ width: videoWidth, height: videoHeight, rotation });
+  return frameRatio != null && Math.abs(frameRatio - 1) > 1e-6 ? getCropOutputSize(frameRatio, shown.width, shown.height) : shown;
+}
+
 async function prepareTextOverlayAssets({
   overlayClips,
   videoWidth,
@@ -566,12 +572,11 @@ async function prepareTextOverlayAssets({
   /** The clips' crop ratio: the texts sit on the exported picture, the shape's size when there is one. */
   frameRatio?: number | undefined,
 }) {
-  const shown = getRotatedVideoDimensions({ width: videoWidth, height: videoHeight, rotation });
-  const rotatedVideoDimensions = frameRatio != null && Math.abs(frameRatio - 1) > 1e-6 ? getCropOutputSize(frameRatio, shown.width, shown.height) : shown;
+  const rotatedVideoDimensions = getOverlayFrame({ videoWidth, videoHeight, rotation, frameRatio });
   const assets: PreparedTextOverlayAsset[] = [];
 
   try {
-    for (const [index, overlayClip] of overlayClips.entries()) {
+    for (const [index, overlayClip] of overlayClips.filter((clip): clip is TextOverlayClip => clip.type === 'text').entries()) {
       const width = Math.max(8, Math.round(rotatedVideoDimensions.width * overlayClip.box.width));
       const imageData = await renderTextOverlayPng({ text: overlayClip.text, width, fontSize: getOverlayFontSize(overlayClip) * rotatedVideoDimensions.height, style: overlayClip });
       // In ClipPress's temporary folder, so nothing appears next to the export while it runs.
@@ -603,6 +608,7 @@ async function prepareTextOverlayAssets({
 function buildSegmentTextOverlayFilter({
   videoStreamIndex,
   overlayAssets,
+  magnifyAssets,
   segmentStart,
   segmentEnd,
   imageInputStartIndex,
@@ -613,6 +619,7 @@ function buildSegmentTextOverlayFilter({
 }: {
   videoStreamIndex: number,
   overlayAssets: PreparedTextOverlayAsset[],
+  magnifyAssets: readonly MagnifyAsset[],
   segmentStart: number,
   segmentEnd: number,
   imageInputStartIndex: number,
@@ -622,13 +629,14 @@ function buildSegmentTextOverlayFilter({
   /** Right after `setpts`: the frames kept (`getGpuFramesFilter` or `getFrameDropFilter`). */
   framesFilter: string | undefined,
 }) {
-  if (overlayAssets.length === 0) return undefined;
+  const magnifyWindows = getSegmentMagnifyWindows(magnifyAssets, segmentStart, segmentEnd, outputPlaybackRate);
+  if (overlayAssets.length === 0 && magnifyWindows.length === 0) return undefined;
 
   const graph: string[] = [];
-  let currentLabel = '[v0]';
-  graph.push(`[0:${videoStreamIndex}]${[getVideoTimingFilter(outputPlaybackRate), framesFilter, cropFilter].filter(Boolean).join(',')}${currentLabel}`);
+  graph.push(`[0:${videoStreamIndex}]${[getVideoTimingFilter(outputPlaybackRate), framesFilter, cropFilter].filter(Boolean).join(',')}[v0]`);
 
-  overlayAssets.forEach((overlayAsset, index) => {
+  // Magnifies first, under the texts.
+  const textSteps = overlayAssets.flatMap((overlayAsset, index) => {
     const overlapWindow = getRelativeSegmentOverlapWindow({
       overlayStart: overlayAsset.start,
       overlayEnd: overlayAsset.end,
@@ -636,13 +644,15 @@ function buildSegmentTextOverlayFilter({
       segmentEnd,
       outputPlaybackRate,
     });
-    if (overlapWindow == null) return;
-    const nextLabel = index === overlayAssets.length - 1 && videoFilter == null ? '[v]' : `[v${index + 1}]`;
-    graph.push(`${currentLabel}[${imageInputStartIndex + index}:v]overlay=${overlayAsset.x}:${overlayAsset.y}:enable='between(t,${overlapWindow.start.toFixed(5)},${overlapWindow.end.toFixed(5)})'${nextLabel}`);
-    currentLabel = nextLabel;
+    if (overlapWindow == null) return [];
+    return [(inputLabel: string, outputLabel: string) => [`${inputLabel}[${imageInputStartIndex + index}:v]overlay=${overlayAsset.x}:${overlayAsset.y}:enable='between(t,${overlapWindow.start.toFixed(5)},${overlapWindow.end.toFixed(5)})'${outputLabel}`]];
   });
+  const chained = chainSteps([...buildMagnifySteps(magnifyAssets, magnifyWindows, 'm'), ...textSteps], '[v0]', videoFilter == null ? '[v]' : '[voverlays]', 'overlaid');
+  graph.push(...chained.graph);
+  const currentLabel = chained.outputLabel;
 
   if (videoFilter != null) graph.push(`${currentLabel}${videoFilter}[v]`);
+  else if (currentLabel !== '[v]') graph.push(`${currentLabel}null[v]`);
 
   return { filterComplex: graph.join(';'), videoInputLabel: '[v]' };
 }
@@ -726,7 +736,7 @@ async function resolveNextEncoder(strategy: SizeLimitedResolvedStrategy, resolve
   }
 }
 
-export function getConcatFilter({ segments, videoStreamIndex, audioStreamIndex, videoProfile, keptFps, overlayAssets, outputPlaybackRate, audioGainDb, videoWidth, videoHeight, gpuFramesFormat, mixedAudioTracks, addedFileCount, exactClipLengths }: {
+export function getConcatFilter({ segments, videoStreamIndex, audioStreamIndex, videoProfile, keptFps, overlayAssets, magnifyAssets, outputPlaybackRate, audioGainDb, videoWidth, videoHeight, gpuFramesFormat, mixedAudioTracks, addedFileCount, exactClipLengths }: {
   segments: SegmentToExport[],
   videoStreamIndex: number,
   audioStreamIndex: number | undefined,
@@ -734,6 +744,8 @@ export function getConcatFilter({ segments, videoStreamIndex, audioStreamIndex, 
   /** The frame rate the export keeps (the lowered one, else the source's), if known. */
   keptFps: number | undefined,
   overlayAssets?: PreparedTextOverlayAsset[] | undefined,
+  /** Magnifies (Beta 7), in the joined picture's pixels. */
+  magnifyAssets?: readonly MagnifyAsset[] | undefined,
   outputPlaybackRate: number,
   audioGainDb?: number | undefined,
   videoWidth: number,
@@ -749,6 +761,7 @@ export function getConcatFilter({ segments, videoStreamIndex, audioStreamIndex, 
   const addedInputs = addedFileCount > 0 ? { first: segments.length, files: addedFileCount } : undefined;
   const mergedOverlayFilters = buildMergedOverlayFilters({
     overlayAssets: overlayAssets ?? [],
+    magnifyAssets,
     segments,
     outputPlaybackRate,
     imageInputStartIndex: segments.length + segments.length * addedFileCount,
@@ -1278,6 +1291,9 @@ export async function exportSizeLimitedSegment({
       frameRatio: getSegmentsCropRatio([segment]),
     })
     : [];
+  const magnifyAssets = copied == null && overlayVideoWidth != null && overlayVideoHeight != null
+    ? getMagnifyAssets(segmentOverlayClips, getOverlayFrame({ videoWidth: overlayVideoWidth, videoHeight: overlayVideoHeight, rotation: sourceRotation ?? rotation, frameRatio: getSegmentsCropRatio([segment]) }))
+    : [];
 
   // The tracks mixed into one, then the clip's speed (each track's volume already has the clip's in it).
   const audioMixGraph = mixing ? buildAudioMixFilter({ inputIndex: 0, tracks: mixedAudioTracks!, after: [getAudioTempoFilter(segmentRate)], outputLabel: '[amixed]', getAddedInputIndex: (added) => 1 + added }).join(';') : undefined;
@@ -1330,6 +1346,7 @@ export async function exportSizeLimitedSegment({
             const overlayFilter = buildSegmentTextOverlayFilter({
               videoStreamIndex: videoStream.index,
               overlayAssets: segmentOverlayAssets,
+              magnifyAssets,
               segmentStart: segment.start,
               segmentEnd: segment.end,
               imageInputStartIndex: 1 + addedFiles.length,
@@ -1606,6 +1623,9 @@ export async function exportSizeLimitedMerge({
       frameRatio: getSegmentsCropRatio(segments),
     })
     : [];
+  const magnifyAssets = overlayVideoWidth != null && overlayVideoHeight != null
+    ? getMagnifyAssets(overlayClips, getOverlayFrame({ videoWidth: overlayVideoWidth, videoHeight: overlayVideoHeight, rotation: sourceRotation ?? rotation, frameRatio: getSegmentsCropRatio(segments) }))
+    : [];
 
   let result: SizeLimitedExecutionResult;
   try {
@@ -1655,6 +1675,7 @@ export async function exportSizeLimitedMerge({
               videoProfile,
               keptFps: frame?.fps,
               overlayAssets: preparedOverlayAssets,
+              magnifyAssets,
               outputPlaybackRate,
               audioGainDb,
               videoWidth: dimensions.width,

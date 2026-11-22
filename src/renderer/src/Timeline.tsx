@@ -4,7 +4,7 @@ import { useMotionValue, useSpring } from 'motion/react';
 import debounce from 'lodash/debounce';
 import { useTranslation } from 'react-i18next';
 import invariant from 'tiny-invariant';
-import { FiMusic } from 'react-icons/fi';
+import { FiMusic, FiZoomIn } from 'react-icons/fi';
 import { useCommandedTime, type TimeStore } from './timeStore';
 
 import TimelineSeg from './TimelineSeg';
@@ -1111,7 +1111,7 @@ function Timeline({
         <div style={{ height: rulerHeight }} aria-hidden />
         {showWaveformLane && <div className={styles['laneLabel']} style={{ height: waveformHeight }} aria-hidden>{t('Audio')}</div>}
         {showThumbnails && <div style={{ height: thumbnailsHeight }} aria-hidden />}
-        {showTextLane && <div className={styles['laneLabel']} style={{ height: textHeight, transition: laneHeightTransition }} aria-hidden>{t('Text')}</div>}
+        {showTextLane && <div className={styles['laneLabel']} style={{ height: textHeight, transition: laneHeightTransition }} aria-hidden>{simpleMode ? t('On top') : t('Text')}</div>}
         {showRetimeLane && <div className={styles['laneLabel']} style={{ height: retimeLaneHeight }} aria-hidden>{t('Speed')}</div>}
         <div className={styles['laneLabel']} style={{ height: clipsHeight, transition: laneHeightTransition }} aria-hidden>{simpleMode ? t('Clips') : t('Segments')}</div>
         {showAudioLane && <div style={{ height: audioHeight, display: 'flex', flexDirection: 'column', transition: laneHeightTransition }}>{audioHeader}</div>}
@@ -1203,7 +1203,7 @@ function Timeline({
                       role="button"
                       tabIndex={-1}
                       className={[styles['textClip'], ...(selected ? [styles['textClipSelected']] : []), ...(stacked != null ? [styles['textClipStacked']] : [])].join(' ')}
-                      title={overlayClip.text}
+                      title={overlayClip.type === 'text' ? overlayClip.text : t('Magnify')}
                       onMouseDown={onOverlayMouseDown(overlayClip, 'move')}
                       onContextMenuCapture={onOverlayContextMenu(overlayClip)}
                       style={stacked != null ? { left, width, top: stacked.top, bottom: 'auto', height: stacked.height } : { left, width }}
@@ -1215,7 +1215,7 @@ function Timeline({
                         className={[styles['textClipHandle'], styles['textClipHandleStart']].join(' ')}
                         onMouseDown={onOverlayMouseDown(overlayClip, 'start')}
                       />
-                      <div className={styles['textClipLabel']} style={{ marginRight: selected ? (stacked != null ? 18 : 28) : 8 }}>{overlayClip.text || t('Text')}</div>
+                      <div className={styles['textClipLabel']} style={{ marginRight: selected ? (stacked != null ? 18 : 28) : 8 }}>{overlayClip.type === 'magnify' ? <><FiZoomIn style={{ verticalAlign: '-2px', marginRight: 3 }} aria-hidden />{t('Magnify')}</> : (overlayClip.text || t('Text'))}</div>
                       {selected && (
                         // A smaller button fits a stacked row.
                         <LaneDeleteButton title={deleteLabel} onDelete={() => onDeleteOverlayClip(overlayClip.overlayId)} style={stacked != null ? { right: 3, width: stacked.height, height: stacked.height } : undefined} />

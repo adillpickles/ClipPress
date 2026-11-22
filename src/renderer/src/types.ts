@@ -105,7 +105,24 @@ export const textOverlayClipSchema = z.object({
 });
 
 export type TextOverlayClip = z.infer<typeof textOverlayClipSchema>;
-export type OverlayClip = TextOverlayClip;
+
+/**
+ * Magnify (Beta 7): a part of the picture (`source`) shown enlarged at `box`, for a stretch of time. Both are fractions
+ * of the exported picture, like a text's box.
+ */
+export const magnifyOverlayClipSchema = z.object({
+  overlayId: z.string(),
+  type: z.literal('magnify'),
+  start: z.number(),
+  end: z.number(),
+  source: overlayBoxSchema,
+  box: overlayBoxSchema,
+});
+
+export type MagnifyOverlayClip = z.infer<typeof magnifyOverlayClipSchema>;
+export type OverlayClip = TextOverlayClip | MagnifyOverlayClip;
+
+export const overlayClipSchema = z.discriminatedUnion('type', [textOverlayClipSchema, magnifyOverlayClipSchema]);
 
 /** A stretch of a sound played quieter, or not at all (Beta 7), in the sound's own seconds. */
 export const quietStretchSchema = z.object({
@@ -169,7 +186,7 @@ export const llcProjectV3Schema = z.object({
     customTags: z.record(z.string(), z.string()).optional(),
     streamParams: llcProjectStreamEditSchema.array().optional(),
   }).optional(),
-  overlayClips: textOverlayClipSchema.array().optional(),
+  overlayClips: overlayClipSchema.array().optional(),
   /** The export's shape (Beta 7), when it isn't the recording's own. Older readers ignore it. */
   cropShape: z.enum(cropShapes).optional(),
   /** Sounds added under the video (Beta 7). Older readers ignore them. */

@@ -2,7 +2,7 @@ import type { CSSProperties, MouseEvent as ReactMouseEvent, TextareaHTMLAttribut
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { OverlayClip } from '../types';
+import type { OverlayClip, TextOverlayClip } from '../types';
 import type { UndoableSetOptions } from '../undoableHistory';
 import {
   fitTextOverlayBox,
@@ -69,7 +69,7 @@ function OverlayTextArea({ overlayId, onTextAreaRef, ...props }: { overlayId: st
  * Zoom / Crop frame, where they'll land).
  */
 function TextOverlayEditor({
-  overlayClips,
+  overlayClips: allOverlayClips,
   selectedOverlayId,
   timeStore,
   videoWidth,
@@ -80,7 +80,7 @@ function TextOverlayEditor({
   typeIntoOverlayId,
   onTypeIntoDone,
   onSelectOverlay,
-  onUpdateOverlay,
+  onUpdateOverlay: onUpdateAnyOverlay,
 }: {
   overlayClips: OverlayClip[],
   selectedOverlayId: string | undefined,
@@ -98,6 +98,11 @@ function TextOverlayEditor({
   onUpdateOverlay?: ((overlayId: string, updater: (clip: OverlayClip) => OverlayClip, undo?: UndoableSetOptions) => void) | undefined,
 }) {
   const { t } = useTranslation();
+  // Texts only: a Magnify is drawn by its own layer.
+  const overlayClips = useMemo(() => allOverlayClips.filter((clip): clip is TextOverlayClip => clip.type === 'text'), [allOverlayClips]);
+  const onUpdateOverlay = useMemo(() => (onUpdateAnyOverlay == null ? undefined : (overlayId: string, updater: (clip: TextOverlayClip) => TextOverlayClip, undo?: UndoableSetOptions) => (
+    onUpdateAnyOverlay(overlayId, (clip) => (clip.type === 'text' ? updater(clip) : clip), undo)
+  )), [onUpdateAnyOverlay]);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [wrapperSize, setWrapperSize] = useState({ width: 0, height: 0 });
   const [typingId, setTypingId] = useState<string>();
@@ -222,14 +227,14 @@ function TextOverlayEditor({
     setTypingId((id) => (id === overlayId ? undefined : id));
   }, []);
 
-  const measureHeight = useCallback((overlayClip: OverlayClip) => (fontSize: number, width: number) => (
+  const measureHeight = useCallback((overlayClip: TextOverlayClip) => (fontSize: number, width: number) => (
     layoutTextOverlay({ text: overlayClip.text, widthPx: width * video.width, fontSizePx: fontSize * video.height, style: overlayClip }).heightPx / video.height
   ), [video.height, video.width]);
 
   const gestureCleanupRef = useRef<() => void>();
   useEffect(() => () => gestureCleanupRef.current?.(), []);
 
-  const beginGesture = useCallback((event: ReactMouseEvent, overlayClip: OverlayClip, gesture: Gesture) => {
+  const beginGesture = useCallback((event: ReactMouseEvent, overlayClip: TextOverlayClip, gesture: Gesture) => {
     if (event.button !== 0 || onUpdateOverlay == null || surfaceSize.width <= 0) return;
     event.preventDefault();
     event.stopPropagation();
