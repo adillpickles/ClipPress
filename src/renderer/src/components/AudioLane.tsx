@@ -15,7 +15,7 @@ import styles from './AudioLane.module.css';
  * The track volume scales the whole waveform, and a clip's own volume its stretch on top (as they play); a clip's
  * volume also shows as a small badge. Right-click a clip to change it.
  */
-function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTicked, invertCutSegments, toLanePercent, pxToTime, lanePx, visibleStartPx, viewportPx, onClipContextMenu, onClipClick }: {
+function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTicked, invertCutSegments, toLanePercent, getSegmentLanePercent, pxToTime, lanePx, visibleStartPx, viewportPx, onClipContextMenu, onClipClick }: {
   peaks: AudioPeaks | undefined,
   /** The volume of the drawn track, under every clip's. */
   trackGainDb: number | undefined,
@@ -27,6 +27,8 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
   /** Clips are what's removed: the export is everything between them (and clip volumes don't apply). */
   invertCutSegments: boolean,
   toLanePercent: (time: number) => number,
+  /** A clip's own placing, when some clips are shown out of the recording's order. */
+  getSegmentLanePercent?: ((segId: string) => (time: number) => number) | undefined,
   pxToTime: (px: number) => number,
   lanePx: number,
   visibleStartPx: number,
@@ -106,8 +108,9 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
       <canvas ref={canvasRef} className={styles['canvas']} style={{ left: canvasLeft }} aria-hidden />
       {segments.map((seg, index) => {
         if (seg.end == null) return null;
-        const left = toLanePercent(seg.start);
-        const width = toLanePercent(seg.end) - left;
+        const segLanePercent = getSegmentLanePercent?.(seg.segId) ?? toLanePercent;
+        const left = segLanePercent(seg.start);
+        const width = segLanePercent(seg.end) - left;
         const exported = !invertCutSegments && (noneTicked || seg.selected);
         const volumeChanged = !invertCutSegments && isClipVolumeChanged(seg);
         return (

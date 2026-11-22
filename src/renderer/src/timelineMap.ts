@@ -6,65 +6,136 @@ interface TimelinePiece {
   displayStart: number,
   /** Display seconds per source second. */
   scale: number,
+  /** A clip shown out of the recording's order (moved or copied there): its own piece, not the recording's. */
+  segId?: string | undefined,
 }
 
 export interface TimelineMap {
-  /** Source seconds → timeline (display) seconds. */
+  /** Source seconds → timeline (display) seconds, on the recording's own strip. */
   toDisplay: (sourceTime: number) => number,
   /** Timeline (display) seconds → source seconds. */
   toSource: (displayTime: number) => number,
+  /** A clip's own times → timeline seconds: where that clip is drawn (moved, or in place up to its own end). */
+  segmentToDisplay: (segId: string, sourceTime: number) => number,
+  /** The clip shown at a timeline position, when it's one shown out of order. */
+  movedSegmentAt: (displayTime: number) => string | undefined,
   displayDuration: number,
   pieces: TimelinePiece[],
+}
+
+export interface TimelineSegment {
+  segId?: string | undefined,
+  start: number,
+  end?: number | undefined,
+  speed?: number | undefined,
+}
+
+/**
+ * Which clips the timeline shows out of the recording's order (Beta 7): left to right is the export's order, and the
+ * recording stays in it with what's cut out in grey, so a clip that comes earlier in the recording than the one before
+ * it is shown where it was put, after that one; its own spot stays grey. Returns, for each such clip, the recording
+ * time it's shown at (the end of the clip in place before it). With the clips in order (almost always), none.
+ */
+export function getMovedSegments(segments: readonly TimelineSegment[]) {
+  const insertAt = new Map<string, number>();
+  let cursor = 0;
+  for (const segment of segments) {
+    if (segment.end != null && segment.end > segment.start && segment.segId != null) {
+      if (segment.start >= cursor - 1e-6) cursor = Math.max(cursor, segment.end);
+      else insertAt.set(segment.segId, cursor);
+    }
+  }
+  return insertAt;
 }
 
 /**
  * Lays the source file out the way the edit plays: a retimed segment occupies its output
  * length and everything after it ripples, like Resolve's retime controls. Cut gaps stay at
- * normal speed. Where segments overlap, the first one in segment order sets the rate.
+ * normal speed. Where segments overlap, the first one in segment order sets the rate. Segments are in the export's
+ * order: one out of the recording's order is drawn where it was put (getMovedSegments).
  */
-export function createTimelineMap(segments: { start: number, end?: number | undefined, speed?: number | undefined }[], fileDuration: number): TimelineMap {
+export function createTimelineMap(segments: TimelineSegment[], fileDuration: number): TimelineMap {
+  const insertAt = getMovedSegments(segments);
+  const moved = segments.filter((segment): segment is typeof segment & { end: number, segId: string } => segment.segId != null && insertAt.has(segment.segId) && segment.end != null);
   const retimed = segments.filter((segment): segment is typeof segment & { end: number } => (
-    segment.end != null && segment.end > segment.start && getSegmentSpeed(segment) !== 1
+    segment.end != null && segment.end > segment.start && getSegmentSpeed(segment) !== 1 && !(segment.segId != null && insertAt.has(segment.segId))
   ));
   const clamp = (time: number) => Math.min(fileDuration, Math.max(0, time));
-  const edges = [...new Set([0, fileDuration, ...retimed.flatMap((segment) => [clamp(segment.start), clamp(segment.end)])])].sort((a, b) => a - b);
+  const insertionTimes = [...new Set(insertAt.values())].map((time) => clamp(time));
+  const edges = [...new Set([0, fileDuration, ...retimed.flatMap((segment) => [clamp(segment.start), clamp(segment.end)]), ...insertionTimes])].sort((a, b) => a - b);
 
   const pieces: TimelinePiece[] = [];
   let displayStart = 0;
+  const addMovedAt = (time: number) => {
+    for (const segment of moved) {
+      if (clamp(insertAt.get(segment.segId)!) === time) {
+        const scale = 1 / getSegmentSpeed(segment);
+        pieces.push({ sourceStart: segment.start, sourceEnd: segment.end, displayStart, scale, segId: segment.segId });
+        displayStart += (segment.end - segment.start) * scale;
+      }
+    }
+  };
   for (let i = 0; i < edges.length - 1; i += 1) {
     const sourceStart = edges[i]!;
     const sourceEnd = edges[i + 1]!;
+    addMovedAt(sourceStart);
     const owner = retimed.find((segment) => segment.start <= sourceStart && segment.end >= sourceEnd);
     const scale = owner != null ? 1 / getSegmentSpeed(owner) : 1;
     const last = pieces.at(-1);
-    if (last != null && last.scale === scale) {
+    if (last != null && last.segId == null && last.scale === scale && last.sourceEnd === sourceStart) {
       last.sourceEnd = sourceEnd;
     } else {
       pieces.push({ sourceStart, sourceEnd, displayStart, scale });
     }
     displayStart += (sourceEnd - sourceStart) * scale;
   }
+  addMovedAt(edges.at(-1) ?? fileDuration);
   if (pieces.length === 0) pieces.push({ sourceStart: 0, sourceEnd: fileDuration, displayStart: 0, scale: 1 });
 
   const displayDuration = displayStart;
+  const strip = pieces.filter((piece) => piece.segId == null);
+  const pieceEnd = (piece: TimelinePiece) => piece.displayStart + ((piece.sourceEnd - piece.sourceStart) * piece.scale);
+  const within = (piece: TimelinePiece, sourceTime: number) => piece.displayStart + ((Math.min(Math.max(sourceTime, piece.sourceStart), piece.sourceEnd) - piece.sourceStart) * piece.scale);
 
   // Times outside the file extrapolate at normal speed from the nearest end.
   const toDisplay = (sourceTime: number) => {
-    const piece = pieces.find((candidate) => sourceTime < candidate.sourceEnd) ?? pieces.at(-1)!;
+    const piece = strip.find((candidate) => sourceTime < candidate.sourceEnd) ?? strip.at(-1)!;
     if (sourceTime < piece.sourceStart) return piece.displayStart - (piece.sourceStart - sourceTime);
-    const within = Math.min(sourceTime, piece.sourceEnd) - piece.sourceStart;
-    return piece.displayStart + (within * piece.scale) + Math.max(0, sourceTime - piece.sourceEnd);
+    return within(piece, sourceTime) + Math.max(0, sourceTime - piece.sourceEnd);
+  };
+  // A time on the recording's strip, up to the end of the piece it ends: a clip in place before an inserted one ends
+  // where that one begins, not after it.
+  const toDisplayEnding = (sourceTime: number) => {
+    const piece = strip.find((candidate) => sourceTime <= candidate.sourceEnd) ?? strip.at(-1)!;
+    return within(piece, sourceTime);
   };
 
   const toSource = (displayTime: number) => {
-    const piece = pieces.find((candidate) => displayTime < candidate.displayStart + ((candidate.sourceEnd - candidate.sourceStart) * candidate.scale)) ?? pieces.at(-1)!;
+    const piece = pieces.find((candidate) => displayTime < pieceEnd(candidate)) ?? pieces.at(-1)!;
     if (displayTime < piece.displayStart) return piece.sourceStart - (piece.displayStart - displayTime);
-    const pieceDisplayEnd = piece.displayStart + ((piece.sourceEnd - piece.sourceStart) * piece.scale);
-    const within = Math.min(displayTime, pieceDisplayEnd) - piece.displayStart;
-    return piece.sourceStart + (within / piece.scale) + Math.max(0, displayTime - pieceDisplayEnd);
+    const end = pieceEnd(piece);
+    return piece.sourceStart + ((Math.min(displayTime, end) - piece.displayStart) / piece.scale) + Math.max(0, displayTime - end);
   };
 
-  return { toDisplay, toSource, displayDuration, pieces };
+  const ends = new Map(segments.flatMap((segment) => (segment.segId != null && segment.end != null ? [[segment.segId, segment.end] as const] : [])));
+  const segmentToDisplay = (segId: string, sourceTime: number) => {
+    const movedPiece = pieces.find((piece) => piece.segId === segId);
+    if (movedPiece != null) return within(movedPiece, sourceTime);
+    const end = ends.get(segId);
+    return end != null && sourceTime >= end - 1e-9 ? toDisplayEnding(sourceTime) : toDisplay(sourceTime);
+  };
+
+  const movedSegmentAt = (displayTime: number) => pieces.find((piece) => piece.segId != null && displayTime >= piece.displayStart && displayTime < pieceEnd(piece))?.segId;
+
+  return { toDisplay, toSource, segmentToDisplay, movedSegmentAt, displayDuration, pieces };
+}
+
+/**
+ * The order the timeline plays in: the recording's strip and the clips shown out of order, each a stretch of the
+ * recording, left to right. Playing jumps from one to the next.
+ */
+export function getPlaybackPieces(map: TimelineMap) {
+  return map.pieces.map(({ sourceStart, sourceEnd, segId }) => ({ sourceStart, sourceEnd, segId }));
 }
 
 /**
@@ -78,8 +149,9 @@ export function getWarpedImageSpans(map: TimelineMap, from: number, to: number, 
     const start = Math.max(from, piece.sourceStart);
     const end = Math.min(to, piece.sourceEnd);
     if (!(end > start)) return [];
-    const displayStart = map.toDisplay(start);
-    const spanDisplay = map.toDisplay(end) - displayStart;
+    // Within the piece itself: a clip shown out of order has its own place on the timeline.
+    const displayStart = piece.displayStart + ((start - piece.sourceStart) * piece.scale);
+    const spanDisplay = (end - start) * piece.scale;
     if (!(spanDisplay > 0)) return [];
     return [{
       left: (displayStart / laneDuration) * 100,

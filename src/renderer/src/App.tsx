@@ -68,6 +68,7 @@ import SegmentCropPreview from './components/SegmentCropPreview';
 import { fitCropToRatio, getCropOutputSize, getCropShapeOptions, getCropShapeRatio, getSegmentCrop, hasSegmentCrop } from './segmentCrop';
 import type { CropShape, SegmentCrop } from './segmentCrop';
 import { getRotatedVideoDimensions } from './textOverlays';
+import { createTimelineMap, getMovedSegments, getPlaybackPieces } from './timelineMap';
 import { getShapedVideoStream } from './sizeLimitedResolution';
 import VolumeControl from './components/VolumeControl';
 import PlaybackStreamSelector from './components/PlaybackStreamSelector';
@@ -1317,6 +1318,7 @@ function App() {
     alignSegmentTimesToKeyframes,
     updateSegOrder,
     updateSegOrders,
+    arrangeSegment,
     reorderSegsByStartTime,
     addSegment,
     setCutStart,
@@ -1632,6 +1634,77 @@ function App() {
   // ~250 ms (up to 4 s of a 1600% clip), so the frame loop below sets it then. Paused, once the last sped-up clip is
   // gone, or with no new frames shown (an audio-only file, a still stretch), from the time above; applied again as
   // playback stops.
+  // Clips out of the recording's order (Beta 7): playing follows the timeline, left to right, jumping to a clip shown
+  // out of order and back; the playhead is drawn on that clip meanwhile (getPlayheadSegId).
+  const arrangedPieces = useMemo(() => {
+    if (!simpleMode || invertCutSegments || !isDurationValid(fileDuration)) return undefined;
+    if (getMovedSegments(cutSegments).size === 0) return undefined;
+    return getPlaybackPieces(createTimelineMap(cutSegments, fileDuration));
+  }, [cutSegments, fileDuration, invertCutSegments, simpleMode]);
+  const arrangedPiecesRef = useRef(arrangedPieces);
+  const playPieceRef = useRef<number>();
+  const currentSegRef = useRef(currentCutSeg);
+  useEffect(() => {
+    arrangedPiecesRef.current = arrangedPieces;
+    currentSegRef.current = currentCutSeg;
+  }, [arrangedPieces, currentCutSeg]);
+  const getPlayheadSegId = useCallback(() => {
+    const pieces = arrangedPiecesRef.current;
+    if (pieces == null) return undefined;
+    if (playingRef.current && playPieceRef.current != null) return pieces[playPieceRef.current]?.segId;
+    // Paused: on the clip being looked at, when it's one shown out of order and the playhead is in it.
+    const segment = currentSegRef.current;
+    const time = commandedTimeRef.current;
+    return segment != null && segment.end != null && time >= segment.start && time <= segment.end && pieces.some((piece) => piece.segId === segment.segId) ? segment.segId : undefined;
+  }, [commandedTimeRef, playingRef]);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!playing || arrangedPieces == null || video == null || playbackMode != null) {
+      playPieceRef.current = undefined;
+      return undefined;
+    }
+    // The piece a time is in: the clip being looked at when it's that one, else the recording's own strip.
+    const findPiece = (time: number) => {
+      const segment = currentSegRef.current;
+      const own = segment != null ? arrangedPieces.findIndex((piece) => piece.segId === segment.segId && time >= piece.sourceStart - 0.05 && time < piece.sourceEnd) : -1;
+      if (own !== -1) return own;
+      const onStrip = arrangedPieces.findIndex((piece) => piece.segId == null && time >= piece.sourceStart - 0.05 && time < piece.sourceEnd);
+      return onStrip !== -1 ? onStrip : undefined;
+    };
+    playPieceRef.current = findPiece(video.currentTime);
+    // Our own jump, until frames from there arrive (frames from before it still come in for a moment).
+    let jumpingTo: number | undefined;
+    let handle = 0;
+    const onFrame: VideoFrameRequestCallback = (_now, { mediaTime }) => {
+      handle = video.requestVideoFrameCallback(onFrame);
+      if (jumpingTo != null) {
+        if (Math.abs(mediaTime - jumpingTo) > 0.5) return;
+        jumpingTo = undefined;
+      }
+      let index = playPieceRef.current;
+      let piece = index != null ? arrangedPieces[index] : undefined;
+      // Moved by the user (a click on the timeline): carry on from there.
+      if (piece == null || mediaTime < piece.sourceStart - 0.3 || mediaTime > piece.sourceEnd + 0.3) {
+        index = findPiece(mediaTime);
+        playPieceRef.current = index;
+        piece = index != null ? arrangedPieces[index] : undefined;
+      }
+      if (piece == null || index == null || mediaTime < piece.sourceEnd - 0.02) return;
+      const next = arrangedPieces[index + 1];
+      if (next == null) return;
+      playPieceRef.current = index + 1;
+      if (Math.abs(next.sourceStart - piece.sourceEnd) > 0.05) {
+        jumpingTo = next.sourceStart;
+        video.currentTime = next.sourceStart;
+      }
+    };
+    handle = video.requestVideoFrameCallback(onFrame);
+    return () => {
+      video.cancelVideoFrameCallback(handle);
+      playPieceRef.current = undefined;
+    };
+  }, [arrangedPieces, playbackMode, playing, videoRef]);
+
   const hasSpedClips = !invertCutSegments && cutSegments.some((segment) => getSegmentSpeed(segment) !== 1);
   const lastPreviewFrameRef = useRef<PreviewFrame>();
   useEffect(() => {
@@ -8438,6 +8511,8 @@ function App() {
                           onToggleSegmentSpeedControls={toggleSpeedControlsForSegment}
                           onRemoveSegmentSpeed={removeSegmentSpeed}
                           onRemoveSegment={removeSegment}
+                          onArrangeSegment={simpleMode ? arrangeSegment : undefined}
+                          getPlayheadSegId={getPlayheadSegId}
                           removeSegmentKeys={keyBindingByAction['removeSelectedClips']?.keys}
                           menuKeys={timelineMenuKeys}
                           pickedClipIds={pickedClips}

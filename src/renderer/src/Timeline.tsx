@@ -31,7 +31,7 @@ import LaneDeleteButton from './components/LaneDeleteButton';
 import TimelineRuler, { createHoverStore, HoverMarker } from './components/TimelineRuler';
 import formatClockTime from './util/clockTime';
 import { getSegmentOutputDuration, getSegmentSpeed, getSpeedForOutputDuration } from './segmentSpeed';
-import { createTimelineMap, getMaxScale, getRetimeAutoScrollStep, getWarpedImageSpans } from './timelineMap';
+import { createTimelineMap, getMaxScale, getMovedSegments, getRetimeAutoScrollStep, getWarpedImageSpans } from './timelineMap';
 import type { TimelineMap } from './timelineMap';
 import { fadeInArrivingFrame, filmTileHeight, getFilmTileSlots, getFilmTiles } from './filmstrip';
 import type { FilmTile } from './filmstrip';
@@ -238,6 +238,8 @@ function Timeline({
   onRemoveSegmentSpeed,
   onRemoveSegment,
   removeSegmentKeys,
+  onArrangeSegment,
+  getPlayheadSegId,
   menuKeys,
   pickedClipIds,
   hasVideo,
@@ -310,6 +312,10 @@ function Timeline({
   onRemoveSegment?: ((index: number, wholeSegment?: true) => void) | undefined,
   /** The keys that remove the selected clip, shown in the clip menu. */
   removeSegmentKeys?: string | undefined,
+  /** Dragging a clip (simple editor): moves it to that place in the order, or a copy with Ctrl (Beta 7). */
+  onArrangeSegment?: ((segId: string, toIndex: number, copy: boolean) => void) | undefined,
+  /** The clip shown out of order that the playhead is on, if it is: the playhead is drawn on that clip. */
+  getPlayheadSegId?: (() => string | undefined) | undefined,
   /** The keys of the timeline menu's items (I, O, G by default). */
   menuKeys?: { setCutStart?: string | undefined, setCutEnd?: string | undefined, goToTimecode?: string | undefined, changeSpeed?: string | undefined, crop?: string | undefined } | undefined,
   /** Clips picked in the Clips panel for Delete. */
@@ -357,10 +363,15 @@ function Timeline({
   const retimedSegments = (retimeDrag == null ? cutSegments : cutSegments.map((seg) => (seg.segId === retimeDrag.segId ? { ...seg, speed: retimeDrag.speed } : seg)))
     .filter((seg) => seg.end != null && seg.end > seg.start && (seg.speed ?? 1) !== 1);
   const retimedKey = invertCutSegments ? '' : retimedSegments.map((seg) => `${seg.start}:${seg.end}:${seg.speed}`).join('|');
+  // Clips out of the recording's order (Beta 7): then every clip shapes the map, in the export's order. Without any
+  // (almost always) it's keyed on the retimed ones alone, as before.
+  const arrangedSegments = invertCutSegments || !simpleMode ? [] : (retimeDrag == null ? cutSegments : cutSegments.map((seg) => (seg.segId === retimeDrag.segId ? { ...seg, speed: retimeDrag.speed } : seg)));
+  const arranged = getMovedSegments(arrangedSegments).size > 0;
+  const arrangedKey = arranged ? arrangedSegments.map((seg) => `${seg.segId}:${seg.start}:${seg.end}:${seg.speed}`).join('|') : '';
   const timelineMap = useMemo(
-    () => createTimelineMap(invertCutSegments ? [] : retimedSegments, fileDurationNonZero),
+    () => createTimelineMap(invertCutSegments ? [] : (arranged ? arrangedSegments : retimedSegments), fileDurationNonZero),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [retimedKey, fileDurationNonZero, invertCutSegments],
+    [retimedKey, arrangedKey, fileDurationNonZero, invertCutSegments],
   );
 
   // While retiming, the pixel scale stays fixed so the edge tracks the cursor: lanes grow or
@@ -381,6 +392,11 @@ function Timeline({
   }, [timelineMap]);
 
   const toLanePercent = useCallback((time: number) => (timelineMap.toDisplay(time) / laneDuration) * 100, [laneDuration, timelineMap]);
+  // Each clip's own placing when some are out of order (one function per clip, kept while the map is the same).
+  const segmentLanePercents = useMemo(() => (arranged
+    ? new Map(cutSegments.map((seg) => [seg.segId, (time: number) => (timelineMap.segmentToDisplay(seg.segId, time) / laneDuration) * 100]))
+    : undefined), [arranged, cutSegments, laneDuration, timelineMap]);
+  const getSegmentLanePercent = useCallback((segId: string) => segmentLanePercents?.get(segId) ?? toLanePercent, [segmentLanePercents, toLanePercent]);
   // Read by the trim drag's snapping as the pointer moves: the clips as they are now.
   const cutSegmentsRef = useRef(cutSegments);
   useLayoutEffect(() => {
@@ -399,6 +415,16 @@ function Timeline({
   });
 
   const calculateTimelinePos = useCallback((time: number | undefined) => (time !== undefined ? Math.min(timelineMap.toDisplay(time) / laneDuration, 1) : undefined), [laneDuration, timelineMap]);
+  // The playhead on a clip shown out of order, while it's that clip being looked at or played; else on the recording.
+  const currentSegId = currentCutSeg?.segId;
+  const calculatePlayheadPos = useCallback((time: number | undefined) => {
+    const segId = time != null ? getPlayheadSegId?.() : undefined;
+    if (segId != null && timelineMap.pieces.some((piece) => piece.segId === segId)) return Math.min(timelineMap.segmentToDisplay(segId, time!) / laneDuration, 1);
+    return calculateTimelinePos(time);
+    // currentSegId: a newly selected clip may be one shown out of order.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calculateTimelinePos, currentSegId, getPlayheadSegId, laneDuration, timelineMap]);
+
   const calculateTimelinePercent = useCallback((time: number | undefined) => {
     const pos = calculateTimelinePos(time);
     return pos !== undefined ? `${pos * 100}%` : undefined;
@@ -567,6 +593,37 @@ function Timeline({
   }, [currentCutSeg]);
 
   const resizingSegmentRef = useRef<{ operation: 'start' | 'end' | 'move', offset?: number } | undefined>();
+  // Where a dragged clip would go (Beta 7).
+  const [arrangeDrop, setArrangeDrop] = useState<{ leftPercent: number }>();
+  /**
+   * Where a clip dragged to the pointer would go. Each place is between two clips of the export's order (the other
+   * clips): from the end of one to the start of the next, the grey between them included, and the clip lands at that
+   * seam, after the first. Over a clip, it's the nearer of its two seams. Undefined at its own place, unless a copy.
+   */
+  const getArrangeDrop = useCallback((segId: string, event: MouseEvent, copy: boolean) => {
+    const target = timelineWrapperRef.current;
+    if (target == null) return undefined;
+    const rect = target.getBoundingClientRect();
+    const pointer = ((event.clientX - rect.left) / Math.max(1, target.offsetWidth)) * laneDuration;
+    const from = cutSegments.findIndex((seg) => seg.segId === segId);
+    const others = cutSegments
+      .map((seg, index) => ({ seg, index }))
+      .filter(({ seg }) => seg.end != null && (copy || seg.segId !== segId))
+      .map(({ seg, index }) => ({ index, start: timelineMap.segmentToDisplay(seg.segId, seg.start), end: timelineMap.segmentToDisplay(seg.segId, seg.end!) }));
+    const first = others[0];
+    if (first == null) return undefined;
+    const places = [
+      { index: first.index, from: Number.NEGATIVE_INFINITY, to: first.start, at: first.start },
+      ...others.map((clip, i) => {
+        const next = others[i + 1];
+        return { index: next?.index ?? clip.index + 1, from: clip.end, to: next?.start ?? Number.POSITIVE_INFINITY, at: clip.end };
+      }),
+    ];
+    const distance = (place: typeof places[number]) => Math.max(0, place.from - pointer, pointer - place.to);
+    const nearest = places.reduce((best, place) => (distance(place) < distance(best) ? place : best));
+    if (!copy && (nearest.index === from || nearest.index === from + 1)) return undefined;
+    return { index: nearest.index, leftPercent: (nearest.at / laneDuration) * 100 };
+  }, [cutSegments, laneDuration, timelineMap]);
   const overlayInteractionRef = useRef<
     | { overlayId: string, mode: 'start' | 'end' | 'move', pointerStart: number, start: number, end: number }
     | undefined
@@ -597,11 +654,53 @@ function Timeline({
 
     mouseDownRef.current = e.target;
     let scrubbing = false;
+    // A press on a clip's body (simple editor, no modifier) that moves becomes a drag of the clip: a line shows where it
+    // goes, Ctrl leaves a copy. A press without moving is a click, as before.
+    const pressedClip = simpleMode && onArrangeSegment != null && resizingSegmentRef.current == null && e.target instanceof Element
+      ? e.target.closest<HTMLElement>('[data-segment-id]')?.dataset['segmentId']
+      : undefined;
+    const pressX = e.clientX;
+    let arranging = false;
+    let dropIndex: number | undefined;
+    let releaseArrangeCursor: (() => void) | undefined;
+    // A see-through copy of the clip follows the pointer; the clip itself fades while it's being moved (not copied).
+    const pressedElement = pressedClip != null && e.target instanceof Element ? e.target.closest<HTMLElement>('[data-segment-id]') : null;
+    let ghost: HTMLElement | undefined;
+    const moveGhost = (event: MouseEvent) => {
+      if (pressedElement == null) return;
+      if (ghost == null) {
+        const box = pressedElement.getBoundingClientRect();
+        ghost = pressedElement.cloneNode(true) as HTMLElement;
+        delete ghost.dataset['segmentId'];
+        ghost.setAttribute('aria-hidden', 'true');
+        ghost.classList.add(styles['arrangeGhost']!);
+        Object.assign(ghost.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+        document.body.append(ghost);
+      }
+      ghost.style.transform = `translate(${event.clientX - pressX}px, -4px)`;
+      pressedElement.style.opacity = event.ctrlKey ? '' : '0.35';
+    };
+    const removeGhost = () => {
+      ghost?.remove();
+      if (pressedElement != null) pressedElement.style.opacity = '';
+    };
     // Every move of one drag is one undo step.
     const undo = { coalesceKey: `segment-drag:${Date.now()}`, wholeGesture: true };
 
     function onMouseMove(e2: MouseEvent) {
       if (mouseDownRef.current == null) return;
+      if (pressedClip != null) {
+        if (!arranging && Math.abs(e2.clientX - pressX) < 5) return;
+        if (!arranging) {
+          arranging = true;
+          releaseArrangeCursor = holdDragCursor('grabbing');
+        }
+        moveGhost(e2);
+        const drop = getArrangeDrop(pressedClip, e2, e2.ctrlKey);
+        dropIndex = drop?.index;
+        setArrangeDrop(drop != null ? { leftPercent: drop.leftPercent } : undefined);
+        return;
+      }
       if (!scrubbing) {
         scrubbing = true;
         onScrubbingChange(true);
@@ -622,7 +721,14 @@ function Timeline({
       }
     }
 
-    function onMouseUp() {
+    function onMouseUp(upEvent?: Event) {
+      if (arranging) {
+        releaseArrangeCursor?.();
+        removeGhost();
+        setArrangeDrop(undefined);
+        // Let go over the window, not lost to Alt+Tab: Ctrl then leaves a copy.
+        if (pressedClip != null && dropIndex != null && upEvent instanceof MouseEvent) onArrangeSegment?.(pressedClip, dropIndex, upEvent.ctrlKey);
+      }
       mouseDownRef.current = undefined;
       resizingSegmentRef.current = undefined;
       setSegmentDragging(false);
@@ -640,7 +746,7 @@ function Timeline({
     // or the playhead would follow the pointer and playback stay paused.
     window.addEventListener('blur', onMouseUp, { once: true });
     window.addEventListener('mousemove', onMouseMove);
-  }, [extraMouseModifierKeys, fileDurationNonZero, getMouseTimelinePos, onScrubbingChange, seekAbs, segmentMouseModifierKey, setCutTime, zoom]);
+  }, [extraMouseModifierKeys, fileDurationNonZero, getArrangeDrop, getMouseTimelinePos, onArrangeSegment, onScrubbingChange, seekAbs, segmentMouseModifierKey, setCutTime, simpleMode, zoom]);
 
   // Simple mode: drag an edge handle of the active clip to trim it (no modifier key needed).
   const onTrimHandleMouseDown = useCallback((edge: 'start' | 'end') => (e: ReactMouseEvent<HTMLElement>) => {
@@ -658,6 +764,13 @@ function Timeline({
     let scrubbing = false;
     // The whole drag is one undo step, not one per mouse move.
     const undo = { coalesceKey: `trim:${edge}:${Date.now()}`, wholeGesture: true };
+    // A clip shown out of order sits at a seam, not at its own place: its edge moves with the pointer from where it was
+    // pressed (the lanes' scale then), and doesn't lock onto other clips.
+    const movedPiece = timelineMap.pieces.find((piece) => piece.segId === currentCutSeg.segId);
+    const laneElement = timelineWrapperRef.current;
+    const pressEdge = edge === 'start' ? currentCutSeg.start : (currentCutSeg.end ?? currentCutSeg.start);
+    const pressPageX = e.pageX;
+    const sourcePerPx = movedPiece != null && laneElement != null ? laneDuration / Math.max(1, laneElement.offsetWidth) / movedPiece.scale : undefined;
     // Near another clip's edge the dragged edge locks onto it, so the two sit back to back (no overlap, no sliver).
     let snappedTo: number | undefined;
     const snap = (e2: MouseEvent, time: number) => {
@@ -682,7 +795,7 @@ function Timeline({
         scrubbing = true;
         onScrubbingChange(true);
       }
-      const time = snap(e2, getMouseTimelinePos(e2));
+      const time = sourcePerPx != null ? pressEdge + ((e2.pageX - pressPageX) * sourcePerPx) : snap(e2, getMouseTimelinePos(e2));
       seekAbs(time);
       try {
         setCutTime(edge, time, undo);
@@ -706,7 +819,7 @@ function Timeline({
     // The window losing focus mid-drag (Alt+Tab) may never see the mouse let go: the drag ends there.
     window.addEventListener('blur', onMouseUp, { once: true });
     window.addEventListener('mousemove', onMouseMove);
-  }, [getMouseTimelinePos, onEdgeSnap, onScrubbingChange, seekAbs, setCutTime, toLanePercent]);
+  }, [getMouseTimelinePos, laneDuration, onEdgeSnap, onScrubbingChange, seekAbs, setCutTime, timelineMap, toLanePercent]);
 
   const onOverlayMouseDown = useCallback((overlayClip: OverlayClip, mode: 'start' | 'end' | 'move') => (e: ReactMouseEvent<HTMLElement>) => {
     if (e.nativeEvent.buttons !== 1) return;
@@ -1125,7 +1238,7 @@ function Timeline({
                     onSegClick={clipHandlers.onSegClick}
                     isActive={i === currentSegIndexSafe}
                     picked={pickedClipIds?.includes(seg.segId) ?? false}
-                    toLanePercent={toLanePercent}
+                    toLanePercent={getSegmentLanePercent(seg.segId)}
                     instant={retimeDragging || segmentDragging}
                     invertCutSegments={invertCutSegments}
                     formatTimecode={formatTimecode}
@@ -1150,7 +1263,8 @@ function Timeline({
 
               {retimeOverlay && retimeSegments.map(({ seg, index }) => {
                 const drawn = drawnSegments[index] ?? seg;
-                const left = toLanePercent(drawn.start);
+                const segLanePercent = getSegmentLanePercent(seg.segId);
+                const left = segLanePercent(drawn.start);
                 const dragging = retimeDrag?.segId === seg.segId;
                 const speed = dragging ? retimeDrag.speed : getSegmentSpeed(seg);
                 return (
@@ -1159,7 +1273,7 @@ function Timeline({
                     overlay
                     left={`calc(${left}% + ${retimeOverlayInset}px)`}
                     // max(): a clip narrower than the insets gets no band rather than a negative width.
-                    width={`max(0px, calc(${toLanePercent(drawn.end ?? seg.end) - left}% - ${retimeOverlayInset * 2}px))`}
+                    width={`max(0px, calc(${segLanePercent(drawn.end ?? seg.end) - left}% - ${retimeOverlayInset * 2}px))`}
                     speed={speed}
                     committedSpeed={getSegmentSpeed(seg)}
                     outputDuration={getSegmentOutputDuration({ ...seg, speed })}
@@ -1191,6 +1305,7 @@ function Timeline({
                 noneTicked={noneTicked}
                 invertCutSegments={invertCutSegments}
                 toLanePercent={toLanePercent}
+                getSegmentLanePercent={getSegmentLanePercent}
                 pxToTime={pxToTime}
                 lanePx={lanePx}
                 visibleStartPx={visibleStartPx}
@@ -1204,7 +1319,8 @@ function Timeline({
               <div key={edgeSnapCue.id} className={styles['edgeSnapCue']} style={{ left: `${toLanePercent(edgeSnapCue.time)}%` }} aria-hidden />
             )}
 
-            <Playhead playing={playing} timeStore={timeStore} getCurrentTime={getCurrentTime} calculateTimelinePos={calculateTimelinePos} lanePx={lanePx} />
+            <Playhead playing={playing} timeStore={timeStore} getCurrentTime={getCurrentTime} calculateTimelinePos={calculatePlayheadPos} lanePx={lanePx} />
+            {arrangeDrop != null && <div className={styles['arrangeDrop']} style={{ left: `${arrangeDrop.leftPercent}%` }} aria-hidden />}
           </div>
         </div>
       </div>

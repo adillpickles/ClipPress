@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createTimelineMap, getMaxScale, getRetimeAutoScrollStep, getWarpedImageSpans } from './timelineMap';
+import { createTimelineMap, getMaxScale, getRetimeAutoScrollStep, getWarpedImageSpans, getMovedSegments, getPlaybackPieces } from './timelineMap';
 
 describe('createTimelineMap', () => {
   it('is the identity without speed changes', () => {
@@ -83,5 +83,56 @@ describe('getRetimeAutoScrollStep', () => {
 
   it('caps the speed', () => {
     expect(getRetimeAutoScrollStep({ ...lane, startX: 500, pointerX: 2000 })).toBe(30);
+  });
+});
+
+describe('clips out of the recording\'s order (Beta 7)', () => {
+  // A 90 s recording: Opening 4–16, Clutch 31–44, Clip 3 58–71.
+  const opening = { segId: 'opening', start: 4, end: 16 };
+  const clutch = { segId: 'clutch', start: 31, end: 44 };
+  const clip3 = { segId: 'clip3', start: 58, end: 71 };
+
+  it('keeps clips in order where they are', () => {
+    expect(getMovedSegments([opening, clutch, clip3]).size).toBe(0);
+    const map = createTimelineMap([opening, clutch, clip3], 90);
+    expect(map.displayDuration).toBe(90);
+    expect(map.toDisplay(31)).toBe(31);
+  });
+
+  it('shows a clip put after a later one right after it, its own spot left in the recording', () => {
+    // Clip 3 dragged between Opening and Clutch: Clutch now comes after Clip 3 and is shown out of order.
+    const map = createTimelineMap([opening, clip3, clutch], 90);
+    expect([...getMovedSegments([opening, clip3, clutch])]).toEqual([['clutch', 71]]);
+    expect(map.displayDuration).toBe(90 + 13);
+    // The recording up to Clip 3's end, then Clutch, then the rest of the recording.
+    expect(map.segmentToDisplay('clip3', 71)).toBe(71);
+    expect(map.segmentToDisplay('clutch', 31)).toBe(71);
+    expect(map.segmentToDisplay('clutch', 44)).toBe(84);
+    expect(map.toDisplay(80)).toBe(93);
+    // Clutch's own spot is still the recording (grey now).
+    expect(map.toDisplay(35)).toBe(35);
+    expect(map.toSource(75)).toBe(35);
+    expect(map.movedSegmentAt(75)).toBe('clutch');
+    expect(map.movedSegmentAt(35)).toBeUndefined();
+  });
+
+  it('puts a copy right after the clip it was copied from', () => {
+    const copy = { segId: 'copy', start: 4, end: 16 };
+    const map = createTimelineMap([opening, copy, clutch], 90);
+    expect(map.segmentToDisplay('opening', 16)).toBe(16);
+    expect(map.segmentToDisplay('copy', 4)).toBe(16);
+    expect(map.segmentToDisplay('clutch', 31)).toBe(31 + 12);
+  });
+
+  it('plays a moved clip at its own speed', () => {
+    const map = createTimelineMap([opening, clip3, { ...clutch, speed: 0.5 }], 90);
+    expect(map.segmentToDisplay('clutch', 44)).toBe(71 + 26);
+    // Its spot in the recording isn't slowed: it isn't exported from there.
+    expect(map.toDisplay(44)).toBe(44);
+  });
+
+  it('lists what plays, left to right', () => {
+    const map = createTimelineMap([opening, clip3, clutch], 90);
+    expect(getPlaybackPieces(map)).toEqual([{ sourceStart: 0, sourceEnd: 71, segId: undefined }, { sourceStart: 31, sourceEnd: 44, segId: 'clutch' }, { sourceStart: 71, sourceEnd: 90, segId: undefined }]);
   });
 });

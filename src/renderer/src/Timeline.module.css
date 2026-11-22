@@ -146,6 +146,29 @@
 
 /* The one playhead: an accent line across every lane with a rounded handle in the ruler. Its position is
    written by Timeline's Playhead (React when paused, every display frame while playing). */
+/* Where a dragged clip would go (Beta 7): a glowing line between clips, over every lane, like the playhead. */
+.arrangeDrop {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: var(--cp-accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--cp-accent) 80%, transparent);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.arrangeGhost {
+  position: fixed !important;
+  margin: 0 !important;
+  pointer-events: none;
+  opacity: 0.85;
+  z-index: 1000;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+
 .playhead {
   position: absolute;
   top: 0;

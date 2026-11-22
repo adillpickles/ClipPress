@@ -573,6 +573,24 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     }
   }, [cutSegments, safeSetCutSegments, currentCutSeg, setCurrentSegIndex]);
 
+  /**
+   * Dragging a clip on the timeline (Beta 7): it moves to a place in the order (before the clip now at `toIndex`, or
+   * last), or with `copy` a copy goes there and the clip stays. The order is the export's.
+   */
+  const arrangeSegment = useCallback((segId: string, toIndex: number, copy: boolean) => {
+    const from = cutSegments.findIndex((seg) => seg.segId === segId);
+    const segment = cutSegments[from];
+    if (segment == null) return;
+    const placed = copy
+      ? createIndexedSegment({ segment: { start: segment.start, end: segment.end, name: segment.name, speed: segment.speed, crop: segment.crop, audioGainDb: segment.audioGainDb, audioMuted: segment.audioMuted }, incrementCount: true })
+      : segment;
+    const rest = copy ? cutSegments : cutSegments.filter((_seg, index) => index !== from);
+    const at = Math.max(0, Math.min(rest.length, !copy && toIndex > from ? toIndex - 1 : toIndex));
+    if (!copy && at === from) return;
+    safeSetCutSegments([...rest.slice(0, at), placed, ...rest.slice(at)]);
+    setCurrentSegIndex(at);
+  }, [createIndexedSegment, cutSegments, safeSetCutSegments, setCurrentSegIndex]);
+
   const reorderSegsByStartTime = useCallback(() => {
     safeSetCutSegments(sortBy(cutSegments, (seg) => seg.start));
   }, [cutSegments, safeSetCutSegments]);
@@ -1025,6 +1043,7 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     alignSegmentTimesToKeyframes,
     updateSegOrder,
     updateSegOrders,
+    arrangeSegment,
     reorderSegsByStartTime,
     addSegment,
     duplicateCurrentSegment,
