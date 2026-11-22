@@ -123,6 +123,44 @@
   font-size: .75rem;
 }
 
+/* The summary's line, with "Export N edited" at its end when there's more than one edited clip. */
+.summaryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-top: -.2rem;
+}
+
+.summaryRow .summary {
+  margin-top: 0;
+}
+
+.exportEdited {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .1rem .55rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-9) 55%, transparent);
+  background: var(--cp-accent-soft);
+  color: var(--cp-accent-text);
+  font-size: .7rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color .12s ease;
+}
+
+.exportEdited:hover {
+  background: color-mix(in srgb, var(--accent-9) 26%, transparent);
+}
+
+.exportEdited:focus-visible {
+  box-shadow: var(--cp-focus-ring);
+}
+
 .list {
   display: flex;
   flex-direction: column;

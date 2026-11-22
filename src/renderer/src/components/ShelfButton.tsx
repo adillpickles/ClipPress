@@ -82,7 +82,11 @@ function ShelfButton({ onOpenFiles, onShelfShown, shelf }: {
     if (anchor != null && !pinnedRef.current) timerRef.current = setTimeout(close, closeDelayMs);
   };
 
-  const { onOpen } = shelf;
+  const { onOpen, onExportEdited } = shelf;
+  const exportEdited = useCallback((paths: string[]) => {
+    close();
+    onExportEdited?.(paths);
+  }, [close, onExportEdited]);
   const openClip = useCallback((path: string) => {
     close();
     onOpen(path);
@@ -126,6 +130,7 @@ function ShelfButton({ onOpenFiles, onShelfShown, shelf }: {
             order={shelf.order}
             onOrderChange={shelf.onOrderChange}
             onOpen={openClip}
+            onExportEdited={onExportEdited != null ? exportEdited : undefined}
             onChooseFolder={shelf.onChooseFolder}
             thumbnails={shelf.thumbnails}
             requestThumbnail={shelf.requestThumbnail}

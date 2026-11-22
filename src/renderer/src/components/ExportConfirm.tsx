@@ -342,6 +342,7 @@ function ExportConfirm({
   visible,
   onClosePress,
   onExportConfirm,
+  batchCount,
   outFormat,
   renderOutFmt,
   soundOnlyFileType,
@@ -381,6 +382,8 @@ function ExportConfirm({
   visible: boolean;
   onClosePress: () => void;
   onExportConfirm: () => void;
+  /** The shelf's "Export N edited": these settings go to that many recordings, one after another. */
+  batchCount?: number | undefined;
   outFormat: string | undefined;
   renderOutFmt: (style: CSSProperties) => JSX.Element;
   /** With every picture left out, the sound file's type ("MP3"), shown in place of the format. */
@@ -1492,13 +1495,13 @@ function ExportConfirm({
     sizeLimitMergedNamingMode,
   ]);
 
-  const exportActionLabel = useMemo(() => getExportActionLabel({
+  const exportActionLabel = useMemo(() => (batchCount != null ? t('Export {{count}} clips', { count: batchCount }) : getExportActionLabel({
     clipCount: segmentsToExport.length,
     willMerge,
     keepClipFiles: !autoDeleteMergedSegments,
     areWeCutting,
     t: (key, options) => t(key, options),
-  }), [areWeCutting, autoDeleteMergedSegments, segmentsToExport.length, t, willMerge]);
+  })), [areWeCutting, autoDeleteMergedSegments, batchCount, segmentsToExport.length, t, willMerge]);
 
   const exportSummary = useMemo(() => {
     const parts: string[] = [];

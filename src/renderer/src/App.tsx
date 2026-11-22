@@ -459,6 +459,11 @@ function App() {
   useEffect(() => () => clearTimeout(progressThrottle.current.timer), []);
   const [startTimeOffset, setStartTimeOffset] = useState(0);
   const [filePath, setFilePath] = useState<string>();
+  // The recording the editor shows now, for work that waits for another to open (runEditedBatch).
+  const filePathNowRef = useRef<string>();
+  useEffect(() => {
+    filePathNowRef.current = filePath;
+  }, [filePath]);
   const openFilePathRef = useRef<string>();
   useEffect(() => {
     openFilePathRef.current = filePath;
@@ -506,6 +511,8 @@ function App() {
   const [hideCompatPlayer, setHideCompatPlayer] = useState(false);
   const [compatPlayerFailed, setCompatPlayerFailed] = useState(false);
   const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
+  // The shelf's "Export N edited": the recordings the export options are open for (runEditedBatch).
+  const [editedBatch, setEditedBatch] = useState<string[]>();
   const [cacheBuster, setCacheBuster] = useState(0);
   const [currentFileExportCount, setCurrentFileExportCount] = useState(0);
 
@@ -3386,12 +3393,20 @@ function App() {
    * and closes the recording when "After exporting" says so. With another clip to do on the shelf, the result offers it
    * and the recording only closes once the result is dismissed, so the next clip is one click away.
    */
+  // A batch running ("Export N edited"): each recording's export adds its files here instead of showing its own result.
+  const exportBatchRef = useRef<{ exported: string[], failed: string[], cancelled: boolean }>();
+
   const finishExport = useCallback(({ exportedPaths, mergedPath, closeAfter, showResult }: {
     exportedPaths: string[],
     mergedPath?: string | undefined,
     closeAfter: boolean,
     showResult: (extras: { autoCopied?: Promise<boolean> | undefined, nextClipName?: string | undefined, mergedPath?: string | undefined, originalPath?: string | undefined }) => Promise<'next' | undefined>,
   }) => {
+    const batch = exportBatchRef.current;
+    if (batch != null) {
+      batch.exported.push(...exportedPaths);
+      return;
+    }
     const copyPaths = mergedPath != null ? [mergedPath] : exportedPaths;
     const autoCopied = copyAfterExport && isWindows && copyPaths.length > 0
       ? mainApi.copyFilesToClipboard(copyPaths).then(() => true, (err: unknown) => {
@@ -3585,7 +3600,10 @@ function App() {
     workingRef,
   ]);
 
-  const closeExportConfirm = useCallback(() => setExportConfirmOpen(false), []);
+  const closeExportConfirm = useCallback(() => {
+    setExportConfirmOpen(false);
+    setEditedBatch(undefined);
+  }, []);
 
   const willMerge = segmentsToExport.length > 1 && autoMerge;
   /**
@@ -4090,7 +4108,7 @@ function App() {
 
   /** Exports with the sheet's settings, or a quick export preset's quality (see quickExport). */
   // The failed export's Try again (its card opens from inside the export).
-  const onExportConfirmRef = useRef<(quickExport?: QuickExport) => void>();
+  const onExportConfirmRef = useRef<(quickExport?: QuickExport) => Promise<void>>();
   const onExportConfirm = useCallback(async (quickExport?: QuickExport) => {
     invariant(filePath != null && outputDir != null);
     emitEvent({ eventName: 'export-start', path: filePath });
@@ -4446,7 +4464,7 @@ function App() {
 
         const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(finalizedResults.filter((result) => result.created).map((result) => result.path), warnings);
 
-        if (firstCreatedResult != null && simpleMode && !prefersReducedMotion) shootConfetti();
+        if (firstCreatedResult != null && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
 
         // "Do this automatically after each export" in the clean-up dialog (asked first, when it asks).
         const askedForCleanup = exportedPaths.length > 0 && cleanupChoices.cleanupAfterExport === true && cleanupChoices.askForCleanup;
@@ -4718,7 +4736,7 @@ function App() {
 
         const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
 
-        if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion) shootConfetti();
+        if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
 
         // "Do this automatically after each export" in the clean-up dialog (asked first, when it asks).
         const askedForCleanup = exportedPaths.length > 0 && cleanupChoices.cleanupAfterExport === true && cleanupChoices.askForCleanup;
@@ -4987,7 +5005,7 @@ function App() {
       // Note: this should be after cleanup, so we don't accidentally open two dialogs at the same time, leading to error *and* success dialog simultaneously https://github.com/mifi/lossless-cut/issues/2609
       const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
 
-      if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion) shootConfetti();
+      if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
 
       // "Do this automatically after each export" in the clean-up dialog (asked first, when it asks).
       const askedForCleanup = exportedPaths.length > 0 && cleanupChoices.cleanupAfterExport === true && cleanupChoices.askForCleanup;
@@ -5044,7 +5062,18 @@ function App() {
       // A merged-only export that stopped part way: the clip files it wrote go.
       if (mergePartsWritten.length > 0) await tryDeleteFiles(mergePartsWritten);
 
-      if (isAbortedError(err)) return;
+      if (isAbortedError(err)) {
+        // Cancel stops a batch too, not only this recording's export.
+        if (exportBatchRef.current != null) exportBatchRef.current.cancelled = true;
+        return;
+      }
+
+      // In a batch, a recording that fails is named on the result, and the next one goes on.
+      if (exportBatchRef.current != null) {
+        console.error('An export in a batch failed', err);
+        exportBatchRef.current.failed.push(basename(filePath));
+        return;
+      }
 
       showOsNotification(i18n.t('Failed to export'));
 
@@ -5212,7 +5241,7 @@ function App() {
     workingRef,
   ]);
   useEffect(() => {
-    onExportConfirmRef.current = (quickExport) => { onExportConfirm(quickExport); };
+    onExportConfirmRef.current = (quickExport) => onExportConfirm(quickExport);
   }, [onExportConfirm]);
 
   const onExportPress = useCallback(async () => {
@@ -6090,6 +6119,85 @@ function App() {
   useEffect(() => {
     openShelfClipRef.current = (path) => { openShelfClip(path); };
   }, [openShelfClip]);
+  // The shelf's "Export N edited" (Beta 7): the export options once, then each edited recording opened and exported with
+  // them, one after another. The end is back on the recording it started on, with every file on one Exported card.
+  // The latest one: a batch runs across several opens, and an older one still thinks its own recording is open.
+  const batchOpenSingleFileRef = useRef(batchOpenSingleFile);
+  useEffect(() => {
+    batchOpenSingleFileRef.current = batchOpenSingleFile;
+  }, [batchOpenSingleFile]);
+
+  const startEditedBatch = useCallback((paths: string[]) => {
+    if (filePath == null || workingRef.current) return;
+    setEditedBatch(paths);
+    setStreamsSelectorShown(false);
+    setExportConfirmOpen(true);
+  }, [filePath, workingRef]);
+
+  const runEditedBatch = useCallback(async () => {
+    const paths = editedBatch;
+    setEditedBatch(undefined);
+    setExportConfirmOpen(false);
+    if (paths == null || paths.length === 0) return;
+    const startPath = filePathNowRef.current;
+    const batch = { exported: [] as string[], failed: [] as string[], cancelled: false };
+    // The open recording first: it needs no opening.
+    const ordered = startPath != null && paths.includes(startPath) ? [startPath, ...paths.filter((path) => path !== startPath)] : paths;
+    // The editor exports what it shows: wait until it shows the recording, its edits included.
+    const showsNow = async (path: string) => {
+      for (let tries = 0; tries < 300 && filePathNowRef.current !== path; tries += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => { setTimeout(resolve, 50); });
+      }
+      if (filePathNowRef.current !== path) return false;
+      await whenVideoLoaded(path);
+      await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+      return true;
+    };
+    exportBatchRef.current = batch;
+    try {
+      for (const [index, path] of ordered.entries()) {
+        if (batch.cancelled) break;
+        let ready = filePathNowRef.current === path;
+        if (!ready) {
+          // eslint-disable-next-line no-await-in-loop
+          await batchOpenSingleFileRef.current(path);
+          // eslint-disable-next-line no-await-in-loop
+          ready = await showsNow(path);
+        }
+        if (ready) {
+          // eslint-disable-next-line no-await-in-loop
+          await onExportConfirmRef.current?.({ label: i18n.t('{{index}} of {{count}}', { index: index + 1, count: ordered.length }) });
+        } else {
+          batch.failed.push(basename(path));
+        }
+      }
+    } finally {
+      exportBatchRef.current = undefined;
+    }
+    // Back where it started, before the result shows (opening a recording closes a result).
+    if (startPath != null && filePathNowRef.current !== startPath && await mainApi.pathExists(startPath)) {
+      await batchOpenSingleFileRef.current(startPath);
+      await showsNow(startPath);
+    }
+    if (batch.exported.length === 0 && batch.failed.length === 0) return;
+    const autoCopied = copyAfterExport && isWindows && batch.exported.length > 0
+      ? mainApi.copyFilesToClipboard(batch.exported).then(() => true, (err: unknown) => {
+        console.warn('Unable to copy the exported videos', err);
+        return false;
+      })
+      : undefined;
+    if (!hideAllNotifications) {
+      openCutFinishedDialog({
+        filePaths: batch.exported,
+        warnings: batch.failed.map((name) => i18n.t('{{file}} couldn\'t be exported.', { file: name })),
+        notices: [],
+        showAdvice: false,
+        autoCopied,
+      });
+    }
+  }, [copyAfterExport, editedBatch, hideAllNotifications, openCutFinishedDialog, whenVideoLoaded]);
+
   const openNextClip = useCallback(() => {
     if (nextClip != null) openShelfClip(nextClip.path);
   }, [nextClip, openShelfClip]);
@@ -7795,7 +7903,8 @@ function App() {
     onChooseFolder: chooseShelfFolder,
     thumbnails: shelf.thumbnails,
     requestThumbnail: shelf.requestThumbnail,
-  }), [chooseShelfFolder, filePath, nextClip?.path, openShelfClip, setShelfOrder, shelf.queue, shelf.requestThumbnail, shelf.thumbnails, shelfFolder, shelfOrder]);
+    onExportEdited: simpleMode ? startEditedBatch : undefined,
+  }), [chooseShelfFolder, filePath, nextClip?.path, openShelfClip, setShelfOrder, shelf.queue, shelf.requestThumbnail, shelf.thumbnails, shelfFolder, shelfOrder, simpleMode, startEditedBatch]);
   // The audio track's one Track volume is "the whole recording, in the export": with a second track in the recording
   // (OBS's game + mic, say) that only plays in the export, it changes that one too, not just the track you hear.
   const setTrackVolume = useCallback((streamId: number, audioGainDb: number) => {
@@ -8433,7 +8542,8 @@ function App() {
                 willMerge={willMerge}
                 visible={exportConfirmOpen}
                 onClosePress={closeExportConfirm}
-                onExportConfirm={onExportConfirm}
+                onExportConfirm={editedBatch != null ? runEditedBatch : onExportConfirm}
+                batchCount={editedBatch?.length}
                 renderOutFmt={renderOutFmt}
                 soundOnlyFileType={soundOnlyFileType}
                 outputDir={outputDir}

@@ -1,5 +1,5 @@
-import { memo, useEffect, useLayoutEffect, useRef } from 'react';
-import { FiArrowUp, FiCheck, FiFilm, FiFolder } from 'react-icons/fi';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { FiArrowUp, FiCheck, FiFilm, FiFolder, FiUpload } from 'react-icons/fi';
 import { useTranslation } from 'react-i18next';
 import prettyBytes from 'pretty-bytes';
 
@@ -83,7 +83,7 @@ const ShelfRow = memo(ShelfRowInner);
  * The shelf: the videos in the open clip's folder, oldest recording first (or newest first, or by name either
  * way). Clips already exported sink to the bottom; ClipPress's own exports aren't listed.
  */
-function Shelf({ folder, queue, currentPath, nextPath, caseInsensitive, order, onOrderChange, onOpen, onChooseFolder, thumbnails, requestThumbnail, autoFocus = false }: {
+function Shelf({ folder, queue, currentPath, nextPath, caseInsensitive, order, onOrderChange, onOpen, onChooseFolder, thumbnails, requestThumbnail, autoFocus = false, onExportEdited }: {
   folder: string | undefined,
   queue: ShelfItem[],
   currentPath: string | undefined,
@@ -93,6 +93,8 @@ function Shelf({ folder, queue, currentPath, nextPath, caseInsensitive, order, o
   onOrderChange: (newOrder: ShelfOrder) => void,
   onOpen: (path: string) => void,
   onChooseFolder: () => void,
+  /** Exports every clip here with edits not yet exported, with the export options chosen once (Beta 7). */
+  onExportEdited?: ((paths: string[]) => void) | undefined,
   thumbnails: ReadonlyMap<string, ShelfThumbnail>,
   requestThumbnail: (forFile: ShelfFile) => void,
   /** Move focus to the first clip that can be opened (opened from the keyboard or a click). */
@@ -109,6 +111,8 @@ function Shelf({ folder, queue, currentPath, nextPath, caseInsensitive, order, o
   const currentKey = currentPath != null ? shelfPathKey(currentPath, caseInsensitive) : undefined;
   const nextKey = nextPath != null ? shelfPathKey(nextPath, caseInsensitive) : undefined;
   const remaining = queue.filter((item) => !item.exported).length;
+  // Clips with edits that haven't been exported yet: two or more can go in one go.
+  const editedPaths = useMemo(() => queue.filter((item) => item.file.edited && !item.exported).map((item) => item.file.path), [queue]);
   const { by, reversed } = parseShelfOrder(order);
   const hasOrder = queue.length > 0;
 
@@ -168,7 +172,15 @@ function Shelf({ folder, queue, currentPath, nextPath, caseInsensitive, order, o
       </div>
 
       {folder != null && queue.length > 0 && (
-        <div className={styles['summary']}>{t('{{count}} clips to go', { count: remaining })}</div>
+        <div className={styles['summaryRow']}>
+          <div className={styles['summary']}>{t('{{count}} clips to go', { count: remaining })}</div>
+          {onExportEdited != null && editedPaths.length >= 2 && (
+            <button type="button" className={styles['exportEdited']} onClick={() => onExportEdited(editedPaths)} title={t('Export every edited clip here, with the same settings')}>
+              <FiUpload aria-hidden />
+              {t('Export {{count}} edited', { count: editedPaths.length })}
+            </button>
+          )}
+        </div>
       )}
 
       {queue.length > 0 ? (
