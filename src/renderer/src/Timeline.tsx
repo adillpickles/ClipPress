@@ -1189,8 +1189,12 @@ function Timeline({
             {showTextLane && (
               <div className={styles['lane']} style={{ height: textHeight, transition: laneHeightTransition }}>
                 {overlayClips.map((overlayClip) => {
-                  const left = calculateTimelinePercent(overlayClip.start);
-                  const width = `${Math.max(toLanePercent(overlayClip.end) - toLanePercent(overlayClip.start), 0.5)}%`;
+                  // On a clip shown out of order, it's drawn over that clip (the first in the export's order it starts in).
+                  const owner = segmentLanePercents != null ? cutSegments.find((seg) => seg.end != null && overlayClip.start >= seg.start && overlayClip.start < seg.end) : undefined;
+                  const movedOwner = owner != null && timelineMap.pieces.some((piece) => piece.segId === owner.segId) ? owner : undefined;
+                  const overlayLanePercent = movedOwner != null ? getSegmentLanePercent(movedOwner.segId) : toLanePercent;
+                  const left = movedOwner != null ? `${overlayLanePercent(overlayClip.start)}%` : calculateTimelinePercent(overlayClip.start);
+                  const width = `${Math.max(overlayLanePercent(overlayClip.end) - overlayLanePercent(overlayClip.start), 0.5)}%`;
                   const selected = overlayClip.overlayId === selectedOverlayId;
                   const laneRow = textLaneRows.get(overlayClip.overlayId);
                   // Sharing its time with other texts: one row of the lane rather than all of it.

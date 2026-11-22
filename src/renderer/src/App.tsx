@@ -8601,6 +8601,7 @@ function App() {
                           playbackMode={playbackMode}
                           onAddTextOverlay={addTextOverlayNow}
                           onEditSegmentCrop={editCurrentSegmentCrop}
+                          cropEditing={editingCropSegmentId != null}
                           canEditSegmentCrop={!invertCutSegments && currentCutSeg?.end != null}
                           onSplitClip={splitCurrentSegment}
                           canSplitClip={canSplitAtPlayhead}

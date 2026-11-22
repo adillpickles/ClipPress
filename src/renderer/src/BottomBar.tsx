@@ -385,6 +385,7 @@ function BottomBar({
   playbackMode,
   onAddTextOverlay,
   onEditSegmentCrop,
+  cropEditing = false,
   canEditSegmentCrop,
   onSplitClip,
   canSplitClip,
@@ -441,6 +442,8 @@ function BottomBar({
   playbackMode: PlaybackMode | undefined;
   onAddTextOverlay: () => void;
   onEditSegmentCrop: () => void;
+  /** Zoom / Crop's bar is open: its button shows it's on. */
+  cropEditing?: boolean | undefined;
   canEditSegmentCrop: boolean;
   /** Simple mode's Split button: splits the clip under the playhead in two. */
   onSplitClip: () => void;
@@ -843,7 +846,8 @@ function BottomBar({
           {hasVideo && (
             <Button
               size="sm"
-              className={simpleMode ? styles['iconButton'] : undefined}
+              className={simpleMode ? [styles['iconButton'], cropEditing ? styles['iconButtonOn'] : ''].join(' ') : undefined}
+              aria-pressed={simpleMode ? cropEditing : undefined}
               onClick={onEditSegmentCrop}
               disabled={!canEditSegmentCrop}
               title={t('Zoom in on part of the picture for this clip')}
