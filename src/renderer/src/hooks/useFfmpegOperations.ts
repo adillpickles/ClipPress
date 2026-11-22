@@ -19,7 +19,7 @@ import { buildAddedAudioInputArgs, buildAudioMixFilter, buildOverlayImageInputAr
 import type { MixedAudioTrack } from '../exportSegmentMath';
 import { getFrameDropFilter, getGpuFramesFilter, getHardwareDecodeArgs, getRegularExportVideoArgs, maxGpuH264Side, pickGpuEncoder } from '../gpuEncoders';
 import { canUseHardwareDecode, getConcatFilter, getKeptGpuFramesFormat, getMergeInputArgs, getSizeLimitedEncoderCapabilities, markGpuEncoderBasicOnly, markGpuEncoderFailed, runKeepingFramesOnGpu, runWithGpuFallbacks } from '../sizeLimitedExport';
-import { getSegmentCropFilter } from '../segmentCrop';
+import { getCropOutputSize, getSegmentCropFilter, getSegmentsCropRatio } from '../segmentCrop';
 import { getSizeLimitedRotationArgs } from '../sizeLimitedFfmpegArgs';
 import { getAudioTempoFilter, getSegmentOutputDuration, getSegmentPlaybackRate, getVideoTimingFilter } from '../segmentSpeed';
 import type { FFprobeStream } from '../../../common/ffprobe';
@@ -146,13 +146,17 @@ async function prepareTextOverlayAssets({
   videoWidth,
   videoHeight,
   rotation,
+  frameRatio,
 }: {
   overlayClips: OverlayClip[],
   videoWidth: number,
   videoHeight: number,
   rotation: number | undefined,
+  /** The clips' crop ratio: the texts sit on the exported picture, the shape's size when there is one. */
+  frameRatio?: number | undefined,
 }) {
-  const rotatedVideoDimensions = getRotatedVideoDimensions({ width: videoWidth, height: videoHeight, rotation });
+  const shown = getRotatedVideoDimensions({ width: videoWidth, height: videoHeight, rotation });
+  const rotatedVideoDimensions = frameRatio != null && Math.abs(frameRatio - 1) > 1e-6 ? getCropOutputSize(frameRatio, shown.width, shown.height) : shown;
   const written: string[] = [];
   const assets = await pMap(overlayClips, async (overlayClip, index) => {
     const width = Math.max(8, Math.round(rotatedVideoDimensions.width * overlayClip.box.width));
@@ -731,6 +735,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         videoWidth,
         videoHeight,
         rotation,
+        frameRatio: getSegmentsCropRatio(segments),
       });
 
       try {
@@ -995,7 +1000,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     }
 
     await maybeMkDeepOutDir({ outputDir, fileOutPath: outPath });
-    const { assets: overlayAssets } = await prepareTextOverlayAssets({ overlayClips, videoWidth: width, videoHeight: height, rotation });
+    const { assets: overlayAssets } = await prepareTextOverlayAssets({ overlayClips, videoWidth: width, videoHeight: height, rotation, frameRatio: getSegmentsCropRatio(segments) });
     const partialPath = getPartialPath(outPath);
     try {
       const clips = segments.map((segment: SegmentToExport) => ({ rate: getSegmentPlaybackRate(segment, outputPlaybackRate), duration: getSegmentOutputDuration(segment, outputPlaybackRate) }));

@@ -8,6 +8,7 @@ import createProjectFilePathKey from '../projectFilePathKey';
 import type { ProjectSession, ProjectSnapshot } from '../projectAutoSave';
 import { getSuffixedOutPath, isWindows } from '../util';
 import type { CustomTagsByFile, OverlayClip, ParamsByStreamId, StateSegment } from '../types';
+import type { CropShape } from '../segmentCrop';
 import type { ProjectFileLocation } from '../../../common/types';
 import { logProjectFiles } from '../projectFilesIo';
 import { getProjectSavePaths, getProjectStoreEnv } from '../projectStore';
@@ -30,7 +31,7 @@ async function fileExists(filePath: string) {
 }
 
 
-export default ({ autoSaveProjectFile, projectFileLocation, filePath, projectSession, customOutDir, fileDuration, cutSegments, customTagsByFile, paramsByStreamId, overlayClips }: {
+export default ({ autoSaveProjectFile, projectFileLocation, filePath, projectSession, customOutDir, fileDuration, cutSegments, customTagsByFile, paramsByStreamId, overlayClips, cropShape }: {
   autoSaveProjectFile: boolean,
   projectFileLocation: ProjectFileLocation,
   filePath: string | undefined,
@@ -42,6 +43,7 @@ export default ({ autoSaveProjectFile, projectFileLocation, filePath, projectSes
   customTagsByFile: CustomTagsByFile,
   paramsByStreamId: ParamsByStreamId,
   overlayClips: OverlayClip[],
+  cropShape: CropShape,
 }) => {
   const projectSuffix = 'proj.llc';
   // A project next to a file (or in the export folder): older versions, and the opt-in settings.
@@ -70,9 +72,9 @@ export default ({ autoSaveProjectFile, projectFileLocation, filePath, projectSes
 
   const snapshot = useMemo<ProjectSnapshot | undefined>(() => {
     if (projectSession == null || filePath == null || projectFileSavePaths == null || !projectFileSavePath) return undefined;
-    const project = buildLlcProjectData({ mediaFilePath: filePath, cutSegments: getProjectSegmentsToSave(cutSegments), customTagsByFile, paramsByStreamId, overlayClips });
+    const project = buildLlcProjectData({ mediaFilePath: filePath, cutSegments: getProjectSegmentsToSave(cutSegments), customTagsByFile, paramsByStreamId, overlayClips, cropShape });
     return { session: projectSession, path: projectFileSavePath, copyPaths: projectFileSavePaths.slice(1), project, fileData: withMediaDuration(encodeLlcProjectFile(project, fileDuration), fileDuration) };
-  }, [cutSegments, customTagsByFile, fileDuration, filePath, overlayClips, paramsByStreamId, projectFileSavePath, projectFileSavePaths, projectSession]);
+  }, [cropShape, cutSegments, customTagsByFile, fileDuration, filePath, overlayClips, paramsByStreamId, projectFileSavePath, projectFileSavePaths, projectSession]);
 
   // A layout effect, so autosave has every committed state before any later event can close the file.
   useLayoutEffect(() => {

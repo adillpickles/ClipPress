@@ -2,6 +2,7 @@ import isEqual from 'lodash/isEqual';
 
 import { isDurationValid, mapSaveableSegments } from './segments';
 import type { CustomTagsByFile, LlcProject, OverlayClip, ParamsByStreamId, StateSegment, StreamParams } from './types';
+import type { CropShape } from './segmentCrop';
 
 /** Stream params as stored: unset values (e.g. gain reset to 0 dB) are left out. */
 function getSetStreamParams(params: StreamParams) {
@@ -35,13 +36,15 @@ function serializeProjectStreamEdits({ mediaFilePath, customTagsByFile, paramsBy
  * A project's contents. No segments means the whole file, untouched: see `encodeLlcProjectFile`
  * for how that is stored.
  */
-export function buildLlcProjectData({ mediaFileName, mediaFilePath, cutSegments, customTagsByFile, paramsByStreamId, overlayClips }: {
+export function buildLlcProjectData({ mediaFileName, mediaFilePath, cutSegments, customTagsByFile, paramsByStreamId, overlayClips, cropShape }: {
   mediaFileName: string,
   mediaFilePath: string,
   cutSegments: StateSegment[],
   customTagsByFile?: CustomTagsByFile | undefined,
   paramsByStreamId?: ParamsByStreamId | undefined,
   overlayClips?: OverlayClip[] | undefined,
+  /** The export's shape; the recording's own isn't written. */
+  cropShape?: CropShape | undefined,
 }): LlcProject {
   return {
     version: 3,
@@ -50,6 +53,7 @@ export function buildLlcProjectData({ mediaFileName, mediaFilePath, cutSegments,
     cutSegments: mapSaveableSegments(cutSegments),
     streamEdits: serializeProjectStreamEdits({ mediaFilePath, customTagsByFile, paramsByStreamId }),
     ...(overlayClips != null && overlayClips.length > 0 ? { overlayClips } : {}),
+    ...(cropShape != null && cropShape !== 'original' ? { cropShape } : {}),
   };
 }
 
@@ -108,7 +112,7 @@ function getLoadedEdits(project: LlcProject) {
   const cutSegments = getProjectSegmentsToLoad(project).map(({ start, end, name, tags, selected, speed, crop, audioGainDb, audioMuted }) => ({
     start, end, name: name ?? '', tags, selected: selected ?? true, speed, crop, audioGainDb, audioMuted: audioMuted === true ? true : undefined,
   }));
-  return { cutSegments, streamEdits: project.streamEdits, overlayClips: project.overlayClips ?? [] };
+  return { cutSegments, streamEdits: project.streamEdits, overlayClips: project.overlayClips ?? [], cropShape: project.cropShape ?? 'original' };
 }
 
 /** Whether two project files hold the same edits: they load the same, however each was written. */
@@ -118,5 +122,5 @@ export function isSameProjectEdits(a: LlcProject, b: LlcProject) {
 
 /** Whether a project holds anything that opening its media file would not produce by itself. */
 export function hasProjectEdits(project: LlcProject) {
-  return project.cutSegments.length > 0 || project.streamEdits != null || (project.overlayClips?.length ?? 0) > 0;
+  return project.cutSegments.length > 0 || project.streamEdits != null || (project.overlayClips?.length ?? 0) > 0 || (project.cropShape ?? 'original') !== 'original';
 }

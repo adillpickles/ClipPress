@@ -202,3 +202,102 @@
   font-weight: 700;
 }
 .doneButton:hover { background: var(--cp-accent-hover); }
+
+/* The export's shape (Beta 7): a button at the start of the bar, its menu opening above it. */
+.shapeWrap {
+  position: relative;
+  display: flex;
+}
+
+.shapeButton {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 9px 0 10px;
+  border-radius: 999px;
+  background: var(--cp-hover);
+  color: var(--cp-text);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.shapeButton:hover {
+  background: var(--cp-active);
+}
+
+.shapeButton:focus-visible {
+  box-shadow: var(--cp-focus-ring);
+}
+
+.shapeButton svg {
+  opacity: .8;
+}
+
+.shapeGlyph {
+  display: inline-block;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  opacity: .85;
+}
+
+.shapeMenu {
+  position: absolute;
+  left: -6px;
+  bottom: calc(100% + 12px);
+  display: flex;
+  flex-direction: column;
+  min-width: 12rem;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--cp-line-strong);
+  background: var(--cp-raised);
+  box-shadow: var(--cp-shadow-popover);
+  animation: shape-menu-in .12s ease;
+}
+
+@keyframes shape-menu-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+
+.shapeItem {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--cp-text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.shapeItem .shapeGlyph {
+  width: 18px;
+}
+
+.shapeItem:hover,
+.shapeItem:focus-visible {
+  background: var(--cp-hover);
+}
+
+.shapeItem[aria-checked='true'] {
+  background: var(--cp-accent-soft);
+  color: var(--accent-12);
+}
+
+.shapeRatio {
+  margin-left: auto;
+  padding-left: 1rem;
+  color: var(--cp-text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.shapeItem[aria-checked='true'] .shapeRatio {
+  color: var(--cp-accent-text);
+}

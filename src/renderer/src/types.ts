@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { MenuEntry } from './components/Menu';
 import type { FFprobeChapter, FFprobeFormat, FFprobeStream } from '../../common/ffprobe';
 import type { FileStream } from './ffmpeg';
-import { minCropSize } from './segmentCrop';
+import { cropShapes, minCropSize } from './segmentCrop';
 import type { SegmentCrop } from './segmentCrop';
 import type { UndoableSetOptions } from './undoableHistory';
 
@@ -34,7 +34,8 @@ export const segmentCropSchema = z.object({
   y: z.number().min(0).max(1),
   width: z.number().min(minCropSize).max(1),
   height: z.number().min(minCropSize).max(1),
-}).refine((crop) => crop.x + crop.width <= 1.000001 && crop.y + crop.height <= 1.000001 && Math.abs(crop.width - crop.height) < 0.000001, 'Crop must fit within the source and preserve its aspect ratio');
+  // Equal sides are the recording's own shape; other ratios are the export's shape (Beta 7, segmentCrop.ts).
+}).refine((crop) => crop.x + crop.width <= 1.000001 && crop.y + crop.height <= 1.000001, 'Crop must fit within the source');
 
 export const llcProjectSaveableSegmentSchema = z.object({
   start: z.number(),
@@ -127,6 +128,8 @@ export const llcProjectV3Schema = z.object({
     streamParams: llcProjectStreamEditSchema.array().optional(),
   }).optional(),
   overlayClips: textOverlayClipSchema.array().optional(),
+  /** The export's shape (Beta 7), when it isn't the recording's own. Older readers ignore it. */
+  cropShape: z.enum(cropShapes).optional(),
 });
 
 export type LlcProject = z.infer<typeof llcProjectV3Schema>

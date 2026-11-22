@@ -7,6 +7,7 @@ import { parseSrtToSegments, formatSrt, parseCuesheet, parseXmeml, parseFcpXml, 
 import { askForYouTubeInput, showOpenDialog } from './dialogs';
 import { getOutPath } from './util';
 import type { CustomTagsByFile, EdlExportType, EdlFileType, EdlImportType, GetFrameCount, LlcProject, OverlayClip, ParamsByStreamId, SegmentBase, StateSegment } from './types';
+import type { CropShape } from './segmentCrop';
 import { llcProjectV1Schema, llcProjectV2Schema, llcProjectV3Schema } from './types';
 import { buildLlcProjectData as buildProjectData, getProjectSegmentsToLoad } from './llcProject';
 import isDev from './isDev';
@@ -196,7 +197,7 @@ export async function askForEdlImport({ type, fps, fileDuration }: { type: EdlIm
   return readEdlFile({ type, path: firstFilePath, fps });
 }
 
-export async function exportEdlFile({ type, cutSegments, customOutDir, filePath, getFrameCount, customTagsByFile, paramsByStreamId, overlayClips }: {
+export async function exportEdlFile({ type, cutSegments, customOutDir, filePath, getFrameCount, customTagsByFile, paramsByStreamId, overlayClips, cropShape }: {
   type: EdlExportType,
   cutSegments: StateSegment[],
   customOutDir?: string | undefined,
@@ -205,6 +206,7 @@ export async function exportEdlFile({ type, cutSegments, customOutDir, filePath,
   customTagsByFile?: CustomTagsByFile | undefined,
   paramsByStreamId?: ParamsByStreamId | undefined,
   overlayClips?: OverlayClip[] | undefined,
+  cropShape?: CropShape | undefined,
 }) {
   invariant(filePath != null);
 
@@ -241,6 +243,6 @@ export async function exportEdlFile({ type, cutSegments, customOutDir, filePath,
   else if (type === 'tsv-human') await saveTsv(savePath, cutSegments);
   else if (type === 'csv-human') await saveCsvHuman(savePath, cutSegments);
   else if (type === 'csv-frames') await saveCsvFrames({ path: savePath, cutSegments, getFrameCount });
-  else if (type === 'llc') await saveLlcProject({ savePath, mediaFilePath: filePath, cutSegments, customTagsByFile, paramsByStreamId, overlayClips });
+  else if (type === 'llc') await saveLlcProject({ savePath, mediaFilePath: filePath, cutSegments, customTagsByFile, paramsByStreamId, overlayClips, cropShape });
   else if (type === 'srt') await saveSrt(savePath, cutSegments);
 }

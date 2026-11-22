@@ -1,10 +1,10 @@
 import type { CSSProperties, MutableRefObject, PointerEvent as ReactPointerEvent, ReactNode, WheelEvent as ReactWheelEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FiZoomIn, FiZoomOut } from 'react-icons/fi';
+import { FiChevronDown, FiZoomIn, FiZoomOut } from 'react-icons/fi';
 
-import type { CropCorner, SegmentCrop } from '../segmentCrop';
-import { cropZoomSliderSteps, cropZoomToSlider, fullFrameCrop, getSegmentCropPixels, isSameSegmentCrop, minCropSize, moveSegmentCrop, resizeSegmentCrop, sliderToCropZoom, stepCropZoom, zoomSegmentCrop } from '../segmentCrop';
+import type { CropCorner, CropShape, SegmentCrop } from '../segmentCrop';
+import { cropZoomSliderSteps, cropZoomToSlider, getCropShapeAspect, getCropZoom, getFullCrop, getSegmentCropPixels, isSameSegmentCrop, minCropSize, moveSegmentCrop, resizeSegmentCrop, sliderToCropZoom, stepCropZoom, zoomSegmentCrop } from '../segmentCrop';
 import { getRotatedVideoDimensions } from '../textOverlays';
 import styles from './SegmentCrop.module.css';
 
@@ -14,6 +14,21 @@ const wheelCommitDelayMs = 350;
 
 const corners: CropCorner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 
+/** "16:9", "4:3": a recording's shape as people name it, else to two decimals. */
+function formatAspect(width: number, height: number) {
+  const aspect = width / height;
+  const named = [[16, 9], [4, 3], [21, 9], [3, 2], [16, 10], [1, 1], [9, 16], [3, 4]].find(([w, h]) => Math.abs(aspect - w! / h!) < 0.01);
+  return named != null ? `${named[0]}:${named[1]}` : `${aspect.toFixed(2)}:1`;
+}
+
+/** A small outline of a shape, for its menu entry. */
+function ShapeGlyph({ aspect }: { aspect: number }) {
+  const size = 14;
+  const width = aspect >= 1 ? size : Math.max(6, size * aspect);
+  const height = aspect >= 1 ? Math.max(6, size / aspect) : size;
+  return <span className={styles['shapeGlyph']} style={{ width, height }} aria-hidden />;
+}
+
 /**
  * Shows each segment's crop in the preview and, while editing, the crop frame: a white frame with corner brackets
  * (as in the Photos app and phone editors), a faint thirds grid, a small chip with the clip and the size, and one
@@ -22,7 +37,7 @@ const corners: CropCorner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-r
  * around it. So the texts (drawn on the exported picture) never move while cropping, and the picture keeps its size
  * when editing starts.
  */
-export default function SegmentCropPreview({ children, frameContent, videoWidth, videoHeight, rotation, crop, editing, clipLabel, onChange, onDone, doneKeys, finishRef, keysBlocked = false }: {
+export default function SegmentCropPreview({ children, frameContent, videoWidth, videoHeight, rotation, crop, editing, clipLabel, onChange, onDone, doneKeys, finishRef, keysBlocked = false, shape = 'original', shapeOptions = [], onShapeChange }: {
   children: ReactNode,
   /** Drawn in the crop frame while editing, under its handles (the texts, which the export puts on the cropped picture). */
   frameContent?: ReactNode,
@@ -41,8 +56,15 @@ export default function SegmentCropPreview({ children, frameContent, videoWidth,
   finishRef?: MutableRefObject<(() => void) | undefined> | undefined,
   /** A dialog or sheet is open over it: its Escape and Enter are that dialog's. */
   keysBlocked?: boolean,
+  /** The export's shape, for the whole video (the crop already has its ratio), and the ones to offer. */
+  shape?: CropShape,
+  shapeOptions?: readonly CropShape[],
+  onShapeChange?: ((nextShape: CropShape) => void) | undefined,
 }) {
   const { t } = useTranslation();
+  const [shapeMenuWanted, setShapeMenuOpen] = useState(false);
+  // Only while editing: Done (or Escape) closes it with the bar.
+  const shapeMenuOpen = shapeMenuWanted && editing;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const keysBlockedRef = useRef(keysBlocked);
   useEffect(() => {
@@ -205,11 +227,11 @@ export default function SegmentCropPreview({ children, frameContent, videoWidth,
     setDragging(true);
   };
 
-  const zoom = 1 / currentCrop.width;
+  const zoom = getCropZoom(currentCrop);
   // Steps build on the latest draft, so several wheel ticks in one frame all count.
   const setZoom = (getNextZoom: (currentZoom: number) => number, commitNow: boolean) => {
     const base = commitNow ? settleZoom() : (draftRef.current ?? crop);
-    const next = zoomSegmentCrop(base, Math.min(maxZoom, Math.max(1, getNextZoom(1 / base.width))));
+    const next = zoomSegmentCrop(base, Math.min(maxZoom, Math.max(1, getNextZoom(getCropZoom(base)))));
     if (commitNow) {
       onChange(next);
     } else {
@@ -228,7 +250,8 @@ export default function SegmentCropPreview({ children, frameContent, videoWidth,
   const nudge = (getNext: (base: SegmentCrop) => SegmentCrop) => onChange(getNext(settleZoom()));
 
   const dimensions = getRotatedVideoDimensions({ width: videoWidth, height: videoHeight, rotation });
-  const aspect = dimensions.width / dimensions.height;
+  // The exported picture's shape: the recording's, or the export's shape (the crop's sides in its ratio).
+  const aspect = (dimensions.width / dimensions.height) * (crop.width / crop.height);
   const surfaceWidth = Math.min(size.width, size.height * aspect);
   const surfaceHeight = surfaceWidth / aspect;
   const pixels = getSegmentCropPixels(currentCrop, dimensions.width, dimensions.height);
@@ -302,6 +325,58 @@ export default function SegmentCropPreview({ children, frameContent, videoWidth,
 
         {editing && (
           <div className={styles['toolbar']} role="group" aria-label={t('Zoom and crop controls')} data-dragging={dragging}>
+            {onShapeChange != null && shapeOptions.length > 1 && (
+              <>
+                <div className={styles['shapeWrap']}>
+                  <button
+                    type="button"
+                    className={styles['shapeButton']}
+                    onClick={() => setShapeMenuOpen((open) => !open)}
+                    aria-haspopup="menu"
+                    aria-expanded={shapeMenuOpen}
+                    title={t('Shape of the video')}
+                  >
+                    <ShapeGlyph aspect={getCropShapeAspect(shape, dimensions.width, dimensions.height)} />
+                    <span>{shape === 'original' ? t('Original') : shape}</span>
+                    <FiChevronDown aria-hidden />
+                  </button>
+                  {shapeMenuOpen && (
+                    <div
+                      className={styles['shapeMenu']}
+                      role="menu"
+                      aria-label={t('Shape of the video')}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Escape') return;
+                        event.stopPropagation();
+                        setShapeMenuOpen(false);
+                      }}
+                    >
+                      {shapeOptions.map((option) => (
+                        <button
+                          key={option}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={option === shape}
+                          className={styles['shapeItem']}
+                          onClick={() => {
+                            setShapeMenuOpen(false);
+                            if (option !== shape) {
+                              cancelGesture();
+                              onShapeChange(option);
+                            }
+                          }}
+                        >
+                          <ShapeGlyph aspect={getCropShapeAspect(option, dimensions.width, dimensions.height)} />
+                          <span>{{ original: t('Original'), '9:16': t('Vertical'), '1:1': t('Square'), '4:5': t('Portrait'), '16:9': t('Wide') }[option]}</span>
+                          <span className={styles['shapeRatio']}>{option === 'original' ? formatAspect(dimensions.width, dimensions.height) : option}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <span className={styles['divider']} />
+              </>
+            )}
             <button type="button" className={styles['iconButton']} onClick={() => setZoom((current) => stepCropZoom(current, -1), true)} disabled={zoom <= 1.001} title={t('Zoom out')} aria-label={t('Zoom out')}><FiZoomOut aria-hidden /></button>
             <input
               className={styles['slider']}
@@ -322,7 +397,7 @@ export default function SegmentCropPreview({ children, frameContent, videoWidth,
             <button type="button" className={styles['iconButton']} onClick={() => setZoom((current) => stepCropZoom(current, 1), true)} disabled={zoom >= maxZoom - 0.001} title={t('Zoom in')} aria-label={t('Zoom in')}><FiZoomIn aria-hidden /></button>
             <output className={styles['zoomValue']}>{Math.round(zoom * 100)}%</output>
             <span className={styles['divider']} />
-            <button type="button" className={styles['textButton']} onClick={() => { cancelGesture(); onChange(fullFrameCrop); }} disabled={zoom <= 1.001}>{t('Reset')}</button>
+            <button type="button" className={styles['textButton']} onClick={() => { cancelGesture(); onChange(getFullCrop(crop)); }} disabled={zoom <= 1.001 && isSameSegmentCrop(currentCrop, getFullCrop(crop))}>{t('Reset')}</button>
             <button type="button" className={styles['doneButton']} onClick={finish} title={t('Done')} data-tip-keys={doneKeys}>{t('Done')}</button>
           </div>
         )}

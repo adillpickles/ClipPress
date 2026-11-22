@@ -13,7 +13,7 @@ import type {
 } from '../../common/types.js';
 import { decodeText, getDuration, getExperimentalArgs, getFfmpegPath, logStdoutStderr, readPackets, runFfmpeg, runFfmpegWithProgress } from './ffmpeg';
 import { canCopyLosslessly, estimateLosslessCopy, getLosslessCopyArgs, maxLosslessLeadIn } from './losslessFit';
-import { hasSegmentCrop, getSegmentCropFilter } from './segmentCrop';
+import { hasSegmentCrop, getCropOutputSize, getSegmentCropFilter, getSegmentsCropRatio } from './segmentCrop';
 import mainApi from './mainApi';
 import runSizeLimitedAttempts from './sizeLimitedAttempts';
 import {
@@ -23,7 +23,7 @@ import {
   getSizeLimitedSwsFlagsArgs,
   getSizeLimitedTwoPassEncodeArgs,
 } from './sizeLimitedFfmpegArgs';
-import { buildSizeLimitedVideoFilter, fitVideoProfileToEncoder, getSizeLimitedDisplayDimensions, resolveSizeLimitedVideoProfile, targetLowFps } from './sizeLimitedResolution';
+import { buildSizeLimitedVideoFilter, fitVideoProfileToEncoder, getShapedVideoStream, getSizeLimitedDisplayDimensions, resolveSizeLimitedVideoProfile, targetLowFps } from './sizeLimitedResolution';
 import { planSizeLimitedEncode, relaxQualityCapForGenerousBudget } from './sizeLimitedPlanner';
 import { getEncodedFrameRate, getGpuProbeVideoArgs, hasQualityCap, parseFfprobeRate } from './sizeLimitedEncoderArgs';
 import type { SizeLimitedEncodedFrame } from './sizeLimitedEncoderArgs';
@@ -557,13 +557,17 @@ async function prepareTextOverlayAssets({
   videoWidth,
   videoHeight,
   rotation,
+  frameRatio,
 }: {
   overlayClips: OverlayClip[],
   videoWidth: number,
   videoHeight: number,
   rotation: number | undefined,
+  /** The clips' crop ratio: the texts sit on the exported picture, the shape's size when there is one. */
+  frameRatio?: number | undefined,
 }) {
-  const rotatedVideoDimensions = getRotatedVideoDimensions({ width: videoWidth, height: videoHeight, rotation });
+  const shown = getRotatedVideoDimensions({ width: videoWidth, height: videoHeight, rotation });
+  const rotatedVideoDimensions = frameRatio != null && Math.abs(frameRatio - 1) > 1e-6 ? getCropOutputSize(frameRatio, shown.width, shown.height) : shown;
   const assets: PreparedTextOverlayAsset[] = [];
 
   try {
@@ -1206,7 +1210,7 @@ export async function exportSizeLimitedSegment({
     targetSizeMb,
     duration: plannedDuration,
     hasAudio: audioStream != null,
-    getOutputPixelRate: makeOutputPixelRate({ resolution, fps, videoStream, rotation: sourceRotation ?? rotation, sourceFps }),
+    getOutputPixelRate: makeOutputPixelRate({ resolution, fps, videoStream: getShapedVideoStream(videoStream, getSegmentsCropRatio([segment]), sourceRotation ?? rotation), rotation: sourceRotation ?? rotation, sourceFps }),
   });
   let { strategy, plan } = await resolvePlan();
 
@@ -1271,6 +1275,7 @@ export async function exportSizeLimitedSegment({
       videoWidth: overlayVideoWidth,
       videoHeight: overlayVideoHeight,
       rotation: sourceRotation ?? rotation,
+      frameRatio: getSegmentsCropRatio([segment]),
     })
     : [];
 
@@ -1305,8 +1310,8 @@ export async function exportSizeLimitedSegment({
             const profileArgs = {
               resolution,
               fps,
-              sourceWidth: videoStream.width,
-              sourceHeight: videoStream.height,
+              sourceWidth: getShapedVideoStream(videoStream, getSegmentsCropRatio([segment]), sourceRotation ?? rotation).width,
+              sourceHeight: getShapedVideoStream(videoStream, getSegmentsCropRatio([segment]), sourceRotation ?? rotation).height,
               rotation: sourceRotation ?? rotation,
               sourceFps,
               plannedVideoBitrate: attempt.videoBitrate,
@@ -1570,7 +1575,7 @@ export async function exportSizeLimitedMerge({
     targetSizeMb,
     duration: plannedDuration,
     hasAudio: audioStream != null,
-    getOutputPixelRate: makeOutputPixelRate({ resolution, fps, videoStream, rotation: sourceRotation ?? rotation, sourceFps }),
+    getOutputPixelRate: makeOutputPixelRate({ resolution, fps, videoStream: getShapedVideoStream(videoStream, getSegmentsCropRatio(segments), sourceRotation ?? rotation), rotation: sourceRotation ?? rotation, sourceFps }),
   });
   let { strategy, plan } = await resolvePlan();
 
@@ -1598,6 +1603,7 @@ export async function exportSizeLimitedMerge({
       videoWidth: overlayVideoWidth,
       videoHeight: overlayVideoHeight,
       rotation: sourceRotation ?? rotation,
+      frameRatio: getSegmentsCropRatio(segments),
     })
     : [];
 
@@ -1633,8 +1639,8 @@ export async function exportSizeLimitedMerge({
             const profileArgs = {
               resolution,
               fps,
-              sourceWidth: videoStream.width,
-              sourceHeight: videoStream.height,
+              sourceWidth: getShapedVideoStream(videoStream, getSegmentsCropRatio(segments), sourceRotation ?? rotation).width,
+              sourceHeight: getShapedVideoStream(videoStream, getSegmentsCropRatio(segments), sourceRotation ?? rotation).height,
               rotation: sourceRotation ?? rotation,
               sourceFps,
               plannedVideoBitrate: attempt.videoBitrate,

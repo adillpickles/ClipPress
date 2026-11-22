@@ -148,12 +148,13 @@
 }
 
 
-/* The simple editor's Split, Zoom / Crop and Add Text: square icon buttons (their tooltips name them). */
-.iconButton {
+/* The simple editor's Split, Zoom / Crop and Add Text: square icon buttons (their tooltips name them). Under their row,
+   so these outweigh the shared button's own padding whatever order the CSS loads in. */
+.transportRight .iconButton {
   width: 2rem;
   padding: 0;
 }
 
-.iconButton svg {
+.transportRight .iconButton svg {
   font-size: .95rem;
 }

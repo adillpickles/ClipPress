@@ -1,4 +1,5 @@
 import type { SizeLimitControlMode, SizeLimitPreset, SizeLimitSimpleFps, SizeLimitSimpleResolution } from '../../common/types.js';
+import { getCropOutputSize } from './segmentCrop';
 
 const simpleResolutionSteps = [1440, 1080, 720] as const;
 const maxAutoDisplayHeight = 1440;
@@ -135,6 +136,18 @@ function buildKeepSourceProfile() {
     outputFps: undefined,
     targetDisplayHeight: undefined,
   });
+}
+
+/**
+ * A video stream as the export's shape makes it (Beta 7): its size is the shaped picture's, in the stream's own
+ * orientation (before turning), so everything that works out an export's size from the stream follows the shape.
+ */
+export function getShapedVideoStream<T extends { width?: number | undefined, height?: number | undefined }>(stream: T, cropRatio: number, rotation: number | undefined): T {
+  if (Math.abs(cropRatio - 1) < 1e-6 || stream.width == null || stream.height == null) return stream;
+  const quarterTurn = isQuarterTurnRotation(rotation);
+  const shown = quarterTurn ? { width: stream.height, height: stream.width } : { width: stream.width, height: stream.height };
+  const output = getCropOutputSize(cropRatio, shown.width, shown.height);
+  return { ...stream, width: quarterTurn ? output.height : output.width, height: quarterTurn ? output.width : output.height };
 }
 
 export function getSizeLimitedDisplayDimensions({

@@ -8,6 +8,8 @@ import { Trans, useTranslation } from 'react-i18next';
 import { FaLink } from 'react-icons/fa';
 
 import TextInput from '../components/TextInput';
+import { fitCropToRatio } from '../segmentCrop';
+import type { SegmentCrop } from '../segmentCrop';
 import { detectSceneChanges as ffmpegDetectSceneChanges, readFrames, mapTimesToSegments, findKeyframeNearTime } from '../ffmpeg';
 import { getFileSize, shuffleArray } from '../util';
 import { errorToast } from '../swal';
@@ -45,7 +47,7 @@ type ParameterDialogParameters = Record<string, string>;
 
 const offsetSegments = (segments: DefiniteSegmentBase[], offset: number) => segments.map((s) => ({ start: s.start + offset, end: s.end + offset }));
 
-function useSegments({ filePath, workingRef, setWorking, setProgress, videoStream, fileDuration, getRelevantTime, maxLabelLength, checkFileOpened, invertCutSegments, segmentsToChaptersOnly, timecodePlaceholder, parseTimecode, appendFfmpegCommandLog, fileDurationNonZero, mainFileMeta, seekAbs, activeVideoStreamIndex, activeAudioStreamIndexes, handleError, showGenericDialog, simpleMode, ffmpegHwaccel, editTracker, getEdgeSnapDistance, onEdgeSnap }: {
+function useSegments({ filePath, workingRef, setWorking, setProgress, videoStream, fileDuration, getRelevantTime, maxLabelLength, checkFileOpened, invertCutSegments, segmentsToChaptersOnly, timecodePlaceholder, parseTimecode, appendFfmpegCommandLog, fileDurationNonZero, mainFileMeta, seekAbs, activeVideoStreamIndex, activeAudioStreamIndexes, handleError, showGenericDialog, simpleMode, ffmpegHwaccel, editTracker, getEdgeSnapDistance, onEdgeSnap, cropRatio = 1 }: {
   filePath?: string | undefined,
   workingRef: MutableRefObject<boolean>,
   setWorking: (w: { text: string, abortController?: AbortController } | undefined) => void,
@@ -75,6 +77,8 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
   getEdgeSnapDistance?: (() => number | undefined) | undefined,
   /** I or O locked onto a clip edge, at this time. */
   onEdgeSnap?: ((time: number) => void) | undefined,
+  /** The export's shape as a crop ratio (segmentCrop.ts): every exported clip is cropped to it. */
+  cropRatio?: number | undefined,
 }) {
   const { t } = useTranslation();
 
@@ -956,21 +960,26 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     // If user has selected no segments, default to all instead.
     const selectedSegmentsWithFallback = nonMarkers.length > 0 ? nonMarkers : filterNonMarkers(cutSegments).map((seg, i) => ({ ...seg, originalIndex: i }));
 
+    // The export's shape crops every clip (a clip cropped in another shape keeps its zoom and middle), and the untouched
+    // whole recording too, which then has to be re-encoded anyway.
+    const shaped = cropRatio !== 1;
+    const withShape = <T extends { crop?: SegmentCrop | undefined }>(seg: T): T => (seg.crop == null && !shaped ? seg : { ...seg, crop: fitCropToRatio(seg.crop, cropRatio) });
+
     return {
       // exclude markers (segments without any end)
       // and exclude the initial segment, to prevent cutting when not really needed (if duration changes after the segment was created)
-      selected: selectedSegmentsWithFallback.filter((seg) => !seg.initial),
+      selected: selectedSegmentsWithFallback.filter((seg) => !seg.initial || shaped).map((seg) => withShape(seg)),
 
       // `all` includes also all non selected segments:
       all: filterNonMarkers(cutSegments).filter((seg) => !seg.initial),
     };
-  }, [cutSegments, inverseCutSegments, invertCutSegments, selectedSegments]);
+  }, [cropRatio, cutSegments, inverseCutSegments, invertCutSegments, selectedSegments]);
 
   const segmentsToExport = useMemo<SegmentToExport[]>(() => {
     // 'segmentsToChaptersOnly' is a special mode where all segments will be simply written out as chapters to one file: https://github.com/mifi/lossless-cut/issues/993#issuecomment-1037927595
     // Chapters export mode: Emulate no cuts (full timeline)
     if (segmentsToChaptersOnly) return [];
-    // in other modes, return all selected segments
+    // in other modes, return all selected segments (already in the export's shape)
     return segmentsOrInverse.selected;
   }, [segmentsOrInverse.selected, segmentsToChaptersOnly]);
 

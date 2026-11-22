@@ -65,8 +65,10 @@ import addSizeLimitedStrategyNotes from './sizeLimitedResultNotes';
 import { getPreviewSegment, getPreviewSegmentSpeed, getSegmentOutputDuration, getSegmentPlaybackRate, getSegmentSpeed, isSegmentSpeedValid } from './segmentSpeed';
 import { isFrameLoopAhead, type PreviewFrame } from './previewPlaybackRate';
 import SegmentCropPreview from './components/SegmentCropPreview';
-import { getSegmentCrop, hasSegmentCrop } from './segmentCrop';
-import type { SegmentCrop } from './segmentCrop';
+import { fitCropToRatio, getCropOutputSize, getCropShapeOptions, getCropShapeRatio, getSegmentCrop, hasSegmentCrop } from './segmentCrop';
+import type { CropShape, SegmentCrop } from './segmentCrop';
+import { getRotatedVideoDimensions } from './textOverlays';
+import { getShapedVideoStream } from './sizeLimitedResolution';
 import VolumeControl from './components/VolumeControl';
 import PlaybackStreamSelector from './components/PlaybackStreamSelector';
 import BatchFilesList from './components/BatchFilesList';
@@ -408,7 +410,7 @@ function addSourceSafetyNotice(
   );
 }
 
-type EditDomain = 'segments' | 'overlays' | 'streamParams' | 'speedControls';
+type EditDomain = 'segments' | 'overlays' | 'streamParams' | 'speedControls' | 'cropShape';
 
 // Not loaded at start, but once the start is over (below), so its first opening doesn't wait for it.
 const loadKeyboardShortcuts = () => import('./components/KeyboardShortcuts');
@@ -477,6 +479,10 @@ function App() {
   );
   const [overlayClips, setOverlayClips, overlayClipsHistory] = useUndoableState<OverlayClip[]>([], {
     tracker: editHistoryOrder.tracker('overlays'),
+  });
+  // The export's shape (Zoom / Crop's shape menu): one for the whole video; each clip's crop takes its ratio.
+  const [cropShape, setCropShape, cropShapeHistory] = useUndoableState<CropShape>('original', {
+    tracker: editHistoryOrder.tracker('cropShape'),
   });
   const [selectedOverlayId, setSelectedOverlayId] = useState<string>();
   // The text Add Text just made, typed into once its box shows (after Zoom / Crop closes, too).
@@ -1219,6 +1225,39 @@ function App() {
       : getVideoStreamRotation(activeVideoStream)),
     [isRotationSet, activeVideoStream, rotation],
   );
+  // The picture as it shows (turned), and the crops' ratio for the export's shape (1: the recording's own).
+  const shownVideoSize = useMemo(() => (activeVideoStream?.width != null && activeVideoStream.height != null
+    ? getRotatedVideoDimensions({ width: activeVideoStream.width, height: activeVideoStream.height, rotation: effectiveRotation })
+    : undefined), [activeVideoStream?.height, activeVideoStream?.width, effectiveRotation]);
+  const cropRatio = shownVideoSize != null ? getCropShapeRatio(cropShape, shownVideoSize.width, shownVideoSize.height) : 1;
+  const cropShapeOptions = useMemo(() => (shownVideoSize != null ? getCropShapeOptions(shownVideoSize.width, shownVideoSize.height) : []), [shownVideoSize]);
+  // Texts sit on the exported picture: the shape's, when there is one.
+  const textFrame = useMemo(() => {
+    if (activeVideoStream?.width == null || activeVideoStream.height == null) return undefined;
+    if (cropShape === 'original' || shownVideoSize == null) return { width: activeVideoStream.width, height: activeVideoStream.height, rotation: effectiveRotation };
+    return { ...getCropOutputSize(cropRatio, shownVideoSize.width, shownVideoSize.height), rotation: undefined };
+  }, [activeVideoStream?.height, activeVideoStream?.width, cropRatio, cropShape, effectiveRotation, shownVideoSize]);
+  // A new shape keeps each text as wide on the picture as it was (a text's width is a share of the picture's, which a
+  // narrower shape would squeeze), in the same undo step.
+  const changeCropShape = useCallback((shape: CropShape) => {
+    if (shownVideoSize == null || shape === cropShape) {
+      setCropShape(shape);
+      return;
+    }
+    const before = getCropOutputSize(cropRatio, shownVideoSize.width, shownVideoSize.height);
+    const after = getCropOutputSize(getCropShapeRatio(shape, shownVideoSize.width, shownVideoSize.height), shownVideoSize.width, shownVideoSize.height);
+    const widthScale = (before.width / before.height) / (after.width / after.height);
+    editHistoryOrder.group(() => {
+      setCropShape(shape);
+      if (overlayClips.length > 0) {
+        setOverlayClips((clips) => clips.map((clip) => {
+          const width = Math.min(1, clip.box.width * widthScale);
+          const middle = clip.box.x + clip.box.width / 2;
+          return { ...clip, box: { ...clip.box, width, x: Math.min(Math.max(0, middle - width / 2), 1 - width) } };
+        }));
+      }
+    });
+  }, [cropRatio, cropShape, editHistoryOrder, overlayClips.length, setCropShape, setOverlayClips, shownVideoSize]);
 
   const zoomAbs = useCallback(
     (fn: (v: number) => number) => setZoom((z) => Math.min(Math.max(fn(z), 1), zoomMax)),
@@ -1343,6 +1382,7 @@ function App() {
     simpleMode,
     ffmpegHwaccel,
     editTracker: editHistoryOrder.tracker('segments'),
+    cropRatio,
   });
 
   const [speedControlsBySegment, setSpeedControlsBySegment, speedControlsHistory] = useUndoableState<Record<string, boolean>>({}, {
@@ -1354,7 +1394,8 @@ function App() {
     overlays: overlayClipsHistory,
     streamParams: streamParamsHistory,
     speedControls: speedControlsHistory,
-  }), [cutSegmentsHistory, overlayClipsHistory, speedControlsHistory, streamParamsHistory]);
+    cropShape: cropShapeHistory,
+  }), [cropShapeHistory, cutSegmentsHistory, overlayClipsHistory, speedControlsHistory, streamParamsHistory]);
   // Clips picked in the Clips panel (Ctrl or Shift+click, a selection box), for Delete; with none picked, Delete takes
   // the selected clip. Apart from a segment's own `selected`, which is whether it goes in the export.
   const [pickedClipIds, setPickedClipIds] = useState<readonly string[]>([]);
@@ -1431,7 +1472,8 @@ function App() {
     .filter((segment) => segment.end != null && (speedControlsBySegment[segment.segId] ?? getSegmentSpeed(segment) !== 1))
     .map((segment) => segment.segId)), [cutSegments, invertCutSegments, speedControlsBySegment]);
   const hasSegmentSpeedChanges = segmentsOrInverse.selected.some((segment) => getSegmentSpeed(segment) !== 1);
-  const hasSegmentCropChanges = segmentsOrInverse.selected.some((segment) => hasSegmentCrop(segment));
+  // A shape crops every clip, so like a crop it means re-encoding.
+  const hasSegmentCropChanges = cropShape !== 'original' || segmentsOrInverse.selected.some((segment) => hasSegmentCrop(segment));
   const hasSegmentVolumeChanges = segmentsOrInverse.selected.some((segment) => isClipVolumeChanged(segment));
   // Clip volumes play through the native player too (with the FFmpeg-assisted player they're only in the export).
   const previewClipVolumes = useMemo<PreviewClipVolume[]>(() => {
@@ -1449,7 +1491,7 @@ function App() {
   const cropFinishRef = useRef<() => void>();
   const editingCropSegment = !invertCutSegments && currentCutSeg?.segId === editingCropSegmentId ? currentCutSeg : undefined;
   const previewSegment = useTimeSelector(timeStore, ({ relevantTime }) => (invertCutSegments ? undefined : getPreviewSegment(cutSegments, currentSegIndexSafe, relevantTime, fileDuration)));
-  const previewCrop = useMemo(() => getSegmentCrop(editingCropSegment ?? previewSegment ?? {}), [editingCropSegment, previewSegment]);
+  const previewCrop = useMemo(() => fitCropToRatio((editingCropSegment ?? previewSegment)?.crop, cropRatio), [cropRatio, editingCropSegment, previewSegment]);
 
   const editSegmentCrop = useCallback((index: number) => {
     const segment = cutSegments[index];
@@ -1627,6 +1669,7 @@ function App() {
     customTagsByFile,
     paramsByStreamId,
     overlayClips,
+    cropShape,
   });
 
   // Old backups, and the edits of recordings gone for 30 days, go to the Recycle Bin while ClipPress is idle (#91): not
@@ -2474,6 +2517,7 @@ function App() {
     setCustomTagsByFile({});
     streamParamsHistory.reset(new Map());
     overlayClipsHistory.reset([]);
+    cropShapeHistory.reset('original');
     editHistoryOrder.clear();
     setSelectedOverlayId(undefined);
     setDetectedFps(undefined);
@@ -2494,6 +2538,7 @@ function App() {
     setCurrentFileExportCount(0);
     setPickedClipIds([]);
   }, [
+    cropShapeHistory,
     editHistoryOrder,
     endProjectSession,
     overlayClipsHistory,
@@ -5483,9 +5528,10 @@ function App() {
           : new Map(),
       );
       overlayClipsHistory.reset(project.overlayClips ?? []);
+      cropShapeHistory.reset(project.cropShape ?? 'original');
       setSelectedOverlayId(undefined);
     },
-    [loadCutSegments, overlayClipsHistory, streamParamsHistory],
+    [cropShapeHistory, loadCutSegments, overlayClipsHistory, streamParamsHistory],
   );
 
   const loadSubtitleTrackToSegments = useCallback(
@@ -7365,11 +7411,13 @@ function App() {
           customTagsByFile,
           paramsByStreamId,
           overlayClips,
+          cropShape,
         });
       }, i18n.t('Failed to export project'));
     },
     [
       checkFileOpened,
+      cropShape,
       customOutDir,
       customTagsByFile,
       filePath,
@@ -7969,6 +8017,9 @@ function App() {
                             doneKeys={keyBindingByAction['editCurrentSegmentCrop']?.keys}
                             finishRef={cropFinishRef}
                             keysBlocked={exportConfirmOpen || streamsSelectorShown || settingsVisible || keyboardShortcutsVisible}
+                            shape={cropShape}
+                            shapeOptions={cropShapeOptions}
+                            onShapeChange={changeCropShape}
                             frameContent={editingCropSegment != null && activeVideoStream?.width != null && activeVideoStream.height != null && (
                               // The export crops first and then draws the texts, so while cropping they sit in the frame.
                               <TextOverlayEditor
@@ -7976,9 +8027,9 @@ function App() {
                                 overlayClips={overlayClips}
                                 selectedOverlayId={undefined}
                                 timeStore={timeStore}
-                                videoWidth={activeVideoStream.width}
-                                videoHeight={activeVideoStream.height}
-                                rotation={effectiveRotation}
+                                videoWidth={textFrame?.width ?? activeVideoStream.width}
+                                videoHeight={textFrame?.height ?? activeVideoStream.height}
+                                rotation={textFrame?.rotation}
                               />
                             )}
                           >
@@ -8048,9 +8099,9 @@ function App() {
                             overlayClips={overlayClips}
                             selectedOverlayId={selectedOverlayId}
                             timeStore={timeStore}
-                            videoWidth={activeVideoStream.width}
-                            videoHeight={activeVideoStream.height}
-                            rotation={effectiveRotation}
+                            videoWidth={textFrame?.width ?? activeVideoStream.width}
+                            videoHeight={textFrame?.height ?? activeVideoStream.height}
+                            rotation={textFrame?.rotation}
                             keysBlocked={exportConfirmOpen || streamsSelectorShown || settingsVisible || keyboardShortcutsVisible}
                             typeIntoOverlayId={typeIntoOverlayId}
                             onTypeIntoDone={clearTypeIntoOverlay}
@@ -8425,7 +8476,7 @@ function App() {
                 lossyMode={lossyMode}
                 neighbouringKeyFrames={neighbouringKeyFrames}
                 findNearestKeyFrameTime={findNearestKeyFrameTime}
-                sizeLimitedSourceVideoStream={sizeLimitedStreams.videoStream}
+                sizeLimitedSourceVideoStream={sizeLimitedStreams.videoStream != null ? getShapedVideoStream(sizeLimitedStreams.videoStream, cropRatio, effectiveRotation) : undefined}
                 sizeLimitedSourceFps={sizeLimitedSourceFps}
                 sizeLimitedSourceRotation={effectiveRotation}
                 sizeLimitedHasAudio={sizeLimitedStreams.audioStream != null}
