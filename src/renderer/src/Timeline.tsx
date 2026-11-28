@@ -405,7 +405,9 @@ function Timeline({
   const scaleDuration = retimeDrag?.scaleDuration ?? trimScaleDuration ?? timelineMap.displayDuration;
   const [scrollerWidth, setScrollerWidth] = useState(0);
   const laneZoom = scrollerWidth > 0 ? Math.min(zoom, maxLanePx / scrollerWidth) : zoom;
-  const laneDuration = timelineMap.displayDuration + (retimeDrag != null ? (scaleDuration / laneZoom) * retimeTrailingSpace : 0);
+  // An edge trimmed so that the timeline gets shorter leaves the lanes as long as they were until it's let go: lanes that
+  // shrank under a timeline scrolled to its end would be scrolled back by the browser, moving everything under the pointer.
+  const laneDuration = Math.max(timelineMap.displayDuration, trimScaleDuration ?? 0) + (retimeDrag != null ? (scaleDuration / laneZoom) * retimeTrailingSpace : 0);
   const laneWidthPercent = laneZoom * 100 * (laneDuration / scaleDuration);
 
   const retimeDragging = retimeDrag != null;
@@ -838,8 +840,9 @@ function Timeline({
     const speed = getSegmentSpeed(currentCutSeg);
     const edgeScale = movedPiece?.scale ?? (speed !== 1 ? (edge === 'end' ? 1 / speed : 1) : undefined);
     const timeAt = (x: number) => (edgeScale != null ? pressEdge + (((x - pressX) * displayPerPx) / edgeScale) : timelineMap.toSource(x * displayPerPx));
-    // Where the pointer is when the edge is at a time, in the same scale.
-    const pxAt = (at: number) => (edgeScale != null ? pressX + (((at - pressEdge) * edgeScale) / displayPerPx) : timelineMap.toDisplay(at) / displayPerPx);
+    // Where another clip's edge is along the lanes, for locking onto it: as far from the pointer as it is from the
+    // dragged edge on screen (the recording between them runs at its own pace, whatever the dragged clip's speed).
+    const targetPx = (at: number, x: number) => (edgeScale != null ? x + ((at - timeAt(x)) / displayPerPx) : timelineMap.toDisplay(at) / displayPerPx);
     // Near another clip's edge the dragged edge locks onto it, so the two sit back to back (no overlap, no sliver).
     let snappedTo: number | undefined;
     const snap = (x: number, time: number) => {
@@ -850,7 +853,7 @@ function Timeline({
         clips,
         currentIndex: clips.findIndex((clip) => clip.segId === currentCutSeg.segId),
         // Pointer and edges measured alike: in the scale the drag turns the pointer into a time with.
-        toPx: pxAt,
+        toPx: (at) => targetPx(at, x),
       });
       if (snapped != null && snapped !== snappedTo) onEdgeSnap?.(snapped);
       snappedTo = snapped;
