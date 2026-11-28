@@ -1752,17 +1752,19 @@ function App() {
     /** Fit a file size: what each file may weigh. */
     maxBytes?: number | undefined,
   }) => {
-    if (!hasExportSounds) return new Map<string, number>();
+    const sizes = new Map<string, number>();
+    if (!hasExportSounds) return sizes;
     const clips = getExportSoundClips(segments);
     const perClip = files.length === clips.length ? files.flatMap((file, index) => (file.created && file !== merged ? [{ path: file.path, window: clips[index]!, maxBytes }] : [])) : [];
     const joined = merged?.created ? [{ path: merged.path, window: { outStart: 0, outEnd: getExportLength(clips) }, maxBytes }] : [];
     try {
-      return await putSoundsIntoExports({ files: [...perClip, ...joined], sounds: sounds.added, recordingQuiet: sounds.recordingQuiet, clips, signal });
+      return await putSoundsIntoExports({ files: [...perClip, ...joined], sounds: sounds.added, recordingQuiet: sounds.recordingQuiet, clips, signal, sizes });
     } catch (err) {
       if (signal.aborted) throw err;
       console.error('Putting the sounds into the export failed', err);
       warnings.add(i18n.t('The added sound or a quiet stretch is missing from the export.'));
-      return new Map<string, number>();
+      // The files remade before the one that failed keep their new sizes.
+      return sizes;
     }
   }, [getExportSoundClips, hasExportSounds, sounds.added, sounds.recordingQuiet]);
   /**

@@ -21,15 +21,16 @@ const minFittedBitrate = 24_000;
  * then takes its place, keeping its file times. A file nothing changes in stays as it is. Resolves with the new size of
  * each file it remade.
  */
-export default async function putSoundsIntoExports({ files, sounds, recordingQuiet, clips, signal }: {
+export default async function putSoundsIntoExports({ files, sounds, recordingQuiet, clips, signal, sizes = new Map<string, number>() }: {
   /** `maxBytes`: the size the file was made to fit, which the remade one keeps to. */
   files: readonly { path: string, window: ExportWindow, maxBytes?: number | undefined }[],
   sounds: readonly AddedSound[],
   recordingQuiet: readonly QuietStretch[],
   clips: readonly ExportedClipTime[],
   signal?: AbortSignal | undefined,
+  /** Filled as each file is remade: when a later file fails, the ones done before it are still known. */
+  sizes?: Map<string, number> | undefined,
 }) {
-  const sizes = new Map<string, number>();
   for (const { path, window, maxBytes } of files) {
     signal?.throwIfAborted();
     // eslint-disable-next-line no-await-in-loop
