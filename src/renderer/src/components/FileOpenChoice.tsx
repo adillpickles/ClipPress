@@ -8,14 +8,14 @@ export interface FileOpenExtra {
   key: string,
   label: string,
   /** One of the "add to this recording" choices, shown together. */
-  add?: 'audio' | 'video' | 'both' | undefined,
+  add?: 'audio' | 'video' | 'both' | 'after' | undefined,
 }
 
-const addIcons = { audio: FiMusic, video: FiFilm, both: FiLayers };
+const addIcons = { audio: FiMusic, video: FiFilm, both: FiLayers, after: FiFilm };
 
 /**
- * What to do with a file dropped while a recording is open (simple mode): open it, add its sound, picture or both to
- * this recording, or cancel. It's a small question, so it has a quiet Cancel and no close button, like the others.
+ * What to do with a file dropped while a recording is open (simple mode): open it, add it after this recording, add
+ * its sound to it, or cancel. It's a small question, so it has a quiet Cancel and no close button, like the others.
  * Any other choices are under "More options", which swaps in place: the dialog keeps its size.
  */
 export default function FileOpenChoice({ fileName, openLabel, extras, onChoose }: {

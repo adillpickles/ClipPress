@@ -147,6 +147,8 @@ import {
   readEdlFile,
   loadLlcProject,
   askForEdlImport,
+  buildLlcProjectData,
+  writeLlcProject,
 } from './edlStore';
 import { formatYouTube, getFrameCountRaw, formatTsvHuman } from './edlFormats';
 import {
@@ -183,6 +185,7 @@ import {
   makeSourceFileAccessError,
   trashFile,
   appVersion,
+  unlinkWithRetry,
 } from './util';
 import getSwal, { errorToast, showPlaybackFailedMessage } from './swal';
 import { addRecentFile, removeRecentFile } from './util/recentFiles';
@@ -293,7 +296,8 @@ import EditHistoryOrder from './editHistoryOrder';
 import type { EditDomainHistory } from './editHistoryOrder';
 import useTimecode from './hooks/useTimecode';
 import useSegmentsAutoSave from './hooks/useSegmentsAutoSave';
-import { getProjectSegmentsToLoad, getProjectSounds, noProjectSounds } from './llcProject';
+import { encodeLlcProjectFile, getProjectSegmentsToLoad, getProjectSounds, isUntouchedInitialSegment, noProjectSounds, withMediaDuration } from './llcProject';
+import { canAddVideoAfter, getJoinedName } from './addVideoAfter';
 import type { ProjectSounds } from './llcProject';
 import type { ProjectSession } from './projectAutoSave';
 import saveBeforeClose from './saveBeforeClose';
@@ -377,7 +381,7 @@ const electron = window.require('electron');
 
 /** An export file smaller than this is empty: an MP4 header alone is a few hundred bytes, a second of sound several KB. */
 const emptyExportBytes = 1024;
-const { lstat } = window.require('fs/promises');
+const { lstat, mkdir } = window.require('fs/promises');
 const {
   parse: parsePath,
   join: pathJoin,
@@ -6865,6 +6869,84 @@ function App() {
     });
   }, []);
 
+  // "Add it after" (Beta 8): the dropped video is joined onto this recording as it is (no re-encoding), and the joined
+  // recording opens with the edits made so far and the added video as one more clip after them. One recording again,
+  // so every tool and every export works on it, an Original-quality export without re-encoding included.
+  const addVideoAfter = useCallback(async (addedPath: string) => {
+    if (filePath == null || !isDurationValid(fileDuration)) return;
+    const added = await readFileFfprobeMeta(addedPath);
+    const addedDuration = Number(added.format.duration);
+    if (!(addedDuration > 0) || !canAddVideoAfter(mainStreams, added.streams)) {
+      // Said in the corner, like other things that can't be done right now: nothing failed.
+      showNotification({ icon: 'info', text: i18n.t('Only a video recorded the same way (same size, frame rate and format) can go after this one.') });
+      return;
+    }
+    // Beside the recording, named after both.
+    const { dir, name, ext } = parsePath(filePath);
+    const joinedName = getJoinedName(name, parsePath(addedPath).name);
+    let outPath = pathJoin(dir, `${joinedName}${ext}`);
+    // eslint-disable-next-line no-await-in-loop
+    for (let n = 2; await mainApi.pathExists(outPath); n += 1) outPath = pathJoin(dir, `${joinedName} (${n})${ext}`);
+
+    setWorking({ text: i18n.t('Adding the video') });
+    let addedIndex = 0;
+    try {
+      const { created } = await concatFiles({
+        paths: [filePath, addedPath],
+        outPath,
+        outDir: dir,
+        outFormat: fileFormat,
+        metadataFromPath: filePath,
+        includeAllStreams: true,
+        streams: mainStreams,
+        ffmpegExperimental,
+        onProgress: setProgress,
+        preserveMovData,
+        movFastStart,
+        preserveMetadataOnMerge: false,
+        chapters: undefined,
+      });
+      if (!created) throw new UserFacingError(i18n.t('Unable to add the video'));
+      const joinedDuration = Number((await readFileFfprobeMeta(outPath)).format.duration);
+      // The joined recording must be as long as its two parts: anything else means the join went wrong.
+      if (!(Math.abs(joinedDuration - (fileDuration + addedDuration)) < 1)) {
+        await unlinkWithRetry(outPath).catch(() => undefined);
+        throw new UserFacingError(i18n.t('Unable to add the video'));
+      }
+
+      // The edits so far, and the added video as one more clip. An untouched recording becomes a clip of its own, so
+      // each video can be trimmed. With "Removed" clips nothing is added: what isn't removed is kept anyway.
+      const clipsSoFar = isUntouchedInitialSegment(cutSegments)
+        ? cutSegments.map((segment) => ({ ...omit(segment, 'initial'), start: 0, end: fileDuration }))
+        : cutSegments;
+      addedIndex = clipsSoFar.length;
+      const addedClip: StateSegment = { segId: nanoid(), start: fileDuration, end: joinedDuration, name: parsePath(addedPath).name, selected: true, segColorIndex: addedIndex };
+      const project = buildLlcProjectData({
+        mediaFilePath: outPath,
+        cutSegments: invertCutSegments ? cutSegments : [...clipsSoFar, addedClip],
+        customTagsByFile: customTagsByFile[filePath] != null ? { [outPath]: customTagsByFile[filePath] } : {},
+        paramsByStreamId: paramsByStreamId.has(filePath) ? new Map([[outPath, paramsByStreamId.get(filePath)!]]) : new Map(),
+        overlayClips,
+        cropShape,
+        sounds,
+      });
+      // Where this recording's edits are kept, so it opens with them.
+      const [savePath] = getProjectSavePaths(outPath, projectFileLocation, customOutDir, getProjectStoreEnv());
+      invariant(savePath != null);
+      await mkdir(dirname(savePath), { recursive: true });
+      await writeLlcProject(savePath, withMediaDuration(encodeLlcProjectFile(project, joinedDuration), joinedDuration));
+    } finally {
+      setProgress(undefined);
+    }
+    await userOpenSingleFile({ path: outPath });
+    // On the added video, so it's seen where it landed.
+    if (!invertCutSegments) {
+      await whenVideoLoaded(outPath);
+      setCurrentSegIndex(addedIndex);
+      seekAbs(fileDuration);
+    }
+  }, [concatFiles, cropShape, customOutDir, customTagsByFile, cutSegments, ffmpegExperimental, fileDuration, fileFormat, filePath, invertCutSegments, mainStreams, movFastStart, overlayClips, paramsByStreamId, preserveMovData, projectFileLocation, seekAbs, setCurrentSegIndex, setProgress, setWorking, showNotification, sounds, userOpenSingleFile, whenVideoLoaded]);
+
   const userOpenFiles = useCallback(
     async (newFilePathsIn?: string[]) => {
       await withErrorHandling(async () => {
@@ -7025,9 +7107,9 @@ function App() {
               fileName: basename(firstNewFilePath),
               openLabel: i18n.t('Open it'),
               extras: [
+                // A video goes after this recording, as one more clip; a sound (a video's too) under it, on its own lane.
+                ...(hasPicture ? [{ key: 'addAfter', label: i18n.t('Add it after'), add: 'after' as const }] : []),
                 ...(hasSound ? [{ key: 'tracksAudio', label: i18n.t('Add its sound'), add: 'audio' as const }] : []),
-                ...(hasPicture ? [{ key: 'tracksVideo', label: i18n.t('Add its picture'), add: 'video' as const }] : []),
-                ...(hasSound && hasPicture ? [{ key: 'tracks', label: i18n.t('Add both'), add: 'both' as const }] : []),
               ],
             });
           } else if (enableAskForFileOpenAction && simpleMode && isFileOpened && newFilePaths.length > 1) {
@@ -7064,6 +7146,10 @@ function App() {
             await addSound(firstNewFilePath);
             return;
           }
+          if (openFileResponse === 'addAfter') {
+            await addVideoAfter(firstNewFilePath);
+            return;
+          }
           if (openFileResponse === 'tracksAudio' || openFileResponse === 'tracksVideo') {
             await addStreamSourceFile(firstNewFilePath, openFileResponse === 'tracksAudio' ? 'audio' : 'video');
             return;
@@ -7092,6 +7178,7 @@ function App() {
     },
     [
       withErrorHandling,
+      addVideoAfter,
       alwaysConcatMultipleFiles,
       workingRef,
       batchLoadPaths,
