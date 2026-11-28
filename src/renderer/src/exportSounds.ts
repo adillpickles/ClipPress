@@ -35,7 +35,7 @@ export default async function putSoundsIntoExports({ files, sounds, recordingQui
   /** Filled as each file is remade: when a later file fails, the ones done before it are still known. */
   sizes?: Map<string, number> | undefined,
 }) {
-  await pMap(files, async ({ path, window, maxBytes }) => {
+  const remade = pMap(files, async ({ path, window, maxBytes }) => {
     signal?.throwIfAborted();
     const meta = await readFileFfprobeMeta(path);
     const audioStreams = meta.streams.filter((stream) => stream.codec_type === 'audio');
@@ -82,5 +82,12 @@ export default async function putSoundsIntoExports({ files, sounds, recordingQui
     }
     // Every file gets its turn and is finished before a failure is reported: none is still being replaced afterwards.
   }, { concurrency: filesAtOnce, stopOnError: false });
+  try {
+    await remade;
+  } catch (err) {
+    // Cancel is Cancel, however many files it stopped; otherwise the first file's own error.
+    signal?.throwIfAborted();
+    throw err instanceof AggregateError && err.errors.length > 0 ? err.errors[0] : err;
+  }
   return sizes;
 }
