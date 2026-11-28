@@ -35,8 +35,8 @@ import { isAllowedAppNavigation, isExternallyOpenableUrl } from './navigation.js
 import { getInstallationDir } from './installation.js';
 import * as ffmpeg from './ffmpeg.js';
 import * as compatPlayer from './compatPlayer.js';
-import { canCopyFiles, copyFilesToClipboard, startFileDrag, warmCopyHelper } from './fileClipboard.js';
-import { cutFilesToClipboard, finishEarlierCuts, setOpenRecording } from './cutFiles.js';
+import { canCopyFiles, startFileDrag, warmCopyHelper } from './fileClipboard.js';
+import { copyFilesKeepingThem, cutFilesToClipboard, finishEarlierCuts, setOpenRecording } from './cutFiles.js';
 import { forgetEncoderCheck, getGpuAdapterVendors, readSavedEncoderCheck, saveEncoderCheck } from './encoderCheck.js';
 import { downloadMediaUrl } from './ffmpeg.js';
 import type UpdateController from './updateController.js';
@@ -824,7 +824,8 @@ const remoteApi = {
   setProgressBar,
   sendOsNotification,
   canCopyFiles: () => canCopyFiles,
-  copyFilesToClipboard,
+  // A file copied again after it was cut is kept.
+  copyFilesToClipboard: copyFilesKeepingThem,
   cutFilesToClipboard,
   setOpenRecording,
   // Text on the clipboard: the page can't reach it itself since Electron 44.

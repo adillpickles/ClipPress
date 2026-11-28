@@ -1,5 +1,5 @@
-import { readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { app, clipboard, shell } from 'electron';
 
@@ -11,15 +11,20 @@ import { copyFilesToClipboard } from './fileClipboard.js';
 // and goes to the Recycle Bin once no paste can still want it: the clipboard holds something else (and a minute has
 // passed, for an upload still reading it), or ClipPress starts again. Only ever the Recycle Bin, never a delete.
 
-interface FileIdentity { path: string, size: number, mtimeMs: number }
+// The id is the file's own number on its disk: an export keeps its recording's date, so a file written again under
+// the same name can match in size and date, and only this tells them apart.
+interface FileIdentity { path: string, size: number, mtimeMs: number, id?: string | undefined }
 
 interface Cut {
-  paths: string[],
+  /** The exports as they were when cut: a file that has changed since (exported again under that name) isn't it. */
+  files: FileIdentity[],
   /** The recording it was exported from, with "Cut the original too": recycled with it, if it hasn't changed. */
   original?: FileIdentity | undefined,
   at: number,
-  /** What the clipboard held right after the copy. */
-  clipboard: string,
+  /** What the clipboard held right after the copy; undefined when it couldn't be read (then only a restart ends it). */
+  clipboard?: string | undefined,
+  /** Cut before this start of ClipPress: whatever it was pasted into has had it. */
+  earlier?: boolean | undefined,
 }
 
 const graceMs = 60_000;
@@ -27,7 +32,7 @@ const checkEveryMs = 5000;
 
 let cuts: Cut[] = [];
 let timer: NodeJS.Timeout | undefined;
-/** The recording open in the editor: never recycled from under it (Windows lets an open file be moved). */
+/** The file open in the editor: never recycled from under it (Windows lets an open file be moved). */
 let openRecording: string | undefined;
 
 export function setOpenRecording(path: string | undefined) {
@@ -38,10 +43,21 @@ const samePath = (a: string, b: string | undefined) => b != null && (process.pla
 
 const storePath = () => join(app.getPath('userData'), 'cut-files.json');
 
-/** Enough of what's on the clipboard to tell that something else was copied since: its kinds, files and text. */
+// One thing at a time: a cut made while a check is recycling must not be lost, nor two writes of the list overlap.
+let queue: Promise<unknown> = Promise.resolve();
+function inTurn<T>(job: () => Promise<T>) {
+  const run = queue.then(job, job);
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * Enough of what's on the clipboard to tell that something else was copied since: its kinds, files and text.
+ * Undefined when it can't be read: then nothing is known, and nothing may be recycled on its word.
+ */
 async function clipboardFingerprint() {
-  const parts: string[] = [];
   try {
+    const parts: string[] = [];
     for (const item of (await clipboard.read?.()) ?? []) {
       parts.push(item.types.join(','));
       if (item.types.includes('text/uri-list')) {
@@ -51,81 +67,109 @@ async function clipboardFingerprint() {
         parts.push(typeof files === 'string' ? files : await files.text());
       }
     }
-  } catch {
-    // What can't be read doesn't tell anything apart.
-  }
-  try {
     parts.push(await clipboard.readText());
-  } catch {
-    // Nor can text that can't be read.
+    return JSON.stringify(parts);
+  } catch (err) {
+    logger.warn('Could not read the clipboard', err);
+    return undefined;
   }
-  return JSON.stringify(parts);
+}
+
+/** Whether what's on the clipboard names this file (where the clipboard shows its files at all). */
+function clipboardNames(fingerprint: string, path: string) {
+  const name = basename(path).toLowerCase();
+  const held = fingerprint.toLowerCase();
+  return held.includes(name) || held.includes(encodeURIComponent(name).toLowerCase()) || held.includes(encodeURI(name).toLowerCase());
 }
 
 async function persist() {
   try {
-    await writeFile(storePath(), JSON.stringify(cuts));
+    // Written beside it, then swapped in: a write cut short never leaves half a list.
+    const tmp = `${storePath()}.tmp`;
+    await writeFile(tmp, JSON.stringify(cuts));
+    await rename(tmp, storePath());
   } catch (err) {
     logger.warn('Could not remember the cut files', err);
   }
 }
 
-async function identify(path: string) {
+async function identify(path: string): Promise<FileIdentity | undefined> {
   try {
-    const info = await stat(path);
-    return { path, size: info.size, mtimeMs: info.mtimeMs };
+    const info = await stat(path, { bigint: true });
+    return { path, size: Number(info.size), mtimeMs: Number(info.mtimeMs), id: info.ino > 0n ? String(info.ino) : undefined };
   } catch {
     return undefined;
   }
 }
 
-/** The files of a cut that are still there and couldn't be recycled yet (still open somewhere): tried again later. */
-async function recycle(cut: Cut) {
-  const left: string[] = [];
-  for (const path of cut.paths) {
-    // Gone already (moved or deleted by the user): nothing to do.
-    // eslint-disable-next-line no-await-in-loop
-    if ((await identify(path)) != null) {
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        await shell.trashItem(path);
-        logger.info('Moved a cut export to the Recycle Bin', path);
-      } catch (err) {
-        logger.warn('Could not move a cut export to the Recycle Bin yet', path, err);
-        left.push(path);
-      }
+const isSameFile = (now: FileIdentity | undefined, then: FileIdentity) => now != null && now.size === then.size && Math.abs(now.mtimeMs - then.mtimeMs) < 1
+  && (now.id == null || then.id == null || now.id === then.id);
+
+const isIdentity = (v: unknown): v is FileIdentity => v != null && typeof v === 'object'
+  && typeof (v as FileIdentity).path === 'string' && typeof (v as FileIdentity).size === 'number' && typeof (v as FileIdentity).mtimeMs === 'number'
+  && ((v as FileIdentity).id == null || typeof (v as FileIdentity).id === 'string');
+
+/** Last time's cuts, read once, before any new one is taken (a new one must not be mistaken for an old one). */
+let loaded: Promise<void> | undefined;
+function load() {
+  loaded ??= (async () => {
+    try {
+      const stored: unknown = JSON.parse(await readFile(storePath(), 'utf8'));
+      if (!Array.isArray(stored)) return;
+      const earlier = stored.flatMap((cut: Partial<Cut> | null): Cut[] => {
+        // Anything that doesn't read as a cut (a damaged list) is left alone: its files simply stay.
+        if (cut == null || !Array.isArray(cut.files) || !cut.files.every((file) => isIdentity(file)) || typeof cut.at !== 'number') return [];
+        return [{ files: cut.files, original: isIdentity(cut.original) ? cut.original : undefined, at: cut.at, earlier: true }];
+      });
+      cuts = [...earlier, ...cuts];
+    } catch {
+      // None.
     }
-  }
-  let { original } = cut;
-  if (original != null) {
-    const now = await identify(original.path);
-    // A recording that changed (or is gone) is never touched; one open in the editor waits until it's closed.
-    if (now == null || now.size !== original.size || Math.abs(now.mtimeMs - original.mtimeMs) >= 1) {
-      original = undefined;
-    } else if (!samePath(original.path, openRecording)) {
-      const { path } = original;
-      try {
-        await shell.trashItem(path);
-        logger.info('Moved the original of a cut export to the Recycle Bin', path);
-        original = undefined;
-      } catch (err) {
-        // Most likely still open in the editor: tried again later.
-        logger.warn('Could not move the original to the Recycle Bin yet', path, err);
-      }
-    }
-  }
-  return { ...cut, paths: left, original };
+  })();
+  return loaded;
 }
 
-async function check({ all = false } = {}) {
+/** Sends a file to the Recycle Bin and returns nothing, or returns it when it has to wait (open somewhere). */
+async function recycleFile(file: FileIdentity, what: string) {
+  // A file that is gone, or has changed since the cut (exported again under its name), is never touched.
+  if (!isSameFile(await identify(file.path), file)) return undefined;
+  // One open in the editor waits until it's closed.
+  if (samePath(file.path, openRecording)) return file;
+  try {
+    await shell.trashItem(file.path);
+    logger.info(`Moved ${what} to the Recycle Bin`, file.path);
+    return undefined;
+  } catch (err) {
+    logger.warn(`Could not move ${what} to the Recycle Bin yet`, file.path, err);
+    return file;
+  }
+}
+
+/** Recycles what can go of a cut, and returns what's left of it to try again later. */
+async function recycle(cut: Cut): Promise<Cut> {
+  const files: FileIdentity[] = [];
+  for (const file of cut.files) {
+    // eslint-disable-next-line no-await-in-loop
+    const waiting = await recycleFile(file, 'a cut export');
+    if (waiting != null) files.push(waiting);
+  }
+  const original = cut.original != null ? await recycleFile(cut.original, 'the original of a cut export') : undefined;
+  return { ...cut, files, original };
+}
+
+async function check() {
   const fingerprint = await clipboardFingerprint();
   const now = Date.now();
   const next: Cut[] = [];
   for (const cut of cuts) {
-    const due = all || (fingerprint !== cut.clipboard && now - cut.at >= graceMs);
+    // Due once the clipboard is known to hold something else (and none of these files), a minute after the cut.
+    const due = cut.earlier || (
+      fingerprint != null && cut.clipboard != null && fingerprint !== cut.clipboard && now - cut.at >= graceMs
+      && !cut.files.some((file) => clipboardNames(fingerprint, file.path))
+    );
     // eslint-disable-next-line no-await-in-loop
     const after = due ? await recycle(cut) : cut;
-    if (after.paths.length > 0 || after.original != null) next.push(after);
+    if (after.files.length > 0 || after.original != null) next.push(after);
   }
   const changed = next.length !== cuts.length || next.some((cut, i) => cut !== cuts[i]);
   cuts = next;
@@ -139,29 +183,53 @@ async function check({ all = false } = {}) {
 function watch() {
   if (timer != null) return;
   timer = setInterval(() => {
-    check().catch((err) => logger.warn('Checking the cut files failed', err));
+    inTurn(check).catch((err) => logger.warn('Checking the cut files failed', err));
   }, checkEveryMs);
   timer.unref();
+}
+
+/** These files are wanted again (copied, or cut anew): an earlier cut no longer sends them to the Recycle Bin. */
+function forget(paths: string[]) {
+  const next = cuts.flatMap((cut) => {
+    const files = cut.files.filter((file) => !paths.some((path) => samePath(path, file.path)));
+    if (files.length === cut.files.length) return [cut];
+    // The original only ever goes together with its export.
+    return files.length > 0 ? [{ ...cut, files }] : [];
+  });
+  const changed = next.length !== cuts.length || next.some((cut, i) => cut !== cuts[i]);
+  cuts = next;
+  return changed;
+}
+
+/** A plain copy. A file that was cut before and is copied again is kept after all. */
+export async function copyFilesKeepingThem(paths: string[]) {
+  await copyFilesToClipboard(paths);
+  await inTurn(async () => {
+    await load();
+    if (forget(paths)) await persist();
+  });
 }
 
 /** Ctrl+X on the Exported card: copies the files, and recycles them (and the original, if given) once it's safe. */
 export async function cutFilesToClipboard(paths: string[], originalPath?: string) {
   await copyFilesToClipboard(paths);
-  const original = originalPath != null ? await identify(originalPath) : undefined;
-  cuts = [...cuts, { paths, original, at: Date.now(), clipboard: await clipboardFingerprint() }];
-  await persist();
-  watch();
+  await inTurn(async () => {
+    await load();
+    forget(paths);
+    const files = (await Promise.all(paths.map((path) => identify(path)))).filter((file) => file != null);
+    const original = originalPath != null ? await identify(originalPath) : undefined;
+    cuts = [...cuts, { files, original, at: Date.now(), clipboard: await clipboardFingerprint() }];
+    await persist();
+    watch();
+  });
 }
 
 /** At the start: cuts from last time are done with (whatever was pasted has been sent). */
 export async function finishEarlierCuts() {
-  try {
-    const stored = JSON.parse(await readFile(storePath(), 'utf8')) as Cut[];
-    if (!Array.isArray(stored) || stored.length === 0) return;
-    cuts = [...stored, ...cuts];
-  } catch {
-    return; // None.
-  }
-  await check({ all: true });
-  if (cuts.length > 0) watch();
+  await inTurn(async () => {
+    await load();
+    if (cuts.length === 0) return;
+    await check();
+    if (cuts.length > 0) watch();
+  });
 }
