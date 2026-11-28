@@ -823,26 +823,34 @@ function Timeline({
     let scrubbing = false;
     // The whole drag is one undo step, not one per mouse move.
     const undo = { coalesceKey: `trim:${edge}:${Date.now()}`, wholeGesture: true };
-    // A clip shown out of order sits at a seam, not at its own place: its edge moves with the pointer from where it was
-    // pressed (the lanes' scale then), and doesn't lock onto other clips.
-    const movedPiece = timelineMap.pieces.find((piece) => piece.segId === currentCutSeg.segId);
+    // The pointer along the lanes, in the scale they had at the press: it's held until the edge is let go
+    // (trimScaleDuration), while the lanes themselves grow or shrink with a moved or speed-changed clip.
     const laneElement = timelineWrapperRef.current;
+    const laneX = (event: { pageX: number }) => (laneElement == null ? 0 : event.pageX - (laneElement.getBoundingClientRect().left + document.body.scrollLeft));
+    const displayPerPx = laneDuration / Math.max(1, laneElement?.offsetWidth ?? 1);
+    const pressX = laneX(e);
     const pressEdge = edge === 'start' ? currentCutSeg.start : (currentCutSeg.end ?? currentCutSeg.start);
-    const pressPageX = e.pageX;
-    const sourcePerPx = movedPiece != null && laneElement != null ? laneDuration / Math.max(1, laneElement.offsetWidth) / movedPiece.scale : undefined;
+    // A clip shown out of order sits at a seam, not at its own place, and a speed-changed clip changes the timeline's
+    // length as it's trimmed: their edge moves with the pointer from where it was pressed, at the pace that edge has on
+    // the timeline (a moved clip's and a speed-changed clip's end at the clip's speed; a speed-changed clip's start as
+    // the recording before it). Any other clip leaves the timeline as it is, and its edge is where the pointer is.
+    const movedPiece = timelineMap.pieces.find((piece) => piece.segId === currentCutSeg.segId);
+    const speed = getSegmentSpeed(currentCutSeg);
+    const edgeScale = movedPiece?.scale ?? (speed !== 1 ? (edge === 'end' ? 1 / speed : 1) : undefined);
+    const timeAt = (x: number) => (edgeScale != null ? pressEdge + (((x - pressX) * displayPerPx) / edgeScale) : timelineMap.toSource(x * displayPerPx));
+    // Where the pointer is when the edge is at a time, in the same scale.
+    const pxAt = (at: number) => (edgeScale != null ? pressX + (((at - pressEdge) * edgeScale) / displayPerPx) : timelineMap.toDisplay(at) / displayPerPx);
     // Near another clip's edge the dragged edge locks onto it, so the two sit back to back (no overlap, no sliver).
     let snappedTo: number | undefined;
-    const snap = (e2: MouseEvent, time: number) => {
-      const lane = timelineWrapperRef.current;
+    const snap = (x: number, time: number) => {
       const clips = cutSegmentsRef.current;
-      const snapped = lane == null ? undefined : snapDraggedEdge({
-        pointerPx: e2.pageX - (lane.getBoundingClientRect().left + document.body.scrollLeft),
+      const snapped = snapDraggedEdge({
+        pointerPx: x,
         edge,
         clips,
         currentIndex: clips.findIndex((clip) => clip.segId === currentCutSeg.segId),
-        // The layout the drag turns the pointer into a time with (getMouseTimelinePos, from the same render): a
-        // speed-changed clip being trimmed rescales the lanes as it goes, and pointer and edges must be measured alike.
-        toPx: (at) => (toLanePercent(at) / 100) * lane.offsetWidth,
+        // Pointer and edges measured alike: in the scale the drag turns the pointer into a time with.
+        toPx: pxAt,
       });
       if (snapped != null && snapped !== snappedTo) onEdgeSnap?.(snapped);
       snappedTo = snapped;
@@ -854,7 +862,9 @@ function Timeline({
         scrubbing = true;
         onScrubbingChange(true);
       }
-      const time = sourcePerPx != null ? pressEdge + ((e2.pageX - pressPageX) * sourcePerPx) : snap(e2, getMouseTimelinePos(e2));
+      const x = laneX(e2);
+      // A clip shown out of order doesn't lock onto other clips.
+      const time = movedPiece != null ? timeAt(x) : snap(x, timeAt(x));
       seekAbs(time);
       try {
         setCutTime(edge, time, undo);
@@ -879,7 +889,7 @@ function Timeline({
     // The window losing focus mid-drag (Alt+Tab) may never see the mouse let go: the drag ends there.
     window.addEventListener('blur', onMouseUp, { once: true });
     window.addEventListener('mousemove', onMouseMove);
-  }, [getMouseTimelinePos, laneDuration, onEdgeSnap, onScrubbingChange, seekAbs, setCutTime, timelineMap, toLanePercent]);
+  }, [laneDuration, onEdgeSnap, onScrubbingChange, seekAbs, setCutTime, timelineMap]);
 
   const onOverlayMouseDown = useCallback((overlayClip: OverlayClip, mode: 'start' | 'end' | 'move') => (e: ReactMouseEvent<HTMLElement>) => {
     if (e.nativeEvent.buttons !== 1) return;
