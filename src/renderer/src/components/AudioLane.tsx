@@ -142,7 +142,7 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
               e.stopPropagation();
               onClipContextMenu(index, { x: e.clientX, y: e.clientY });
             }}
-            title={onClipContextMenu != null ? (quiet != null ? t("Drag across to mute a part. Right-click for this clip's volume") : t("Right-click to change this clip's volume")) : undefined}
+            title={onClipContextMenu != null ? (quiet != null ? t('Drag to mute a part, right-click for volume') : t("Right-click to change this clip's volume")) : undefined}
           >
             {volumeChanged && (
               <button
