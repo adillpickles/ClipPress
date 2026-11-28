@@ -69,9 +69,11 @@ export default function SegmentCropPreview({ children, frameContent, videoWidth,
   const shapeMenuOpen = shapeMenuWanted && editing;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const keysBlockedRef = useRef(keysBlocked);
+  const shapeMenuOpenRef = useRef(shapeMenuOpen);
   useEffect(() => {
     keysBlockedRef.current = keysBlocked;
-  }, [keysBlocked]);
+    shapeMenuOpenRef.current = shapeMenuOpen;
+  }, [keysBlocked, shapeMenuOpen]);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [draft, setDraft] = useState<SegmentCrop>();
@@ -175,7 +177,9 @@ export default function SegmentCropPreview({ children, frameContent, videoWidth,
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        if (interactionRef.current != null || draftRef.current != null) cancel();
+        // The shape menu first: Escape closes what's on top, and the bar stays.
+        if (shapeMenuOpenRef.current) setShapeMenuOpen(false);
+        else if (interactionRef.current != null || draftRef.current != null) cancel();
         else onDone();
       } else if (event.key === 'Enter' && interactionRef.current == null) {
         event.preventDefault();

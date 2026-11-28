@@ -210,8 +210,9 @@ function TextOverlayEditor({
       const { target } = event;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable)) return;
       if (target instanceof Element && target !== document.body && target !== document.documentElement && wrapperRef.current?.contains(target) !== true) return;
-      // The style bar's buttons keep their own Enter.
+      // The style bar's buttons keep their own Enter, and an open menu of it its Escape (the text stays selected).
       if (target instanceof Element && target.closest('[data-text-style-bar]') != null) return;
+      if (event.key === 'Escape' && document.querySelector('[data-text-style-bar] [aria-expanded="true"]') != null) return;
       event.preventDefault();
       event.stopPropagation();
       if (event.key === 'Enter') startTyping(overlayId);
