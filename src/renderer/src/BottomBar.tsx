@@ -863,7 +863,7 @@ function BottomBar({
               size="sm"
               className={simpleMode ? styles['iconButton'] : undefined}
               onClick={onAddTextOverlay}
-              title={t('Add a caption at the current time')}
+              title={simpleMode ? t('Add text') : t('Add a caption at the current time')}
               aria-label={t('Add Text')}
               data-tip-keys={shortcutKeys('addTextOverlay')}
             >

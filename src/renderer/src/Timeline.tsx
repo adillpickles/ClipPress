@@ -372,6 +372,8 @@ function Timeline({
   const [retimeDrag, setRetimeDrag] = useState<{ segId: string, speed: number, scaleDuration: number }>();
   // A clip edge being dragged follows the cursor exactly, rather than springing after it.
   const [segmentDragging, setSegmentDragging] = useState(false);
+  // The timeline's length when an edge drag began: its scale holds until the edge is let go (see scaleDuration).
+  const [trimScaleDuration, setTrimScaleDuration] = useState<number>();
 
   // The text being dragged, and the text lane's rows when the drag began: the other texts keep theirs meanwhile.
   const [textDrag, setTextDrag] = useState<{ overlayId: string, rows: ReadonlyMap<string, TextLaneRow> }>();
@@ -398,8 +400,9 @@ function Timeline({
   );
 
   // While retiming, the pixel scale stays fixed so the edge tracks the cursor: lanes grow or
-  // shrink and scroll (with room to keep dragging) instead of the whole timeline refitting.
-  const scaleDuration = retimeDrag?.scaleDuration ?? timelineMap.displayDuration;
+  // shrink and scroll (with room to keep dragging) instead of the whole timeline refitting. The same while an edge is
+  // trimmed: a moved or speed-changed clip changes the timeline's length as it's trimmed.
+  const scaleDuration = retimeDrag?.scaleDuration ?? trimScaleDuration ?? timelineMap.displayDuration;
   const [scrollerWidth, setScrollerWidth] = useState(0);
   const laneZoom = scrollerWidth > 0 ? Math.min(zoom, maxLanePx / scrollerWidth) : zoom;
   const laneDuration = timelineMap.displayDuration + (retimeDrag != null ? (scaleDuration / laneZoom) * retimeTrailingSpace : 0);
@@ -814,6 +817,7 @@ function Timeline({
     seekAbs(edge === 'start' ? currentCutSeg.start : (currentCutSeg.end ?? currentCutSeg.start));
     resizingSegmentRef.current = { operation: edge };
     setSegmentDragging(true);
+    setTrimScaleDuration(timelineMap.displayDuration);
     const releaseCursor = holdDragCursor('ew-resize');
     mouseDownRef.current = e.target;
     let scrubbing = false;
@@ -863,6 +867,7 @@ function Timeline({
       mouseDownRef.current = undefined;
       resizingSegmentRef.current = undefined;
       setSegmentDragging(false);
+      setTrimScaleDuration(undefined);
       releaseCursor();
       window.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('blur', onMouseUp);
@@ -1025,7 +1030,7 @@ function Timeline({
       at: { x: event.clientX, y: event.clientY },
       items: [{
         // In simple mode a "clip" is a part of the recording; the lane just says "Text".
-        label: simpleMode ? t('Delete text') : t('Delete text clip'),
+        label: overlayClip.type === 'magnify' ? t('Remove Magnify') : (simpleMode ? t('Delete text') : t('Delete text clip')),
         click: () => onDeleteOverlayClip(overlayClip.overlayId),
       }],
     });
@@ -1071,6 +1076,12 @@ function Timeline({
   // See https://github.com/mifi/lossless-cut/issues/259
   const areKeyframesTooClose = keyFramesInZoomWindow.length > zoom * 200;
   const pxToTime = useCallback((px: number) => timelineMap.toSource((px / Math.max(lanePx, 1)) * laneDuration), [laneDuration, lanePx, timelineMap]);
+  // For the sound under the clips: which clips are shown out of order, and the one at a place on the lanes.
+  const movedClips = useMemo(() => {
+    const ids = new Set(timelineMap.pieces.flatMap((piece) => (piece.segId != null ? [piece.segId] : [])));
+    if (ids.size === 0) return undefined;
+    return { ids, atPx: (px: number) => timelineMap.movedSegmentAt((px / Math.max(lanePx, 1)) * laneDuration) };
+  }, [laneDuration, lanePx, timelineMap]);
   // The visible stretch of the lane, in source time. Retimed clips stretch or squeeze the lane, so
   // this is mapped from lane time rather than taken as a fixed share of the file.
   const visibleEnd = lanePx > 0
@@ -1201,7 +1212,7 @@ function Timeline({
                   const laneRow = textLaneRows.get(overlayClip.overlayId);
                   // Sharing its time with other texts: one row of the lane rather than all of it.
                   const stacked = laneRow != null && laneRow.rows > 1 ? getStackedTextGeometry(laneRow, textHeight) : undefined;
-                  const deleteLabel = simpleMode ? t('Delete text') : t('Delete text clip');
+                  const deleteLabel = overlayClip.type === 'magnify' ? t('Remove Magnify') : (simpleMode ? t('Delete text') : t('Delete text clip'));
 
                   return (
                     <div
@@ -1367,6 +1378,7 @@ function Timeline({
                 toLanePercent={toLanePercent}
                 getSegmentLanePercent={getSegmentLanePercent}
                 pxToTime={pxToTime}
+                movedClips={movedClips}
                 lanePx={lanePx}
                 visibleStartPx={visibleStartPx}
                 viewportPx={scrollerWidth}

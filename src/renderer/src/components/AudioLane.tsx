@@ -16,7 +16,7 @@ import styles from './AudioLane.module.css';
  * The track volume scales the whole waveform, and a clip's own volume its stretch on top (as they play); a clip's
  * volume also shows as a small badge. Right-click a clip to change it.
  */
-function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTicked, invertCutSegments, toLanePercent, getSegmentLanePercent, pxToTime, lanePx, visibleStartPx, viewportPx, onClipContextMenu, onClipClick, quiet, pendingQuiet, onEditQuiet }: {
+function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTicked, invertCutSegments, toLanePercent, getSegmentLanePercent, pxToTime, movedClips, lanePx, visibleStartPx, viewportPx, onClipContextMenu, onClipClick, quiet, pendingQuiet, onEditQuiet }: {
   peaks: AudioPeaks | undefined,
   /** The volume of the drawn track, under every clip's. */
   trackGainDb: number | undefined,
@@ -31,6 +31,8 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
   /** A clip's own placing, when some clips are shown out of the recording's order. */
   getSegmentLanePercent?: ((segId: string) => (time: number) => number) | undefined,
   pxToTime: (px: number) => number,
+  /** Clips shown out of the recording's order: which they are, and the one drawn at a place on the lane (if any). */
+  movedClips?: { ids: ReadonlySet<string>, atPx: (px: number) => string | undefined } | undefined,
   lanePx: number,
   visibleStartPx: number,
   viewportPx: number,
@@ -77,15 +79,21 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
     // The untouched whole-file placeholder isn't a clip: with "Removed" it removes nothing (the export keeps all).
     const clips = segments.filter((seg) => seg.end != null && !(invertCutSegments && seg.initial));
     const exported = clips.filter((seg) => noneTicked || seg.selected);
+    // A moved clip's sound is under it where it was put; the place it came from is cut, like its picture above.
+    const clipAt = <T extends { segId: string, start: number, end?: number | undefined }>(list: readonly T[], px: number, time: number) => {
+      const movedId = movedClips?.atPx(px);
+      if (movedId != null) return list.find((seg) => seg.segId === movedId);
+      return list.find((seg) => movedClips?.ids.has(seg.segId) !== true && time >= seg.start && time < seg.end!);
+    };
     const isKept = invertCutSegments
-      ? (time: number) => !clips.some((seg) => time >= seg.start && time < seg.end!)
-      : (time: number) => exported.some((seg) => time >= seg.start && time < seg.end!);
+      ? (_px: number, time: number) => !clips.some((seg) => time >= seg.start && time < seg.end!)
+      : (px: number, time: number) => clipAt(exported, px, time) != null;
     // The selected clip wins where clips overlap, as in the preview.
     const active = segments[activeIndex];
     const ordered = active != null ? [active, ...segments.filter((seg) => seg !== active)] : segments;
-    const louder = invertCutSegments ? [] : ordered.flatMap((seg) => (seg.end != null ? [{ start: seg.start, end: seg.end, factor: getPreviewGainFactor(combineAudioGain(undefined, seg)) }] : []));
+    const louder = invertCutSegments ? [] : ordered.flatMap((seg) => (seg.end != null ? [{ segId: seg.segId, start: seg.start, end: seg.end, factor: getPreviewGainFactor(combineAudioGain(undefined, seg)) }] : []));
     const trackFactor = getPreviewGainFactor(trackGainDb);
-    const volumeAt = (time: number) => trackFactor * (louder.find((clip) => time >= clip.start && time < clip.end)?.factor ?? 1) * getQuietFactorAt(quiet, time);
+    const volumeAt = (px: number, time: number) => trackFactor * (clipAt(louder, px, time)?.factor ?? 1) * getQuietFactorAt(quiet, time);
 
     const mid = innerHeight / 2;
     // One path per colour, filled once each.
@@ -97,9 +105,9 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
       const from = pxToTime(px);
       const to = pxToTime(px + 1);
       const middle = (from + to) / 2;
-      const peak = Math.min(1, peakBetween(peaks, from, to) * volumeAt(middle));
+      const peak = Math.min(1, peakBetween(peaks, from, to) * volumeAt(px, middle));
       const h = Math.max(1, peak * (innerHeight - 2));
-      (isKept(middle) ? keptBars : cutBars).rect(x, mid - h / 2, 1, h);
+      (isKept(px, middle) ? keptBars : cutBars).rect(x, mid - h / 2, 1, h);
     }
     ctx.fillStyle = kept;
     ctx.globalAlpha = 0.95;
@@ -108,7 +116,7 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
     ctx.globalAlpha = 0.4;
     ctx.fill(cutBars);
     ctx.globalAlpha = 1;
-  }, [activeIndex, canvasLeft, canvasWidth, height, invertCutSegments, lanePx, noneTicked, peaks, pxToTime, quiet, segments, trackGainDb, viewportPx]);
+  }, [activeIndex, canvasLeft, canvasWidth, height, invertCutSegments, lanePx, movedClips, noneTicked, peaks, pxToTime, quiet, segments, trackGainDb, viewportPx]);
 
   return (
     <div className={styles['lane']} style={{ height }} data-audio-lane>
@@ -134,7 +142,7 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
               e.stopPropagation();
               onClipContextMenu(index, { x: e.clientX, y: e.clientY });
             }}
-            title={onClipContextMenu != null ? t("Right-click to change this clip's volume") : undefined}
+            title={onClipContextMenu != null ? (quiet != null ? t("Drag across to mute a part. Right-click for this clip's volume") : t("Right-click to change this clip's volume")) : undefined}
           >
             {volumeChanged && (
               <button
