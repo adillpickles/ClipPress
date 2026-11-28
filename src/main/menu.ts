@@ -249,6 +249,13 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
             mainWindow.webContents.send('html5ify');
           },
         },
+        // The simple editor has no Tools menu: its one tool for everyone lives here.
+        ...(simpleMode ? [{
+          label: esc(t('Join files…')),
+          click() {
+            mainWindow.webContents.send('concatBatch');
+          },
+        }] satisfies MenuItemConstructorOptions[] : []),
         // A repair that writes a full copy of the recording at once: with the other repair tools, in advanced mode.
         ...(simpleMode ? [] : [{
           label: esc(t('Fix incorrect duration')),
@@ -445,17 +452,18 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
     // https://github.com/mifi/lossless-cut/discussions/2409
     ...(process.platform === 'darwin' ? [{ role: 'windowMenu' as const, label: esc(t('Window')) }] : []),
 
-    {
+    // Advanced mode's tools (timecodes, scene detection, keyframes). In the simple editor Join files… is in File, and
+    // the two items for looking under the hood are in Help, beside the log file.
+    ...(simpleMode ? [] : [{
       label: esc(t('Tools')),
       submenu: [
         {
-          label: simpleMode ? esc(t('Join files…')) : esc(t('Merge/concatenate files')),
+          label: esc(t('Merge/concatenate files')),
           click() {
             mainWindow.webContents.send('concatBatch');
           },
         },
-        // Timecodes, scene detection and keyframes are advanced mode's tools.
-        ...(simpleMode ? [] : [{
+        {
           label: esc(t('Set custom start offset/timecode')),
           click() {
             mainWindow.webContents.send('setStartTimeOffset');
@@ -490,7 +498,7 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
           click() {
             mainWindow.webContents.send('createSegmentsFromKeyframes');
           },
-        }] satisfies MenuItemConstructorOptions[]),
+        },
         { type: 'separator' },
         {
           id: 'toggleLastCommands',
@@ -500,7 +508,7 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
         { type: 'separator' },
         { role: 'toggleDevTools', label: esc(t('Toggle Developer Tools')) },
       ],
-    },
+    }] satisfies MenuItemConstructorOptions[]),
     {
       role: 'help',
       label: esc(t('Help')),
@@ -547,6 +555,14 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
           label: esc(t('Log file')),
           click() { electron.shell.openPath(logFilePath); },
         },
+        ...(simpleMode ? [
+          {
+            id: 'toggleLastCommands',
+            label: esc(t('Last ffmpeg commands')),
+            click() { mainWindow.webContents.send('toggleLastCommands'); },
+          },
+          { role: 'toggleDevTools' as const, label: esc(t('Toggle Developer Tools')) },
+        ] satisfies MenuItemConstructorOptions[] : []),
         { type: 'separator' },
         {
           label: esc(t('Licenses')),
