@@ -31,9 +31,8 @@ function setup({ onGpu = () => true, fail }: {
 
 const run = (count: number, test: ReturnType<typeof setup>, signal = new AbortController().signal) => {
   const results: (Made | undefined)[] = [];
-  let stopped = 0;
-  const done = makeClipsAFewAtATime({ count, atOnce: 3, signal, makeClip: test.makeClip, isProof: (made) => made.onGpu, stopRunning: () => { stopped += 1; }, results });
-  return { results, done, getStopped: () => stopped };
+  const done = makeClipsAFewAtATime({ count, atOnce: 3, signal, makeClip: test.makeClip, isProof: (made) => made.onGpu, results });
+  return { results, done };
 };
 
 describe('makeClipsAFewAtATime', () => {
@@ -78,16 +77,13 @@ describe('makeClipsAFewAtATime', () => {
     expect(results.map((made) => made?.index)).toEqual([0, 1, 2, 3]);
     expect(test.calls.filter((call) => call.index === 2)).toEqual([{ index: 2, sideBySide: true }, { index: 2, sideBySide: false }]);
     expect(test.calls.at(-1)).toEqual({ index: 2, sideBySide: false });
-    // Nothing was stopped for it.
-    expect((await (async () => { const again = run(4, setup({ fail: (index, sideBySide) => (index === 1 && sideBySide ? new SideBySideEncodeFailedError(new Error('busy')) : undefined) })); await again.done; return again.getStopped(); })())).toBe(0);
   });
 
-  it('stops the others on a real failure, throws it once they have stopped, and keeps what was made', async () => {
+  it('starts nothing more after a real failure, throws it once the others have ended, and keeps what was made', async () => {
     const boom = new Error('cannot be made that small');
     const test = setup({ fail: (index) => (index === 2 ? boom : undefined) });
-    const { results, done, getStopped } = run(6, test);
+    const { results, done } = run(6, test);
     await expect(done).rejects.toBe(boom);
-    expect(getStopped()).toBe(1);
     expect(results[0]?.index).toBe(0);
     // Nothing was started after the failure, and nothing is left running.
     expect(test.calls.some((call) => call.index === 5)).toBe(false);

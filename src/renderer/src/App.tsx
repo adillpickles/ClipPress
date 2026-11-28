@@ -126,7 +126,6 @@ import {
   mapRecommendedDefaultFormat,
   getFfCommandLine,
   readKeyframesAroundTime,
-  abortFfmpegs,
 } from './ffmpeg';
 import { addDamagedStretch, createRecoveryBudget, getResumeTimes, reloadAt } from './damageRecovery';
 import {
@@ -4652,8 +4651,6 @@ function App() {
               signal: exportAbort.signal,
               makeClip: exportClip,
               isProof: wasEncodedOnGpu,
-              // As Cancel does: the FFmpegs running are this export's.
-              stopRunning: abortFfmpegs,
               results: clipResults,
             });
           } finally {
@@ -6923,7 +6920,17 @@ function App() {
     // A name nothing has: neither a file, nor edits kept for a recording of that name (left from one since deleted, or
     // another's in a shared folder), which writing this one's edits would replace.
     const getSavePaths = (mediaPath: string) => getProjectSavePaths(mediaPath, projectFileLocation, customOutDir, getProjectStoreEnv());
-    const isTaken = async (mediaPath: string) => (await Promise.all([mediaPath, ...getSavePaths(mediaPath)].map((path) => mainApi.pathExists(path)))).some(Boolean);
+    // Only "there's nothing there" counts as free: a place that can't be looked at right now stops the adding.
+    const isThere = async (path: string) => {
+      try {
+        await lstat(path);
+        return true;
+      } catch (err) {
+        if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return false;
+        throw err;
+      }
+    };
+    const isTaken = async (mediaPath: string) => (await Promise.all([mediaPath, ...getSavePaths(mediaPath)].map((path) => isThere(path)))).some(Boolean);
     let outPath = pathJoin(dir, `${joinedName}${ext}`);
     // eslint-disable-next-line no-await-in-loop
     for (let n = 2; await isTaken(outPath); n += 1) outPath = pathJoin(dir, `${joinedName} (${n})${ext}`);
@@ -6983,6 +6990,8 @@ function App() {
     await userOpenSingleFile({ path: outPath });
     // On the added video, so it's seen where it landed.
     await whenVideoLoaded(outPath);
+    // Another recording was opened meanwhile: this one's choices and place are nothing to it.
+    if (filePathNowRef.current !== outPath) return;
     if (keptTracks != null) setCopyStreamIdsForPath(outPath, (opened) => ({ ...opened, ...keptTracks }));
     if (!invertCutSegments) {
       setCurrentSegIndex(addedIndex);

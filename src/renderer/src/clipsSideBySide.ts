@@ -19,20 +19,19 @@ export class SideBySideEncodeFailedError extends Error {
 /**
  * Makes `count` clips. One at a time until one of them shows the fast way works (`isProof`: made on the GPU, with
  * every fallback, so it's settled what works on this PC); the rest then `atOnce` at a time. A clip that throws
- * {@link SideBySideEncodeFailedError} is made again on its own afterwards. Any other failure (Cancel too) stops the
- * clips still being made and is thrown once they have stopped.
+ * {@link SideBySideEncodeFailedError} is made again on its own afterwards. After any other failure no clip is started
+ * or tried again, and the failure is thrown once the clips being made have ended (the encode a clip is in the middle
+ * of runs to its end: only the export's Cancel stops FFmpeg itself, and it stops everything).
  *
  * `results` is filled as clips finish, so what was made before a failure is still known.
  */
-export default async function makeClipsAFewAtATime<T>({ count, atOnce, signal, makeClip, isProof, stopRunning, results }: {
+export default async function makeClipsAFewAtATime<T>({ count, atOnce, signal, makeClip, isProof, results }: {
   count: number,
   atOnce: number,
   signal: AbortSignal,
   /** Makes one clip. `sideBySide`: other clips are being made too. */
   makeClip: (index: number, sideBySide: boolean, clipSignal: AbortSignal) => Promise<T>,
   isProof: (result: T) => boolean,
-  /** Stops the clips being made right now (their signal alone only keeps them from going on to another try). */
-  stopRunning?: (() => void) | undefined,
   results: (T | undefined)[],
 }) {
   let next = 0;
@@ -66,7 +65,6 @@ export default async function makeClipsAFewAtATime<T>({ count, atOnce, signal, m
       }
       failure = { error };
       stopOthers.abort();
-      stopRunning?.();
     }
   }, { concurrency: atOnce });
   if (failure != null) throw failure.error;
