@@ -172,6 +172,28 @@ code.highlighted {
   border-radius: .2em;
 }
 
+/* Every list that scrolls gets the app's slim scrollbar, never Windows' (arrows and a grey track). */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track-piece,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--gray-9) 60%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--gray-10);
+}
+
 .hide-scrollbar::-webkit-scrollbar {
   display: none;
 }
