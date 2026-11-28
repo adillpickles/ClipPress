@@ -39,6 +39,7 @@ import { UserFacingError } from '../errors';
 import { assertOutPathsNotSource } from './util/sourceProtection';
 import { getOverlayFontSize, getRotatedVideoDimensions, renderTextOverlayPng } from './textOverlays';
 import createAsyncCache from './util/asyncCache';
+import { SideBySideEncodeFailedError } from './clipsSideBySide';
 import { getEncoderSizeRules, getSourceFormatKey, canDropFramesEarly, getFrameDropFilter, getGpuEncoderInfo, getGpuFramesDownloadFormat, getGpuFramesFilter, getHardwareDecodeArgs, gpuEncoderLabels, gpuEncoders, isGpuEncoderAvailable, runWithGpuFallbacksCore, shouldKeepFramesOnGpu, shouldUseHardwareDecode, withoutGpuEncoders } from './gpuEncoders';
 import type { GpuEncoderName } from './gpuEncoders';
 import { getTempWorkDir } from './util/tempFiles';
@@ -351,6 +352,21 @@ export async function runWithGpuFallbacks<T>({ videoStream, ...args }: Omit<Para
     pendingBasicSettingsGpuEncoders.clear();
     pendingNvencUhqFailed = false;
   }
+}
+
+/** {@link runWithGpuFallbacks} for a clip made beside others: one try, no fallbacks and nothing remembered. */
+async function runOnceSideBySide<T>({ hardwareDecode, run }: Pick<Parameters<typeof runWithGpuFallbacks<T>>[0], 'hardwareDecode' | 'run'>): Promise<T> {
+  try {
+    return await run(hardwareDecode);
+  } catch (error) {
+    if (!isRetryableEncodeFailure(error)) throw error;
+    throw new SideBySideEncodeFailedError(error);
+  }
+}
+
+/** Whether a finished clip was encoded on the GPU (not copied as it was, not encoded by the CPU). */
+export function wasEncodedOnGpu(result: Pick<SizeLimitedExecutionResult, 'created' | 'copied' | 'strategy'>) {
+  return result.created && result.copied !== true && getGpuEncoderInfo(result.strategy.encoder) != null;
 }
 
 /** Sources whose frames couldn't stay on the GPU (a codec it doesn't decode, which FFmpeg then decodes on the CPU). */
@@ -1154,6 +1170,7 @@ export async function exportSizeLimitedSegment({
   overlayVideoHeight,
   gpuAcceleration = true,
   signal,
+  sideBySide = false,
 }: {
   filePath: string,
   outPath: string,
@@ -1198,6 +1215,12 @@ export async function exportSizeLimitedSegment({
   addedAudioFiles?: readonly string[] | undefined,
   /** The export's Cancel. */
   signal?: AbortSignal | undefined,
+  /**
+   * Other clips are being made at the same time (the encoder is already known to work on this PC): a failure that
+   * could be their doing throws {@link SideBySideEncodeFailedError} instead of trying other ways, and isn't held against
+   * the GPU.
+   */
+  sideBySide?: boolean | undefined,
 }) {
   await assertFileExists(filePath);
   // The added sound files are read too: an output named after one would replace it.
@@ -1302,7 +1325,10 @@ export async function exportSizeLimitedSegment({
 
   let result: SizeLimitedExecutionResult;
   try {
-    result = copied ?? await runWithGpuFallbacks({
+    // Beside other clips: one try as planned; on its own: every fallback.
+    const withGpuFallbacks: typeof runWithGpuFallbacks = sideBySide ? runOnceSideBySide : runWithGpuFallbacks;
+    const keepingFramesOnGpu: typeof runKeepingFramesOnGpu = sideBySide ? ({ gpuFramesFormat, run }) => run(gpuFramesFormat) : runKeepingFramesOnGpu;
+    result = copied ?? await withGpuFallbacks({
       videoStream,
       hardwareDecode: canUseHardwareDecode({ videoStream, enabled: gpuAcceleration, inputCount: 1, width: videoStream.width, height: videoStream.height }),
       onGpuEncoderFailed: async () => {
@@ -1311,7 +1337,7 @@ export async function exportSizeLimitedSegment({
         ({ strategy, plan } = next);
         return true;
       },
-      run: (hardwareDecode) => runKeepingFramesOnGpu({
+      run: (hardwareDecode) => keepingFramesOnGpu({
         videoStream,
         gpuFramesFormat: hardwareDecode ? getGpuFramesFormat({ videoStream, clips: [{ rate: segmentRate, duration: plannedDuration }], rotation: sourceRotation ?? rotation, sourceFps }) : undefined,
         run: (gpuFramesFormat) => executeWithRetries({

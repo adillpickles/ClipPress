@@ -88,6 +88,7 @@ import { darkModeTransition } from './colors';
 import {
   exportSizeLimitedMerge,
   exportSizeLimitedSegment,
+  wasEncodedOnGpu,
   pickSizeLimitedStreams,
   prefetchEncoderCapabilities,
   prepareNewFfmpeg,
@@ -298,6 +299,7 @@ import useTimecode from './hooks/useTimecode';
 import useSegmentsAutoSave from './hooks/useSegmentsAutoSave';
 import { encodeLlcProjectFile, getProjectSegmentsToLoad, getProjectSounds, isUntouchedInitialSegment, noProjectSounds, withMediaDuration } from './llcProject';
 import { canAddVideoAfter, getJoinedName } from './addVideoAfter';
+import makeClipsAFewAtATime from './clipsSideBySide';
 import type { ProjectSounds } from './llcProject';
 import type { ProjectSession } from './projectAutoSave';
 import saveBeforeClose from './saveBeforeClose';
@@ -378,6 +380,9 @@ import {
 import type { UndoableSetOptions } from './undoableHistory';
 
 const electron = window.require('electron');
+
+/** Clips of a Fit a file size export made at once, once the GPU's encoder is seen to work (clipsSideBySide.ts). */
+const sizeLimitedClipsAtOnce = 3;
 
 /** An export file smaller than this is empty: an MP4 header alone is a few hundred bytes, a second of sound several KB. */
 const emptyExportBytes = 1024;
@@ -4517,7 +4522,10 @@ function App() {
           setExportWorking({ text, detailText: withQuickExportLabel(detailText), phase: 'encoding' });
         };
         // A job's last tick (done) comes without its stage: keep the stage it was at.
-        let lastStage: { jobIndex: number, metadata: SizeLimitedProgressMetadata } | undefined;
+        const lastStages = new Map<number, SizeLimitedProgressMetadata>();
+        // How far each job is (0 to 1), and the jobs being made now: clips can be made a few at a time.
+        const jobProgresses = new Map<number, number>();
+        const runningJobs = new Set<number>();
         // The simple editor's strip only moves forward, a second encode included (exportProgress.ts). Advanced mode
         // shows each attempt's own progress, as its counters say which attempt it is.
         const forwardJobProgress = new Map<number, ReturnType<typeof createForwardJobProgress>>();
@@ -4537,9 +4545,14 @@ function App() {
             forwardJobProgress.set(jobIndex, forward);
             shownJobProgress = forward(jobProgress, reported?.attemptNumber);
           }
-          setProgress((jobIndex + shownJobProgress) / safeTotalJobs);
-          if (reported != null) lastStage = { jobIndex, metadata: reported };
-          const metadata = reported ?? (lastStage?.jobIndex === jobIndex ? lastStage.metadata : undefined);
+          // A job after others counts them as done (a job that was skipped reports nothing).
+          for (let earlier = 0; earlier < jobIndex; earlier += 1) if (!runningJobs.has(earlier) && !jobProgresses.has(earlier)) jobProgresses.set(earlier, 1);
+          jobProgresses.set(jobIndex, shownJobProgress);
+          setProgress(sum([...jobProgresses.values()]) / safeTotalJobs);
+          if (reported != null) lastStages.set(jobIndex, reported);
+          // The words are the earliest job's still being made.
+          if ([...runningJobs].some((running) => running < jobIndex)) return;
+          const metadata = reported ?? lastStages.get(jobIndex);
           updateWorkingState({
             metadata,
             detailText: formatSizeLimitedJobStageText({ jobIndex, totalJobs, clipCount, joinedClipCount, metadata }),
@@ -4569,59 +4582,79 @@ function App() {
 
           const { outPaths: cutOutPaths } = await resolveSafeOutPaths(generatedCutFileNames, notices);
 
-          for (const [
-            index,
-            segment,
-          ] of sizeLimitedSegmentsForExport.entries()) {
-            exportAbort.signal.throwIfAborted();
+          const exportClip = async (index: number, sideBySide: boolean, signal: AbortSignal) => {
+            const segment = sizeLimitedSegmentsForExport[index];
             const outPath = cutOutPaths[index];
-            invariant(outPath != null);
-            updateWorkingState({
-              metadata: undefined,
-              detailText: formatSizeLimitedJobStageText({ jobIndex: index, totalJobs, clipCount, joinedClipCount, metadata: undefined }),
-            });
+            invariant(segment != null && outPath != null);
+            runningJobs.add(index);
+            if (![...runningJobs].some((running) => running < index)) {
+              updateWorkingState({
+                metadata: undefined,
+                detailText: formatSizeLimitedJobStageText({ jobIndex: index, totalJobs, clipCount, joinedClipCount, metadata: undefined }),
+              });
+            }
+            try {
+              const result = await exportSizeLimitedSegment({
+                filePath,
+                signal,
+                sideBySide,
+                gpuAcceleration: exportGpuAcceleration,
+                outPath,
+                segment,
+                sourceDuration: fileDuration,
+                targetSizeMb: quality.sizeLimitMb - (sizeLimitedAudioStream == null ? getAddedSoundsRoomMb(sizeLimitedSegmentsForExport, index, quality.sizeLimitMb) : 0),
+                controlMode: quality.controlMode,
+                preset: quality.preset,
+                videoFormat: sizeLimitVideoFormat,
+                resolution: quality.transform.resolution,
+                fps: quality.transform.fps,
+                advancedEncoder: sizeLimitAdvancedEncoder,
+                advancedTwoPass: sizeLimitAdvancedTwoPass,
+                advancedAv1CpuPreset: sizeLimitAdvancedAv1CpuPreset,
+                advancedAv1NvencPreset: sizeLimitAdvancedAv1NvencPreset,
+                advancedH264CpuPreset: sizeLimitAdvancedH264CpuPreset,
+                advancedH264NvencPreset: sizeLimitAdvancedH264NvencPreset,
+                advancedHevcCpuPreset: sizeLimitAdvancedHevcCpuPreset,
+                advancedHevcNvencPreset: sizeLimitAdvancedHevcNvencPreset,
+                videoStream: sizeLimitedVideoStream,
+                audioStream: sizeLimitedAudioStream,
+                enableOverwriteOutput,
+                ffmpegExperimental,
+                treatInputFileModifiedTimeAsStart,
+                treatOutputFileModifiedTimeAsStart,
+                outputPlaybackRate,
+                sourceFps: sizeLimitedSourceFps,
+                sourceRotation: effectiveRotation,
+                rotation: isRotationSet ? effectiveRotation : undefined,
+                appendFfmpegCommandLog,
+                audioGainDb: combineAudioGain(sizeLimitedAudioGainDb, segment),
+                mixedAudioTracks: getMixedAudioTracks(segment),
+                addedAudioFiles: sizeLimitedAddedAudio.files,
+                overlayClips: hasOverlayClips ? overlayClips : undefined,
+                overlayVideoWidth: sizeLimitedVideoStream.width,
+                overlayVideoHeight: sizeLimitedVideoStream.height,
+                onProgress: (jobProgress, metadata) => updateJobProgress({ jobIndex: index, jobProgress, metadata }),
+              });
+              jobProgresses.set(index, 1);
+              return result;
+            } finally {
+              runningJobs.delete(index);
+            }
+          };
 
-            const result = await exportSizeLimitedSegment({
-              filePath,
+          // One clip, then the rest a few at a time once the GPU is seen to make them (clipsSideBySide.ts).
+          const clipResults: (SizeLimitedExecutionResult | undefined)[] = [];
+          try {
+            await makeClipsAFewAtATime({
+              count: sizeLimitedSegmentsForExport.length,
+              atOnce: sizeLimitedClipsAtOnce,
               signal: exportAbort.signal,
-              gpuAcceleration: exportGpuAcceleration,
-              outPath,
-              segment,
-              sourceDuration: fileDuration,
-              targetSizeMb: quality.sizeLimitMb - (sizeLimitedAudioStream == null ? getAddedSoundsRoomMb(sizeLimitedSegmentsForExport, index, quality.sizeLimitMb) : 0),
-              controlMode: quality.controlMode,
-              preset: quality.preset,
-              videoFormat: sizeLimitVideoFormat,
-              resolution: quality.transform.resolution,
-              fps: quality.transform.fps,
-              advancedEncoder: sizeLimitAdvancedEncoder,
-              advancedTwoPass: sizeLimitAdvancedTwoPass,
-              advancedAv1CpuPreset: sizeLimitAdvancedAv1CpuPreset,
-              advancedAv1NvencPreset: sizeLimitAdvancedAv1NvencPreset,
-              advancedH264CpuPreset: sizeLimitAdvancedH264CpuPreset,
-              advancedH264NvencPreset: sizeLimitAdvancedH264NvencPreset,
-              advancedHevcCpuPreset: sizeLimitAdvancedHevcCpuPreset,
-              advancedHevcNvencPreset: sizeLimitAdvancedHevcNvencPreset,
-              videoStream: sizeLimitedVideoStream,
-              audioStream: sizeLimitedAudioStream,
-              enableOverwriteOutput,
-              ffmpegExperimental,
-              treatInputFileModifiedTimeAsStart,
-              treatOutputFileModifiedTimeAsStart,
-              outputPlaybackRate,
-              sourceFps: sizeLimitedSourceFps,
-              sourceRotation: effectiveRotation,
-              rotation: isRotationSet ? effectiveRotation : undefined,
-              appendFfmpegCommandLog,
-              audioGainDb: combineAudioGain(sizeLimitedAudioGainDb, segment),
-              mixedAudioTracks: getMixedAudioTracks(segment),
-              addedAudioFiles: sizeLimitedAddedAudio.files,
-              overlayClips: hasOverlayClips ? overlayClips : undefined,
-              overlayVideoWidth: sizeLimitedVideoStream.width,
-              overlayVideoHeight: sizeLimitedVideoStream.height,
-              onProgress: (jobProgress, metadata) => updateJobProgress({ jobIndex: index, jobProgress, metadata }),
+              makeClip: exportClip,
+              isProof: wasEncodedOnGpu,
+              results: clipResults,
             });
-            results.push(result);
+          } finally {
+            results.push(...clipResults.filter((result) => result != null));
           }
         }
 
