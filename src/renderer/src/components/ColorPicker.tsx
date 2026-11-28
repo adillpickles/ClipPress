@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -57,11 +57,22 @@ export default function ColorPicker({ value, onChange }: {
     }
   }
 
+  // The colour last reported or given: a drag's handlers live through many renders, so they can't go by `value`.
+  const reportedRef = useRef(value.toLowerCase());
+  useEffect(() => {
+    reportedRef.current = value.toLowerCase();
+  }, [value]);
+  const report = (hex: string) => {
+    if (hex === reportedRef.current) return;
+    reportedRef.current = hex;
+    onChange(hex);
+  };
+
   const change = (next: Hsv) => {
     setHsv(next);
     const hex = hsvToHex(next);
     setText(hex);
-    if (hex !== value.toLowerCase()) onChange(hex);
+    report(hex);
   };
 
   // Follows the pointer from the press until it's let go, also outside the square or the strip.
@@ -135,7 +146,7 @@ export default function ColorPicker({ value, onChange }: {
           const typed = hexToHsv(event.target.value);
           if (typed == null) return;
           setHsv(typed);
-          if (hsvToHex(typed) !== value.toLowerCase()) onChange(hsvToHex(typed));
+          report(hsvToHex(typed));
         }}
         onBlur={() => setText(hsvToHex(hsv))}
         onKeyDown={(event) => {

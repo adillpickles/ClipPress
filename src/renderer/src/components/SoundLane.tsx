@@ -109,18 +109,24 @@ function SoundStrip({ sound, clips, getSegmentLanePercent, laneRef, onChange, on
       to = fileAt(e2.clientX);
       setPending({ from, to });
     };
-    const onUp = () => {
+    const listeners = new AbortController();
+    const end = (mark: boolean) => {
       release();
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      window.removeEventListener('blur', onUp);
+      listeners.abort();
       setPending(undefined);
-      if (Math.abs(to - from) >= 0.05) onAddQuiet(sound.soundId, Math.min(from, to), Math.max(from, to));
+      if (mark && Math.abs(to - from) >= 0.05) onAddQuiet(sound.soundId, Math.min(from, to), Math.max(from, to));
       onMarkEnd?.();
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    window.addEventListener('blur', onUp);
+    window.addEventListener('mousemove', onMove, { signal: listeners.signal });
+    window.addEventListener('mouseup', () => end(true), { signal: listeners.signal });
+    window.addEventListener('blur', () => end(true), { signal: listeners.signal });
+    // Escape calls the drag off: nothing is muted.
+    window.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      end(false);
+    }, { signal: listeners.signal, capture: true });
   };
 
   // Moving it (its body) or trimming an end: in seconds of the finished video, from where the pointer was pressed.
