@@ -841,8 +841,10 @@ function Timeline({
     const edgeScale = movedPiece?.scale ?? (speed !== 1 ? (edge === 'end' ? 1 / speed : 1) : undefined);
     const timeAt = (x: number) => (edgeScale != null ? pressEdge + (((x - pressX) * displayPerPx) / edgeScale) : timelineMap.toSource(x * displayPerPx));
     // Where another clip's edge is along the lanes, for locking onto it: as far from the pointer as it is from the
-    // dragged edge on screen (the recording between them runs at its own pace, whatever the dragged clip's speed).
-    const targetPx = (at: number, x: number) => (edgeScale != null ? x + ((at - timeAt(x)) / displayPerPx) : timelineMap.toDisplay(at) / displayPerPx);
+    // dragged edge on screen (the recording between them runs at its own pace, whatever the dragged clip's speed), or
+    // as far as locking on would move the dragged edge, if that's more (a slowed clip's end moves further than the gap
+    // it closes, and mustn't jump away from the pointer).
+    const targetPx = (at: number, x: number) => (edgeScale != null ? x + (((at - timeAt(x)) * Math.max(1, edgeScale)) / displayPerPx) : timelineMap.toDisplay(at) / displayPerPx);
     // Near another clip's edge the dragged edge locks onto it, so the two sit back to back (no overlap, no sliver).
     let snappedTo: number | undefined;
     const snap = (x: number, time: number) => {
