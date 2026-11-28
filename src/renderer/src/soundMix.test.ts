@@ -29,8 +29,16 @@ describe('sounds in an exported file', () => {
     const graph = args[args.indexOf('-filter_complex') + 1]!;
     expect(graph).toContain('adelay=5000:all=1');
     expect(graph).toContain('amix=inputs=2:duration=first:normalize=0');
+    // The recording's sound lasts the whole file, so a sound that ends early doesn't end the mix.
+    expect(graph).toContain('[0:a:0]aresample=48000,apad=whole_dur=30.0000[rec]');
     expect(args.join(' ')).toContain('-map 0:v? -c:v copy -map [aout] -map 0:a:1');
     expect(args.join(' ')).toContain('-c:a copy -c:a:0 aac -b:a:0 128000');
+  });
+
+  test('the bitrate is the file\'s own, low or not, and a set one for a file without sound', () => {
+    const base = { inputPath: 'in.mp4', outputPath: 'out.mp4', duration: 30, audioCodec: 'aac', sounds: [sound], recordingQuiet: [], clips, window: { outStart: 0, outEnd: 30 }, soundOnly: false };
+    expect(buildSoundMixArgs({ ...base, audioStreamCount: 1, audioBitrate: 48_000 })!.join(' ')).toContain('-b:a:0 48000');
+    expect(buildSoundMixArgs({ ...base, audioStreamCount: 0, audioCodec: undefined, audioBitrate: undefined })!.join(' ')).toContain('-c:a:0 aac -b:a:0 160000');
   });
 
   test('nothing to change: no arguments', () => {

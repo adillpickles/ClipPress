@@ -296,6 +296,15 @@ describe('planOneRunJoin', () => {
     expect(planOneRunJoin(args())?.audioStream).toMatchObject({ index: 1 });
   });
 
+  it('leaves a clip on the last frames of a picture that ends before its sound to the clip-by-clip route', () => {
+    const shortPicture = { avg_frame_rate: '60/1', start_time: '0.000000', duration: '119.916667' };
+    const tail = [{ start: 119.9, end: 120 }, { start: 10, end: 14 }];
+    // Its length says six frames; the picture has one.
+    expect(planOneRunJoin(args({ videoStream: shortPicture, segments: tail }))).toBeUndefined();
+    expect(planOneRunJoin(args({ videoStream: shortPicture, segments: [{ start: 119, end: 120 }, { start: 10, end: 14 }] }))).toBeDefined();
+    expect(planOneRunJoin(args({ videoStream: shortPicture }))).toBeDefined();
+  });
+
   it('takes a silent export and MOV', () => {
     expect(planOneRunJoin(args({ copyFileStreams: [{ path: 'a.mp4', streamIds: [0] }] }))).toEqual({ audioStream: undefined });
     expect(planOneRunJoin(args({ outFormat: 'mov' }))).toBeDefined();
@@ -393,13 +402,13 @@ describe('Magnify', () => {
       videoOutputLabel: '[v]',
     });
     expect(graph).toEqual([
-      '[vconcat]split[magnifybase0][magnifypart0]',
+      // Every copy comes from the picture as it was, never from under another Magnify's copy.
+      '[vconcat]split=3[magnifybase][magnifypart0][magnifypart1]',
       '[magnifypart0]crop=480:270:1440:0,scale=960:540[magnifybig0]',
-      "[magnifybase0][magnifybig0]overlay=0:0:enable='between(t,1.00000,4.00000)'[overlayVideo0]",
-      '[overlayVideo0]split[magnifybase1][magnifypart1]',
+      "[magnifybase][magnifybig0]overlay=0:0:enable='between(t,1.00000,4.00000)'[magnifyover0]",
       '[magnifypart1]crop=480:270:1440:0,scale=960:540[magnifybig1]',
-      "[magnifybase1][magnifybig1]overlay=0:0:enable='between(t,4.00000,4.50000)'[overlayVideo1]",
-      "[overlayVideo1][2:v]overlay=10:10:enable='between(t,0.00000,2.00000)'[v]",
+      "[magnifyover0][magnifybig1]overlay=0:0:enable='between(t,4.00000,4.50000)'[overlayVideo0]",
+      "[overlayVideo0][2:v]overlay=10:10:enable='between(t,0.00000,2.00000)'[v]",
     ]);
     expect(videoOutputLabel).toBe('[v]');
   });

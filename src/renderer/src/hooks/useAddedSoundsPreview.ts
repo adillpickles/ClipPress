@@ -15,20 +15,20 @@ const maxDrift = 0.15;
  * clip's pace (straight through, not slowed with a slowed clip), at its volume and quiet stretches. Silent in the
  * grey between clips, and paused with the video.
  */
-export default function useAddedSoundsPreview({ sounds, clips, videoRef, playing, getPlayingSegId }: {
+export default function useAddedSoundsPreview({ sounds, clips, videoRef, playing, getPlayingClip }: {
   sounds: readonly AddedSound[],
   clips: readonly ExportedClipTime[],
   videoRef: RefObject<HTMLVideoElement>,
   playing: boolean,
-  /** The clip being played (a copied clip is in the export twice). */
-  getPlayingSegId: () => string | undefined,
+  /** The clip being played (a copied clip is in the export twice), and clips that aren't playing where they lie. */
+  getPlayingClip: () => { segId: string | undefined, notClips?: ReadonlySet<string> | undefined },
 }) {
   // One player per file, kept while the file is on the lane.
   const playersRef = useRef(new Map<string, HTMLAudioElement>());
-  const latestRef = useRef({ sounds, clips, getPlayingSegId });
+  const latestRef = useRef({ sounds, clips, getPlayingClip });
   useEffect(() => {
-    latestRef.current = { sounds, clips, getPlayingSegId };
-  }, [clips, getPlayingSegId, sounds]);
+    latestRef.current = { sounds, clips, getPlayingClip };
+  }, [clips, getPlayingClip, sounds]);
 
   useEffect(() => {
     const players = playersRef.current;
@@ -72,9 +72,10 @@ export default function useAddedSoundsPreview({ sounds, clips, videoRef, playing
       frame = requestAnimationFrame(follow);
       const latest = latestRef.current;
       const time = video.currentTime;
-      const segId = latest.getPlayingSegId();
+      const { segId, notClips } = latest.getPlayingClip();
       const inClip = (clip: ExportedClipTime) => time >= clip.start - 1e-6 && time < clip.end;
-      const clip = (segId != null ? latest.clips.find((candidate) => candidate.segId === segId && inClip(candidate)) : undefined) ?? latest.clips.find((candidate) => inClip(candidate));
+      const clip = (segId != null ? latest.clips.find((candidate) => candidate.segId === segId && inClip(candidate)) : undefined)
+        ?? latest.clips.find((candidate) => inClip(candidate) && notClips?.has(candidate.segId) !== true);
       latest.sounds.forEach((sound) => {
         const player = players.get(sound.soundId);
         if (player == null) return;

@@ -32,7 +32,7 @@ import LaneDeleteButton from './components/LaneDeleteButton';
 import TimelineRuler, { createHoverStore, HoverMarker } from './components/TimelineRuler';
 import formatClockTime from './util/clockTime';
 import { getSegmentOutputDuration, getSegmentSpeed, getSpeedForOutputDuration } from './segmentSpeed';
-import { createTimelineMap, getMaxScale, getMovedSegments, getRetimeAutoScrollStep, getWarpedImageSpans } from './timelineMap';
+import { createTimelineMap, getMaxScale, getMovedSegments, getRetimeAutoScrollStep, getSourceRanges, getWarpedImageSpans } from './timelineMap';
 import type { TimelineMap } from './timelineMap';
 import { fadeInArrivingFrame, filmTileHeight, getFilmTileSlots, getFilmTiles } from './filmstrip';
 import type { FilmTile } from './filmstrip';
@@ -297,7 +297,8 @@ function Timeline({
   onEditSoundVolume?: ((soundId: string, point: { x: number, y: number }) => void) | undefined,
   /** Quiet or muted stretches of the recording's sound (Beta 7): dragging across the sound lane adds one. */
   recordingQuiet?: readonly QuietStretch[] | undefined,
-  onAddQuietStretch?: ((start: number, end: number) => void) | undefined,
+  /** The stretches of the recording a drag across its sound covered (more than one across a clip shown out of order). */
+  onAddQuietStretch?: ((ranges: { start: number, end: number }[]) => void) | undefined,
   onEditQuiet?: ((stretchAt: number, point: { x: number, y: number }) => void) | undefined,
   zoomWindowStartTime: number,
   zoomWindowEndTime: number | undefined,
@@ -391,7 +392,7 @@ function Timeline({
   const arranged = getMovedSegments(arrangedSegments).size > 0;
   const arrangedKey = arranged ? arrangedSegments.map((seg) => `${seg.segId}:${seg.start}:${seg.end}:${seg.speed}`).join('|') : '';
   const timelineMap = useMemo(
-    () => createTimelineMap(invertCutSegments ? [] : (arranged ? arrangedSegments : retimedSegments), fileDurationNonZero),
+    () => createTimelineMap(invertCutSegments ? [] : (arranged ? arrangedSegments : retimedSegments), fileDurationNonZero, { arrange: arranged }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [retimedKey, arrangedKey, fileDurationNonZero, invertCutSegments],
   );
@@ -501,7 +502,8 @@ function Timeline({
     const pan = () => {
       const scroller = timelineScrollerRef.current;
       // https://github.com/mifi/lossless-cut/issues/676
-      const pos = calculateTimelinePos(timeStore.getRelevantTime());
+      // Where the playhead is drawn: on a clip shown out of order, that's not its place in the recording.
+      const pos = calculatePlayheadPos(timeStore.getRelevantTime());
       const timeOfInterestPosPixels = pos != null && scroller != null ? pos * (laneWidthPercent / 100) * scroller.offsetWidth : undefined;
       // Only when the playhead's place changed (or a speed drag began or ended): a view scrolled elsewhere stays there.
       const key = `${timeOfInterestPosPixels} ${retimeDragging}`;
@@ -520,7 +522,7 @@ function Timeline({
     };
     pan();
     return timeStore.subscribe(pan);
-  }, [calculateTimelinePos, laneWidthPercent, retimeDragging, scrollLeftMotion, timeStore]);
+  }, [calculatePlayheadPos, laneWidthPercent, retimeDragging, scrollLeftMotion, timeStore]);
 
   // Keep cursor in middle while zooming
   useEffect(() => {
@@ -770,9 +772,9 @@ function Timeline({
       if (quieting) {
         setPendingQuiet(undefined);
         if (upEvent instanceof MouseEvent) {
-          const from = mouseTimelinePos;
-          const to = getMouseTimelinePos(upEvent);
-          if (Math.abs(to - from) > 0.05) onAddQuietStretch?.(Math.min(from, to), Math.max(from, to));
+          const displayAt = (clientX: number) => (lanePercentAt(clientX) / 100) * laneDuration;
+          const ranges = getSourceRanges(timelineMap, displayAt(pressX), displayAt(upEvent.clientX));
+          if (ranges.reduce((sum, { start, end }) => sum + (end - start), 0) > 0.05) onAddQuietStretch?.(ranges);
         }
       }
       if (arranging) {
@@ -799,7 +801,7 @@ function Timeline({
     // or the playhead would follow the pointer and playback stay paused.
     window.addEventListener('blur', onMouseUp, { once: true });
     window.addEventListener('mousemove', onMouseMove);
-  }, [extraMouseModifierKeys, fileDurationNonZero, getArrangeDrop, getMouseTimelinePos, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, segmentMouseModifierKey, setCutTime, simpleMode, zoom]);
+  }, [extraMouseModifierKeys, fileDurationNonZero, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, segmentMouseModifierKey, setCutTime, simpleMode, timelineMap, zoom]);
 
   // Simple mode: drag an edge handle of the active clip to trim it (no modifier key needed).
   const onTrimHandleMouseDown = useCallback((edge: 'start' | 'end') => (e: ReactMouseEvent<HTMLElement>) => {

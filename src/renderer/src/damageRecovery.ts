@@ -52,6 +52,7 @@ export function createRecoveryBudget({ max = 30, windowMs = 10_000 }: { max?: nu
 export function reloadAt(video: HTMLVideoElement, time: number, timeoutMs = 5000) {
   return new Promise<boolean>((resolve) => {
     const listening = new AbortController();
+    const source = video.currentSrc;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (ok: boolean) => {
       clearTimeout(timer);
@@ -59,9 +60,13 @@ export function reloadAt(video: HTMLVideoElement, time: number, timeoutMs = 5000
       resolve(ok);
     };
     const { signal } = listening;
-    // eslint-disable-next-line no-param-reassign
-    video.addEventListener('loadedmetadata', () => { video.currentTime = time; }, { signal });
-    video.addEventListener('seeked', () => finish(video.error == null), { signal });
+    video.addEventListener('loadedmetadata', () => {
+      // Another recording was opened meanwhile: this load is its own, not ours to seek.
+      if (video.currentSrc !== source) finish(false);
+      // eslint-disable-next-line no-param-reassign
+      else video.currentTime = time;
+    }, { signal });
+    video.addEventListener('seeked', () => finish(video.error == null && video.currentSrc === source), { signal });
     video.addEventListener('error', () => finish(false), { signal });
     timer = setTimeout(() => finish(false), timeoutMs);
     video.load();

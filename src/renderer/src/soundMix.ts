@@ -10,6 +10,9 @@ export interface ExportWindow {
 
 const f = (n: number) => n.toFixed(4);
 
+/** The sound made for a file that had none of its own (the recording's sound off, or a silent recording). */
+export const addedSoundBitrate = 160_000;
+
 /**
  * Where the recording's quiet stretches fall in an exported file (its own seconds): each through every exported clip
  * it's in, a copied clip as often as it's there.
@@ -94,7 +97,8 @@ export function buildSoundMixArgs({ inputPath, outputPath, duration, audioStream
     input += 1;
   }
   const graph: string[] = [];
-  const recordingFilters = ['aresample=48000', ...volumeWindows(quietWindows)];
+  // Padded to the file's length: the mix lasts as long as this track, and a recording's sound can end before its picture.
+  const recordingFilters = ['aresample=48000', ...volumeWindows(quietWindows), `apad=whole_dur=${f(duration)}`];
   graph.push(`${base}${recordingFilters.join(',')}[rec]`);
   const mixLabels = ['[rec]'];
   placed.forEach(({ sound, placement }, index) => {
@@ -125,7 +129,8 @@ export function buildSoundMixArgs({ inputPath, outputPath, duration, audioStream
   args.push('-map', '0:s?', '-c:s', 'copy', '-map_metadata', '0', '-map_chapters', '0');
   const codec = getEncoderFor(audioCodec);
   args.push('-c:a', 'copy', '-c:a:0', codec);
-  if (codec !== 'flac' && !codec.startsWith('pcm_')) args.push('-b:a:0', String(Math.max(64_000, Math.min(512_000, audioBitrate ?? 192_000))));
+  // The bitrate the file was made with: an export sized to fit planned for exactly that.
+  if (codec !== 'flac' && !codec.startsWith('pcm_')) args.push('-b:a:0', String(Math.round(Math.max(16_000, Math.min(512_000, audioBitrate ?? addedSoundBitrate)))));
   if (/\.(?:mp4|m4a|mov)$/i.test(outputPath)) args.push('-movflags', '+faststart');
   args.push('-t', f(duration), outputPath);
   return args;

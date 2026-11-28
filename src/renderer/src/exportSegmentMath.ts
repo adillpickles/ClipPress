@@ -43,6 +43,16 @@ const parseTagDuration = (value: string | undefined) => {
   return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
 };
 
+/** Where a stream's own media ends (seconds from its file's start), when the stream says. */
+function getStreamOwnEnd({ stream, format }: {
+  stream: { start_time?: string | undefined, duration?: string | undefined, tags?: Record<string, string> | undefined },
+  format: { start_time?: string | undefined } | undefined,
+}) {
+  const fileStart = parseSeconds(format?.start_time) ?? 0;
+  const duration = parseSeconds(stream.duration) ?? parseTagDuration(stream.tags?.['DURATION']);
+  return duration != null ? (parseSeconds(stream.start_time) ?? fileStart) - fileStart + duration : undefined;
+}
+
 /**
  * Whether a stream has media up to `end` (seconds from its file's start, as the clip's times are). From its own
  * duration, else Matroska's DURATION tag (OBS's MKV recordings have no stream duration), else the file's. Unknown counts
@@ -53,9 +63,7 @@ export function streamReachesTime({ stream, format, end }: {
   format: { start_time?: string | undefined, duration?: string | undefined } | undefined,
   end: number,
 }) {
-  const fileStart = parseSeconds(format?.start_time) ?? 0;
-  const duration = parseSeconds(stream.duration) ?? parseTagDuration(stream.tags?.['DURATION']);
-  const streamEnd = duration != null ? (parseSeconds(stream.start_time) ?? fileStart) - fileStart + duration : parseSeconds(format?.duration);
+  const streamEnd = getStreamOwnEnd({ stream, format }) ?? parseSeconds(format?.duration);
   return streamEnd != null && streamEnd >= end - reachTolerance;
 }
 
@@ -113,22 +121,32 @@ export function getMagnifyAssets(overlayClips: readonly OverlayClip[] | undefine
   });
 }
 
+/** A filter step from one picture label to the next. */
+export type FilterStep = (from: string, to: string) => string[];
+
 /**
- * The filters that lay a Magnify over a picture while it shows: a copy of the picture, cropped to the part and scaled
- * to its box. Each `window` is one stretch (output seconds) a Magnify shows in.
+ * The filters that lay the Magnifies over a picture while they show: for each, a copy of the picture cropped to its part
+ * and scaled to its box. Every copy is taken from the picture as it comes in, as the preview draws them from the
+ * video: one Magnify's part never shows another's copy. Each `window` is one stretch (output seconds) a Magnify shows in.
  */
-export function buildMagnifySteps(assets: readonly MagnifyAsset[], windows: readonly { assetIndex: number, start: number, end: number }[], labelPrefix: string) {
-  return windows.map(({ assetIndex, start, end }, index) => (inputLabel: string, outputLabel: string) => {
-    const { crop, box } = assets[assetIndex]!;
-    const base = `[${labelPrefix}base${index}]`;
-    const part = `[${labelPrefix}part${index}]`;
-    const big = `[${labelPrefix}big${index}]`;
-    return [
-      `${inputLabel}split${base}${part}`,
-      `${part}crop=${crop.width}:${crop.height}:${crop.x}:${crop.y},scale=${box.width}:${box.height}${big}`,
-      `${base}${big}overlay=${box.x}:${box.y}:enable='between(t,${start.toFixed(5)},${end.toFixed(5)})'${outputLabel}`,
-    ];
-  });
+export function buildMagnifySteps(assets: readonly MagnifyAsset[], windows: readonly { assetIndex: number, start: number, end: number }[], labelPrefix: string): FilterStep[] {
+  if (windows.length === 0) return [];
+  return [(inputLabel: string, outputLabel: string) => {
+    const parts = windows.map((_window, index) => `[${labelPrefix}part${index}]`);
+    const graph = [`${inputLabel}split=${windows.length + 1}[${labelPrefix}base]${parts.join('')}`];
+    let under = `[${labelPrefix}base]`;
+    windows.forEach(({ assetIndex, start, end }, index) => {
+      const { crop, box } = assets[assetIndex]!;
+      const big = `[${labelPrefix}big${index}]`;
+      const over = index === windows.length - 1 ? outputLabel : `[${labelPrefix}over${index}]`;
+      graph.push(
+        `${parts[index]}crop=${crop.width}:${crop.height}:${crop.x}:${crop.y},scale=${box.width}:${box.height}${big}`,
+        `${under}${big}overlay=${box.x}:${box.y}:enable='between(t,${start.toFixed(5)},${end.toFixed(5)})'${over}`,
+      );
+      under = over;
+    });
+    return graph;
+  }];
 }
 
 /** Where each Magnify shows in one clip's own file (output seconds from its start). */
@@ -138,9 +156,6 @@ export function getSegmentMagnifyWindows(assets: readonly MagnifyAsset[], segmen
     return overlap != null ? [{ assetIndex, ...overlap }] : [];
   });
 }
-
-/** A filter step from one picture label to the next. */
-export type FilterStep = (from: string, to: string) => string[];
 
 /** Chains filter steps from one label to another; with none, nothing (the input label stays the picture). */
 export function chainSteps(steps: readonly FilterStep[], inputLabel: string, outputLabel: string, labelPrefix: string) {
@@ -318,7 +333,7 @@ const parseFrameRate = (rate: string | undefined) => {
 export function planOneRunJoin({ filePath, videoStream, outputPlaybackRate, segments, copyFileStreams, allFilesMeta, outFormat, preserveMetadataOnMerge, customTagsByFile, paramsByStreamId }: {
   filePath: string,
   outputPlaybackRate: number,
-  videoStream: { avg_frame_rate?: string | undefined },
+  videoStream: { avg_frame_rate?: string | undefined, start_time?: string | undefined, duration?: string | undefined, tags?: Record<string, string> | undefined },
   segments: DefiniteSegmentBase[],
   copyFileStreams: CopyfileStreams,
   allFilesMeta: AllFilesMeta,
@@ -330,8 +345,15 @@ export function planOneRunJoin({ filePath, videoStream, outputPlaybackRate, segm
   if (segments.length < 2 || segments.length > maxOneRunJoinClips || preserveMetadataOnMerge) return undefined;
   const fps = parseFrameRate(videoStream.avg_frame_rate);
   if (fps < minOneRunJoinFps) return undefined;
-  // A clip of one frame has no length for the concat filter, so the next clip would land on top of it.
-  if (segments.some((segment) => getSegmentOutputDuration(segment, outputPlaybackRate) * fps < 2)) return undefined;
+  // A clip of one frame has no length for the concat filter, so the next clip would land on top of it. Counted in the
+  // picture it really has: at the end of a recording whose sound outlasts its picture, a clip holds fewer frames
+  // than its length says.
+  const pictureEnd = getStreamOwnEnd({ stream: videoStream, format: allFilesMeta[filePath]?.format }) ?? Infinity;
+  if (segments.some((segment) => {
+    const frames = getSegmentOutputDuration(segment, outputPlaybackRate) * fps;
+    const withPicture = segment.end > segment.start ? Math.max(0, Math.min(segment.end, pictureEnd) - segment.start) / (segment.end - segment.start) : 0;
+    return frames * withPicture < 2;
+  })) return undefined;
   // MP4 and MOV play at a constant frame rate, as the join makes its clips. Matroska keeps every frame, which is the old route's way.
   if (outFormat !== 'mp4' && outFormat !== 'mov') return undefined;
   const sources = copyFileStreams.filter(({ streamIds }) => streamIds.length > 0);

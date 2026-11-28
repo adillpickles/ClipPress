@@ -52,10 +52,11 @@ export function getMovedSegments(segments: readonly TimelineSegment[]) {
  * Lays the source file out the way the edit plays: a retimed segment occupies its output
  * length and everything after it ripples, like Resolve's retime controls. Cut gaps stay at
  * normal speed. Where segments overlap, the first one in segment order sets the rate. Segments are in the export's
- * order: one out of the recording's order is drawn where it was put (getMovedSegments).
+ * order: with `arrange` (the simple editor), one out of the recording's order is drawn where it was put
+ * (getMovedSegments); without it every clip stays at its place in the recording, as in advanced mode.
  */
-export function createTimelineMap(segments: TimelineSegment[], fileDuration: number): TimelineMap {
-  const insertAt = getMovedSegments(segments);
+export function createTimelineMap(segments: TimelineSegment[], fileDuration: number, { arrange = false }: { arrange?: boolean } = {}): TimelineMap {
+  const insertAt = arrange ? getMovedSegments(segments) : new Map<string, number>();
   const moved = segments.filter((segment): segment is typeof segment & { end: number, segId: string } => segment.segId != null && insertAt.has(segment.segId) && segment.end != null);
   const retimed = segments.filter((segment): segment is typeof segment & { end: number } => (
     segment.end != null && segment.end > segment.start && getSegmentSpeed(segment) !== 1 && !(segment.segId != null && insertAt.has(segment.segId))
@@ -136,6 +137,30 @@ export function createTimelineMap(segments: TimelineSegment[], fileDuration: num
  */
 export function getPlaybackPieces(map: TimelineMap) {
   return map.pieces.map(({ sourceStart, sourceEnd, segId }) => ({ sourceStart, sourceEnd, segId }));
+}
+
+/**
+ * The stretches of the recording between two places on the timeline (display seconds): one per piece crossed, since a
+ * drag over a clip shown out of order covers the end of one stretch and the start of another.
+ */
+export function getSourceRanges(map: TimelineMap, displayFrom: number, displayTo: number) {
+  const from = Math.min(displayFrom, displayTo);
+  const to = Math.max(displayFrom, displayTo);
+  const ranges: { start: number, end: number }[] = [];
+  for (const piece of map.pieces) {
+    const pieceEnd = piece.displayStart + ((piece.sourceEnd - piece.sourceStart) * piece.scale);
+    const lo = Math.max(from, piece.displayStart);
+    const hi = Math.min(to, pieceEnd);
+    if (hi > lo) {
+      const start = piece.sourceStart + ((lo - piece.displayStart) / piece.scale);
+      const end = piece.sourceStart + ((hi - piece.displayStart) / piece.scale);
+      const last = ranges.at(-1);
+      // Two pieces of the recording's own strip that run on are one stretch.
+      if (last != null && Math.abs(last.end - start) < 1e-9) last.end = end;
+      else ranges.push({ start, end });
+    }
+  }
+  return ranges;
 }
 
 /**

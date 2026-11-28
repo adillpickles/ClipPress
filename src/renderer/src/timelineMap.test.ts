@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createTimelineMap, getMaxScale, getRetimeAutoScrollStep, getWarpedImageSpans, getMovedSegments, getPlaybackPieces } from './timelineMap';
+import { createTimelineMap, getMaxScale, getRetimeAutoScrollStep, getSourceRanges, getWarpedImageSpans, getMovedSegments, getPlaybackPieces } from './timelineMap';
 
 describe('createTimelineMap', () => {
   it('is the identity without speed changes', () => {
@@ -66,6 +66,20 @@ describe('getMaxScale', () => {
   });
 });
 
+describe('getSourceRanges (a drag across the timeline, in seconds of the recording)', () => {
+  it('is one stretch on a plain timeline, whichever way it was dragged', () => {
+    const map = createTimelineMap([{ start: 10, end: 20, speed: 0.5 }], 60);
+    expect(getSourceRanges(map, 5, 20)).toEqual([{ start: 5, end: 15 }]);
+    expect(getSourceRanges(map, 20, 5)).toEqual([{ start: 5, end: 15 }]);
+  });
+
+  it('is a stretch per clip across a clip shown out of order', () => {
+    // 30-40, then 0-10 put after it, then 60-70: the timeline shows 0-40, the moved 0-10, then 40-90.
+    const map = createTimelineMap([{ segId: 'a', start: 30, end: 40 }, { segId: 'b', start: 0, end: 10 }, { segId: 'c', start: 60, end: 70 }], 90, { arrange: true });
+    expect(getSourceRanges(map, 38, 42)).toEqual([{ start: 38, end: 40 }, { start: 0, end: 2 }]);
+  });
+});
+
 describe('getRetimeAutoScrollStep', () => {
   const lane = { left: 0, right: 1000 };
 
@@ -94,14 +108,14 @@ describe('clips out of the recording\'s order (Beta 7)', () => {
 
   it('keeps clips in order where they are', () => {
     expect(getMovedSegments([opening, clutch, clip3]).size).toBe(0);
-    const map = createTimelineMap([opening, clutch, clip3], 90);
+    const map = createTimelineMap([opening, clutch, clip3], 90, { arrange: true });
     expect(map.displayDuration).toBe(90);
     expect(map.toDisplay(31)).toBe(31);
   });
 
   it('shows a clip put after a later one right after it, its own spot left in the recording', () => {
     // Clip 3 dragged between Opening and Clutch: Clutch now comes after Clip 3 and is shown out of order.
-    const map = createTimelineMap([opening, clip3, clutch], 90);
+    const map = createTimelineMap([opening, clip3, clutch], 90, { arrange: true });
     expect([...getMovedSegments([opening, clip3, clutch])]).toEqual([['clutch', 71]]);
     expect(map.displayDuration).toBe(90 + 13);
     // The recording up to Clip 3's end, then Clutch, then the rest of the recording.
@@ -118,21 +132,21 @@ describe('clips out of the recording\'s order (Beta 7)', () => {
 
   it('puts a copy right after the clip it was copied from', () => {
     const copy = { segId: 'copy', start: 4, end: 16 };
-    const map = createTimelineMap([opening, copy, clutch], 90);
+    const map = createTimelineMap([opening, copy, clutch], 90, { arrange: true });
     expect(map.segmentToDisplay('opening', 16)).toBe(16);
     expect(map.segmentToDisplay('copy', 4)).toBe(16);
     expect(map.segmentToDisplay('clutch', 31)).toBe(31 + 12);
   });
 
   it('plays a moved clip at its own speed', () => {
-    const map = createTimelineMap([opening, clip3, { ...clutch, speed: 0.5 }], 90);
+    const map = createTimelineMap([opening, clip3, { ...clutch, speed: 0.5 }], 90, { arrange: true });
     expect(map.segmentToDisplay('clutch', 44)).toBe(71 + 26);
     // Its spot in the recording isn't slowed: it isn't exported from there.
     expect(map.toDisplay(44)).toBe(44);
   });
 
   it('lists what plays, left to right', () => {
-    const map = createTimelineMap([opening, clip3, clutch], 90);
+    const map = createTimelineMap([opening, clip3, clutch], 90, { arrange: true });
     expect(getPlaybackPieces(map)).toEqual([{ sourceStart: 0, sourceEnd: 71, segId: undefined }, { sourceStart: 31, sourceEnd: 44, segId: 'clutch' }, { sourceStart: 71, sourceEnd: 90, segId: undefined }]);
   });
 });
