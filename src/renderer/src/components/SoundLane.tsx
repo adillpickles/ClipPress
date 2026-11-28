@@ -111,7 +111,9 @@ function SoundStrip({ sound, clips, getSegmentLanePercent, laneRef, onChange, on
         const start = Math.min(Math.max(0, sound.start + delta, sound.start - sound.at), sound.end - minSoundSeconds);
         onChange(sound.soundId, { start, at: sound.at + (start - sound.start) }, { coalesceKey, wholeGesture: true });
       } else {
-        const end = Math.min(sound.duration, Math.max(sound.start + minSoundSeconds, sound.start + length + delta));
+        // From the end that shows: a sound longer than the video ends where the video does, and its handle is there.
+        const shown = Math.min(length, Math.max(minSoundSeconds, exportLength - sound.at));
+        const end = Math.min(sound.duration, Math.max(sound.start + minSoundSeconds, sound.start + shown + delta));
         onChange(sound.soundId, { end }, { coalesceKey, wholeGesture: true });
       }
     };
