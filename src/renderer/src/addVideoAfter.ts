@@ -7,19 +7,17 @@ import type { FFprobeStream } from '../../common/ffprobe';
 /** What two tracks must share to be joined as they are (the same list the Join files dialog warns about). */
 const sameKeys = ['codec_type', 'codec_name', 'width', 'height', 'pix_fmt', 'profile', 'level', 'sample_fmt', 'sample_rate', 'channels', 'r_frame_rate', 'time_base'] as const;
 
-/** Cover art and other still pictures aren't tracks to join. */
-const isRealTrack = (stream: FFprobeStream) => stream.codec_type === 'audio' || (stream.codec_type === 'video' && stream.disposition?.attached_pic !== 1);
+const isPicture = (stream: FFprobeStream) => stream.codec_type === 'video' && stream.disposition?.attached_pic !== 1;
 
 /**
- * Whether a video can go after a recording without re-encoding either: the same picture and sound tracks, in the same
- * order, made the same way.
+ * Whether a video can go after a recording without re-encoding either: the same tracks, in the same order, made the
+ * same way. Every track counts (cover art and data too): the join takes them all, one after the other by their place.
  */
 export function canAddVideoAfter(recordingStreams: readonly FFprobeStream[], addedStreams: readonly FFprobeStream[]) {
-  const recording = recordingStreams.filter((stream) => isRealTrack(stream));
-  const added = addedStreams.filter((stream) => isRealTrack(stream));
-  if (recording.length === 0 || recording.length !== added.length) return false;
-  if (!recording.some((stream) => stream.codec_type === 'video')) return false;
-  return recording.every((stream, index) => sameKeys.every((key) => stream[key] === added[index]![key]));
+  if (recordingStreams.length !== addedStreams.length) return false;
+  if (!recordingStreams.some((stream) => isPicture(stream))) return false;
+  return recordingStreams.every((stream, index) => sameKeys.every((key) => stream[key] === addedStreams[index]![key])
+    && stream.disposition?.attached_pic === addedStreams[index]!.disposition?.attached_pic);
 }
 
 /** The longest a joined recording's name gets (without its extension): Windows paths have a limit, and it shows in the title bar. */

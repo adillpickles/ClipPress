@@ -24,13 +24,15 @@ export class SideBySideEncodeFailedError extends Error {
  *
  * `results` is filled as clips finish, so what was made before a failure is still known.
  */
-export default async function makeClipsAFewAtATime<T>({ count, atOnce, signal, makeClip, isProof, results }: {
+export default async function makeClipsAFewAtATime<T>({ count, atOnce, signal, makeClip, isProof, stopRunning, results }: {
   count: number,
   atOnce: number,
   signal: AbortSignal,
   /** Makes one clip. `sideBySide`: other clips are being made too. */
   makeClip: (index: number, sideBySide: boolean, clipSignal: AbortSignal) => Promise<T>,
   isProof: (result: T) => boolean,
+  /** Stops the clips being made right now (their signal alone only keeps them from going on to another try). */
+  stopRunning?: (() => void) | undefined,
   results: (T | undefined)[],
 }) {
   let next = 0;
@@ -64,6 +66,7 @@ export default async function makeClipsAFewAtATime<T>({ count, atOnce, signal, m
       }
       failure = { error };
       stopOthers.abort();
+      stopRunning?.();
     }
   }, { concurrency: atOnce });
   if (failure != null) throw failure.error;

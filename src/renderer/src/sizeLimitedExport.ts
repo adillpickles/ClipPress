@@ -1,4 +1,5 @@
 import pMap from 'p-map';
+import { nanoid } from 'nanoid';
 import type { FFprobeStream } from '../../common/ffprobe.js';
 import type {
   SizeLimitAdvancedAv1CpuPreset,
@@ -596,7 +597,8 @@ async function prepareTextOverlayAssets({
       const width = Math.max(8, Math.round(rotatedVideoDimensions.width * overlayClip.box.width));
       const imageData = await renderTextOverlayPng({ text: overlayClip.text, width, fontSize: getOverlayFontSize(overlayClip) * rotatedVideoDimensions.height, style: overlayClip });
       // In ClipPress's temporary folder, so nothing appears next to the export while it runs.
-      const imagePath = join(getTempWorkDir(), `size-limit-text-overlay-${Date.now()}-${index}.png`);
+      // A name of its own: clips made side by side draw their texts in the same millisecond.
+      const imagePath = join(getTempWorkDir(), `size-limit-text-overlay-${nanoid(10)}-${index}.png`);
       try {
         await writeFile(imagePath, imageData, { flag: 'wx' });
       } catch (err) {

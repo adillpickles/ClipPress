@@ -25,9 +25,13 @@ describe('canAddVideoAfter', () => {
     expect(canAddVideoAfter([audio()], [audio()])).toBe(false);
   });
 
-  it('ignores cover art', () => {
+  it('counts every track, cover art and data too (the join takes them all)', () => {
     const cover = video({ index: 2, codec_name: 'mjpeg', disposition: { attached_pic: 1 } as FFprobeStream['disposition'] });
-    expect(canAddVideoAfter([video(), audio(), cover], [video(), audio()])).toBe(true);
+    expect(canAddVideoAfter([video(), audio(), cover], [video(), audio()])).toBe(false);
+    expect(canAddVideoAfter([video(), audio(), cover], [video(), audio(), cover])).toBe(true);
+    const data = { index: 2, codec_type: 'data', codec_name: 'bin_data' } as FFprobeStream;
+    expect(canAddVideoAfter([video(), audio(), data], [video(), audio()])).toBe(false);
+    expect(canAddVideoAfter([cover, audio()], [cover, audio()])).toBe(false);
   });
 });
 

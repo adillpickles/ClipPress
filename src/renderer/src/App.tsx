@@ -126,6 +126,7 @@ import {
   mapRecommendedDefaultFormat,
   getFfCommandLine,
   readKeyframesAroundTime,
+  abortFfmpegs,
 } from './ffmpeg';
 import { addDamagedStretch, createRecoveryBudget, getResumeTimes, reloadAt } from './damageRecovery';
 import {
@@ -4651,6 +4652,8 @@ function App() {
               signal: exportAbort.signal,
               makeClip: exportClip,
               isProof: wasEncodedOnGpu,
+              // As Cancel does: the FFmpegs running are this export's.
+              stopRunning: abortFfmpegs,
               results: clipResults,
             });
           } finally {
@@ -6917,9 +6920,15 @@ function App() {
     // Beside the recording, named after both.
     const { dir, name, ext } = parsePath(filePath);
     const joinedName = getJoinedName(name, parsePath(addedPath).name);
+    // A name nothing has: neither a file, nor edits kept for a recording of that name (left from one since deleted, or
+    // another's in a shared folder), which writing this one's edits would replace.
+    const getSavePaths = (mediaPath: string) => getProjectSavePaths(mediaPath, projectFileLocation, customOutDir, getProjectStoreEnv());
+    const isTaken = async (mediaPath: string) => (await Promise.all([mediaPath, ...getSavePaths(mediaPath)].map((path) => mainApi.pathExists(path)))).some(Boolean);
     let outPath = pathJoin(dir, `${joinedName}${ext}`);
     // eslint-disable-next-line no-await-in-loop
-    for (let n = 2; await mainApi.pathExists(outPath); n += 1) outPath = pathJoin(dir, `${joinedName} (${n})${ext}`);
+    for (let n = 2; await isTaken(outPath); n += 1) outPath = pathJoin(dir, `${joinedName} (${n})${ext}`);
+    // Which tracks the export keeps: the joined recording has the same ones.
+    const keptTracks = copyStreamIdsByFile[filePath];
 
     setWorking({ text: i18n.t('Adding the video') });
     let addedIndex = 0;
@@ -6964,7 +6973,7 @@ function App() {
         sounds,
       });
       // Where this recording's edits are kept, so it opens with them.
-      const [savePath] = getProjectSavePaths(outPath, projectFileLocation, customOutDir, getProjectStoreEnv());
+      const [savePath] = getSavePaths(outPath);
       invariant(savePath != null);
       await mkdir(dirname(savePath), { recursive: true });
       await writeLlcProject(savePath, withMediaDuration(encodeLlcProjectFile(project, joinedDuration), joinedDuration));
@@ -6973,12 +6982,13 @@ function App() {
     }
     await userOpenSingleFile({ path: outPath });
     // On the added video, so it's seen where it landed.
+    await whenVideoLoaded(outPath);
+    if (keptTracks != null) setCopyStreamIdsForPath(outPath, (opened) => ({ ...opened, ...keptTracks }));
     if (!invertCutSegments) {
-      await whenVideoLoaded(outPath);
       setCurrentSegIndex(addedIndex);
       seekAbs(fileDuration);
     }
-  }, [concatFiles, cropShape, customOutDir, customTagsByFile, cutSegments, ffmpegExperimental, fileDuration, fileFormat, filePath, invertCutSegments, mainStreams, movFastStart, overlayClips, paramsByStreamId, preserveMovData, projectFileLocation, seekAbs, setCurrentSegIndex, setProgress, setWorking, showNotification, sounds, userOpenSingleFile, whenVideoLoaded]);
+  }, [concatFiles, copyStreamIdsByFile, setCopyStreamIdsForPath, cropShape, customOutDir, customTagsByFile, cutSegments, ffmpegExperimental, fileDuration, fileFormat, filePath, invertCutSegments, mainStreams, movFastStart, overlayClips, paramsByStreamId, preserveMovData, projectFileLocation, seekAbs, setCurrentSegIndex, setProgress, setWorking, showNotification, sounds, userOpenSingleFile, whenVideoLoaded]);
 
   const userOpenFiles = useCallback(
     async (newFilePathsIn?: string[]) => {
