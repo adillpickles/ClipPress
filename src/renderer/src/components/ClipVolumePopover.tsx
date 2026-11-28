@@ -17,7 +17,7 @@ export interface ClipVolumeChange {
  * right-clicking the clip on the audio track. It changes the export, on top of the track volume (when that isn't
  * 100%, a line says what the clip really plays at).
  */
-function ClipVolumePopover({ anchor, title, clipLabel, audioGainDb, audioMuted, trackGainDb, onChange, onClose, fallbackFocus }: {
+function ClipVolumePopover({ anchor, title, clipLabel, audioGainDb, audioMuted, trackGainDb, onChange, onClose, fallbackFocus, onMutePart }: {
   anchor: HTMLElement | { x: number, y: number },
   /** Its heading: "Clip volume" unless said (an added sound's, a quiet stretch's). */
   title?: string | undefined,
@@ -31,6 +31,8 @@ function ClipVolumePopover({ anchor, title, clipLabel, audioGainDb, audioMuted, 
   onClose: () => void,
   /** Where focus goes on closing when its opener is gone (the volume badge goes once the clip is back to 100%). */
   fallbackFocus?: (() => HTMLElement | null | undefined) | undefined,
+  /** An added sound's: starts marking a part of it to mute (the next drag across it; Alt + drag does it directly). */
+  onMutePart?: (() => void) | undefined,
 }) {
   const { t } = useTranslation();
   const ticksId = useId();
@@ -139,6 +141,15 @@ function ClipVolumePopover({ anchor, title, clipLabel, audioGainDb, audioMuted, 
         </button>
       </div>
       {playsAt != null && <div className={styles['playsAt']}>{playsAt}</div>}
+      {onMutePart != null && (
+        <div className={styles['footer']}>
+          <button type="button" className={styles['footerButton']} onClick={onMutePart} title={t('Then drag across the part of the sound to mute')}>
+            <FiVolumeX aria-hidden />
+            {t('Mute a part')}
+          </button>
+          <span className={styles['footerKeys']} aria-hidden><kbd>Alt</kbd>+<kbd>{t('Drag')}</kbd></span>
+        </div>
+      )}
     </AnchoredPopover>
   );
 }

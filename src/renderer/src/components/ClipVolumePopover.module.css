@@ -92,3 +92,46 @@
   color: var(--cp-text-muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* An added sound's "Mute a part", under a line of its own. */
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  margin-top: .55rem;
+  padding-top: .6rem;
+  border-top: 1px solid var(--cp-line);
+}
+
+.footerButton {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  height: 28px;
+  padding: 0 .65rem;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid var(--cp-line-strong);
+  font-size: .8125rem;
+  font-weight: 600;
+  transition: background-color .12s ease;
+}
+
+.footerButton:hover {
+  background: var(--cp-hover);
+}
+
+.footerButton:focus-visible {
+  box-shadow: var(--cp-focus-ring);
+}
+
+.footerKeys {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  color: var(--cp-text-subtle);
+  font-size: .7rem;
+}

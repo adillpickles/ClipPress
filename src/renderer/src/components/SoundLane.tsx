@@ -1,13 +1,13 @@
-import { memo, useLayoutEffect, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { FiMusic, FiVolumeX, FiX } from 'react-icons/fi';
 import { useTranslation } from 'react-i18next';
 
 import { peakBetween } from '../audioPeaks';
 import type { AudioPeaks } from '../audioPeaks';
-import type { AddedSound } from '../types';
+import type { AddedSound, QuietStretch } from '../types';
 import type { ExportedClipTime } from '../addedSounds';
-import { getAddedSoundFactor, getExportLength, getSoundPieces } from '../addedSounds';
+import { getAddedSoundFactor, getExportLength, getQuietFactor, getQuietFactorAt, getSoundPieces } from '../addedSounds';
 import useAudioPeaks from '../hooks/useAudioPeaks';
 import holdDragCursor from '../dragCursor';
 import { dbToPercent } from '../util/audioGain';
@@ -42,7 +42,7 @@ function useExportScale(clips: readonly ExportedClipTime[], getSegmentLanePercen
 }
 
 /** The waveform of a stretch of the sound, in a piece of its strip. */
-function PieceWave({ peaks, fileStart, fileEnd, factor }: { peaks: AudioPeaks | undefined, fileStart: number, fileEnd: number, factor: number }) {
+function PieceWave({ peaks, fileStart, fileEnd, factor, quiet }: { peaks: AudioPeaks | undefined, fileStart: number, fileEnd: number, factor: number, quiet: readonly QuietStretch[] | undefined }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -63,20 +63,27 @@ function PieceWave({ peaks, fileStart, fileEnd, factor }: { peaks: AudioPeaks | 
     const perPx = (fileEnd - fileStart) / w;
     for (let x = 0; x < w; x += 1) {
       const from = fileStart + (x * perPx);
-      const h = Math.max(1, Math.min(1, peakBetween(peaks, from, from + perPx) * factor) * (height - 2));
+      // A quiet part shows lower, a muted one flat.
+      const h = Math.max(1, Math.min(1, peakBetween(peaks, from, from + perPx) * factor * getQuietFactorAt(quiet, from + (perPx / 2))) * (height - 2));
       ctx.fillRect(x, mid - (h / 2), 1, h);
     }
   });
   return <canvas ref={canvasRef} className={styles['wave']} aria-hidden />;
 }
 
-function SoundStrip({ sound, clips, getSegmentLanePercent, laneRef, onChange, onEditVolume }: {
+function SoundStrip({ sound, clips, getSegmentLanePercent, laneRef, onChange, onEditVolume, marking, onMarkEnd, onAddQuiet, onEditQuiet }: {
   sound: AddedSound,
   clips: readonly ExportedClipTime[],
   getSegmentLanePercent: (segId: string) => (time: number) => number,
   laneRef: React.RefObject<HTMLDivElement>,
   onChange: SoundChange,
   onEditVolume: (soundId: string, point: { x: number, y: number }) => void,
+  /** "Mute a part" was pressed for this sound: the next drag across it marks the part, instead of sliding it. */
+  marking: boolean,
+  onMarkEnd?: (() => void) | undefined,
+  /** A part to mute, in the sound file's seconds. */
+  onAddQuiet?: ((soundId: string, start: number, end: number) => void) | undefined,
+  onEditQuiet?: ((soundId: string, stretchAt: number, point: { x: number, y: number }) => void) | undefined,
 }) {
   const { t } = useTranslation();
   const { peaks } = useAudioPeaks({ filePath: sound.path, streamIndex: undefined, duration: sound.duration, enabled: true, cacheKey: `sound|${sound.path}|${sound.duration}` });
@@ -84,12 +91,47 @@ function SoundStrip({ sound, clips, getSegmentLanePercent, laneRef, onChange, on
   const { toOutput } = useExportScale(clips, getSegmentLanePercent);
   const name = sound.path.split(/[/\\]/).pop() ?? '';
   const factor = getAddedSoundFactor(sound);
+  // The part being marked, in the file's seconds.
+  const [pending, setPending] = useState<{ from: number, to: number }>();
+
+  // Marking a part to mute (Alt + drag, or after "Mute a part"): from where the pointer is pressed to where it's let go.
+  const onMarkPress = (e: ReactMouseEvent) => {
+    const lane = laneRef.current;
+    if (lane == null || onAddQuiet == null) return;
+    const fileAt = (clientX: number) => {
+      const percent = ((clientX - lane.getBoundingClientRect().left) / Math.max(1, lane.offsetWidth)) * 100;
+      return Math.min(sound.end, Math.max(sound.start, sound.start + (toOutput(percent) - sound.at)));
+    };
+    const from = fileAt(e.clientX);
+    let to = from;
+    const release = holdDragCursor('crosshair');
+    const onMove = (e2: MouseEvent) => {
+      to = fileAt(e2.clientX);
+      setPending({ from, to });
+    };
+    const onUp = () => {
+      release();
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+      setPending(undefined);
+      if (Math.abs(to - from) >= 0.05) onAddQuiet(sound.soundId, Math.min(from, to), Math.max(from, to));
+      onMarkEnd?.();
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
+  };
 
   // Moving it (its body) or trimming an end: in seconds of the finished video, from where the pointer was pressed.
   const onPress = (mode: 'move' | 'start' | 'end') => (e: ReactMouseEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    if (mode === 'move' && (marking || e.altKey)) {
+      onMarkPress(e);
+      return;
+    }
     const lane = laneRef.current;
     if (lane == null) return;
     const percentAt = (clientX: number) => ((clientX - lane.getBoundingClientRect().left) / Math.max(1, lane.offsetWidth)) * 100;
@@ -146,13 +188,42 @@ function SoundStrip({ sound, clips, getSegmentLanePercent, laneRef, onChange, on
           // eslint-disable-next-line jsx-a11y/no-static-element-interactions
           <div
             key={`${piece.segId}:${piece.outStart}`}
-            className={[styles['piece'], first ? styles['pieceFirst'] : '', last ? styles['pieceLast'] : ''].join(' ')}
+            className={[styles['piece'], first ? styles['pieceFirst'] : '', last ? styles['pieceLast'] : '', marking ? styles['pieceMarking'] : ''].join(' ')}
             style={{ left: `${left}%`, width: `${width}%` }}
             data-sound-id={sound.soundId}
             onMouseDown={onPress('move')}
             onContextMenuCapture={onContextMenu}
           >
-            <PieceWave peaks={peaks} fileStart={piece.fileStart} fileEnd={piece.fileEnd} factor={factor} />
+            <PieceWave peaks={peaks} fileStart={piece.fileStart} fileEnd={piece.fileEnd} factor={factor} quiet={sound.quiet} />
+            {[...(sound.quiet ?? []), ...(pending != null ? [{ start: Math.min(pending.from, pending.to), end: Math.max(pending.from, pending.to), pending: true }] : [])].flatMap((stretch) => {
+              // The part of it under this clip, as a share of the piece.
+              const from = Math.max(stretch.start, piece.fileStart);
+              const to = Math.min(stretch.end, piece.fileEnd);
+              if (!(to > from)) return [];
+              const share = (time: number) => ((time - piece.fileStart) / (piece.fileEnd - piece.fileStart)) * 100;
+              const place = { left: `${share(from)}%`, width: `${share(to) - share(from)}%` };
+              if ('pending' in stretch) return [<div key="pending" className={styles['quietPending']} style={place} aria-hidden />];
+              const stretchFactor = getQuietFactor(stretch);
+              return [(
+                <div key={stretch.start} className={styles['quiet']} style={place}>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    className={styles['quietButton']}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      onEditQuiet?.(sound.soundId, from, { x: rect.left + (rect.width / 2), y: rect.top });
+                    }}
+                    title={t('Stretch volume')}
+                    aria-label={t('Stretch volume')}
+                  >
+                    {stretchFactor === 0 ? <FiVolumeX aria-hidden /> : `${Math.round(stretchFactor * 100)}%`}
+                  </button>
+                </div>
+              )];
+            })}
             {first && (
               <span className={styles['label']}>
                 {sound.muted === true ? <FiVolumeX aria-hidden /> : <FiMusic aria-hidden />}
@@ -178,19 +249,44 @@ function SoundStrip({ sound, clips, getSegmentLanePercent, laneRef, onChange, on
  * The sounds added under the video (Beta 7): each plays straight through the finished video, so it's drawn under the
  * exported clips, one after the other, and not where the recording is grey.
  */
-function SoundLane({ sounds, clips, height, getSegmentLanePercent, onChange, onEditVolume }: {
+function SoundLane({ sounds, clips, height, getSegmentLanePercent, onChange, onEditVolume, markingSoundId, onMarkEnd, onAddQuiet, onEditQuiet }: {
   sounds: readonly AddedSound[],
   clips: readonly ExportedClipTime[],
   height: number,
   getSegmentLanePercent: (segId: string) => (time: number) => number,
   onChange: SoundChange,
   onEditVolume: (soundId: string, point: { x: number, y: number }) => void,
+  /** The sound whose "Mute a part" was pressed: its next drag marks the part. */
+  markingSoundId?: string | undefined,
+  onMarkEnd?: (() => void) | undefined,
+  onAddQuiet?: ((soundId: string, start: number, end: number) => void) | undefined,
+  onEditQuiet?: ((soundId: string, stretchAt: number, point: { x: number, y: number }) => void) | undefined,
 }) {
   const laneRef = useRef<HTMLDivElement>(null);
+  // Marking is called off by Escape, or by pressing anywhere but on that sound.
+  useEffect(() => {
+    if (markingSoundId == null || onMarkEnd == null) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onMarkEnd();
+    };
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest(`[data-sound-id="${CSS.escape(markingSoundId)}"]`) != null) return;
+      onMarkEnd();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('mousedown', onMouseDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('mousedown', onMouseDown, true);
+    };
+  }, [markingSoundId, onMarkEnd]);
   return (
     <div ref={laneRef} className={styles['lane']} style={{ height }}>
       {sounds.map((sound) => (
-        <SoundStrip key={sound.soundId} sound={sound} clips={clips} getSegmentLanePercent={getSegmentLanePercent} laneRef={laneRef} onChange={onChange} onEditVolume={onEditVolume} />
+        <SoundStrip key={sound.soundId} sound={sound} clips={clips} getSegmentLanePercent={getSegmentLanePercent} laneRef={laneRef} onChange={onChange} onEditVolume={onEditVolume} marking={sound.soundId === markingSoundId} onMarkEnd={onMarkEnd} onAddQuiet={onAddQuiet} onEditQuiet={onEditQuiet} />
       ))}
     </div>
   );

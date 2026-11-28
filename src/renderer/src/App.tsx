@@ -1713,6 +1713,11 @@ function App() {
   // A drag across the recording's sound mutes that stretch; its button sets how quiet.
   const addRecordingQuietStretch = useCallback((ranges: { start: number, end: number }[]) => changeQuietStretches(undefined, (quiet) => ranges.reduce((all, { start, end }) => addQuietStretch(all, { start, end, muted: true }), quiet)), [changeQuietStretches]);
   const editRecordingQuiet = useCallback((stretchAt: number, anchor: { x: number, y: number }) => setSoundVolumeEditor({ soundId: undefined, stretchAt, anchor }), []);
+  // The same on an added sound, where a plain drag slides it: "Mute a part" in its volume popover (or Alt + drag) marks one.
+  const [markingSoundId, setMarkingSoundId] = useState<string>();
+  const endSoundMarking = useCallback(() => setMarkingSoundId(undefined), []);
+  const addSoundQuietStretch = useCallback((soundId: string, start: number, end: number) => changeQuietStretches(soundId, (quiet) => addQuietStretch(quiet, { start, end, muted: true })), [changeQuietStretches]);
+  const editSoundQuiet = useCallback((soundId: string, stretchAt: number, anchor: { x: number, y: number }) => setSoundVolumeEditor({ soundId, stretchAt, anchor }), []);
   const soundVolumeEditorSound = soundVolumeEditor?.soundId != null ? sounds.added.find((sound) => sound.soundId === soundVolumeEditor.soundId) : undefined;
   const soundVolumeEditorStretch = soundVolumeEditor != null && soundVolumeEditor.stretchAt != null
     ? (soundVolumeEditor.soundId == null ? sounds.recordingQuiet : soundVolumeEditorSound?.quiet ?? []).find((stretch) => soundVolumeEditor.stretchAt! >= stretch.start && soundVolumeEditor.stretchAt! < stretch.end)
@@ -8757,6 +8762,10 @@ function App() {
                           exportedClipTimes={exportedClipTimes}
                           onChangeAddedSound={changeAddedSound}
                           onEditSoundVolume={editSoundVolume}
+                          markingSoundId={markingSoundId}
+                          onSoundMarkEnd={endSoundMarking}
+                          onAddSoundQuiet={addSoundQuietStretch}
+                          onEditSoundQuiet={editSoundQuiet}
                           recordingQuiet={sounds.recordingQuiet}
                           onAddQuietStretch={simpleMode ? addRecordingQuietStretch : undefined}
                           onEditQuiet={editRecordingQuiet}
@@ -8908,6 +8917,10 @@ function App() {
                   trackGainDb={undefined}
                   onChange={onSoundVolumeChange}
                   onClose={closeSoundVolumeEditor}
+                  onMutePart={soundVolumeEditorStretch == null ? () => {
+                    setMarkingSoundId(soundVolumeEditor.soundId);
+                    closeSoundVolumeEditor();
+                  } : undefined}
                 />
               )}
 

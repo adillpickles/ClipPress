@@ -167,9 +167,11 @@ const laneHeightTransition = 'height .2s ease';
  */
 const maxLanePx = 2 ** 24;
 /**
- * Texts that share their time split the text lane into (at most two, see getTextLaneRows) rows of 11px; the
- * lane keeps its height (so the preview keeps its size).
+ * Texts that share their time split the text lane into (at most two, see getTextLaneRows) rows. In the simple editor
+ * the lane then takes `tallTextLaneExtra` px from the Clips lane, so each row is a readable 15 to 17px and the lanes'
+ * total (and with it the preview's size) stays the same; advanced mode keeps the lane's height and its rows of 11px.
  */
+const tallTextLaneExtra = 12;
 const stackedTextInset = 2;
 const stackedTextGap = 1;
 
@@ -217,6 +219,10 @@ function Timeline({
   exportedClipTimes,
   onChangeAddedSound,
   onEditSoundVolume,
+  markingSoundId,
+  onSoundMarkEnd,
+  onAddSoundQuiet,
+  onEditSoundQuiet,
   recordingQuiet,
   onAddQuietStretch,
   onEditQuiet,
@@ -295,6 +301,11 @@ function Timeline({
   exportedClipTimes?: readonly ExportedClipTime[] | undefined,
   onChangeAddedSound?: SoundChange | undefined,
   onEditSoundVolume?: ((soundId: string, point: { x: number, y: number }) => void) | undefined,
+  /** A part of an added sound to mute: the sound being marked, and what a marked part and its button do. */
+  markingSoundId?: string | undefined,
+  onSoundMarkEnd?: (() => void) | undefined,
+  onAddSoundQuiet?: ((soundId: string, start: number, end: number) => void) | undefined,
+  onEditSoundQuiet?: ((soundId: string, stretchAt: number, point: { x: number, y: number }) => void) | undefined,
   /** Quiet or muted stretches of the recording's sound (Beta 7): dragging across the sound lane adds one. */
   recordingQuiet?: readonly QuietStretch[] | undefined,
   /** The stretches of the recording a drag across its sound covered (more than one across a clip shown out of order). */
@@ -423,8 +434,12 @@ function Timeline({
   // An added sound gets a lane of its own (Beta 7): the lanes share the height they had, so the preview keeps its size.
   const showSoundLane = simpleMode && !invertCutSegments && (addedSounds?.length ?? 0) > 0;
   const sharedLanes = showSoundLane && showAudioLane;
-  const textHeight = sharedLanes ? 24 : textLaneHeight;
-  const clipsHeight = simpleMode ? (sharedLanes ? 54 : simpleClipLaneHeight) : clipLaneHeight;
+  // Two things at once on the top lane (now, or when a drag along it began: the lane doesn't shrink under the pointer).
+  const hasStackedRows = (rows: ReadonlyMap<string, TextLaneRow>) => [...rows.values()].some((row) => row.rows > 1);
+  const tallTextLane = simpleMode && (hasStackedRows(textLaneRows) || (textDrag != null && hasStackedRows(textDrag.rows)));
+  const textLaneExtra = tallTextLane ? tallTextLaneExtra : 0;
+  const textHeight = (sharedLanes ? 24 : textLaneHeight) + textLaneExtra;
+  const clipsHeight = simpleMode ? (sharedLanes ? 54 : simpleClipLaneHeight) - textLaneExtra : clipLaneHeight;
   const audioHeight = sharedLanes ? 24 : audioLaneHeight;
   const soundHeight = showAudioLane ? 23 : audioLaneHeight;
   // Each clip's own placing when some are out of order (one function per clip, kept while the map is the same).
@@ -1234,7 +1249,8 @@ function Timeline({
                       key={overlayClip.overlayId}
                       role="button"
                       tabIndex={-1}
-                      className={[styles['textClip'], ...(selected ? [styles['textClipSelected']] : []), ...(stacked != null ? [styles['textClipStacked']] : [])].join(' ')}
+                      // In the taller lane a row has room for the usual look; a slim row gets the small one.
+                      className={[styles['textClip'], ...(selected ? [styles['textClipSelected']] : []), ...(stacked != null && !tallTextLane ? [styles['textClipStacked']] : [])].join(' ')}
                       title={overlayClip.type === 'text' ? overlayClip.text : t('Magnify')}
                       onMouseDown={onOverlayMouseDown(overlayClip, 'move')}
                       onContextMenuCapture={onOverlayContextMenu(overlayClip)}
@@ -1413,6 +1429,10 @@ function Timeline({
                 getSegmentLanePercent={getSegmentLanePercent}
                 onChange={onChangeAddedSound}
                 onEditVolume={onEditSoundVolume}
+                markingSoundId={markingSoundId}
+                onMarkEnd={onSoundMarkEnd}
+                onAddQuiet={onAddSoundQuiet}
+                onEditQuiet={onEditSoundQuiet}
               />
             )}
 

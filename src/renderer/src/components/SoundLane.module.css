@@ -104,7 +104,7 @@
   top: 0;
   bottom: 0;
   width: 7px;
-  z-index: 1;
+  z-index: 2;
   cursor: ew-resize;
 }
 
@@ -131,4 +131,30 @@
 
 .handleEnd {
   right: 0;
+}
+
+/* "Mute a part" was pressed: the next drag across this sound marks the part. */
+.pieceMarking {
+  cursor: crosshair;
+  box-shadow: 0 0 0 1.5px var(--cp-accent);
+}
+
+/* A quiet or muted part of the sound: the look of one on the recording's own sound, over the full strip. */
+.quiet {
+  composes: quiet from './AudioLane.module.css';
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+}
+
+.quietButton {
+  composes: quietButton from './AudioLane.module.css';
+  height: 12px;
+}
+
+.quietPending {
+  composes: quietPending from './AudioLane.module.css';
+  top: 0;
+  bottom: 0;
+  z-index: 1;
 }
