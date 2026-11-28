@@ -5,6 +5,7 @@ import { FiCheck, FiChevronDown, FiMinus, FiPlus, FiSearch } from 'react-icons/f
 
 import type { TextOverlayStyle } from '../textOverlays';
 import { defaultTextOverlayColor, getTextOverlayFontFamily } from '../textOverlays';
+import ColorPicker from './ColorPicker';
 import styles from './TextStyleBar.module.css';
 
 /** Colours that read on game footage, the app's teal among them; any other from the custom picker. */
@@ -46,6 +47,8 @@ export default function TextStyleBar({ style, sizePx, onChange, onSizeStep, onCo
 }) {
   const { t } = useTranslation();
   const [menu, setMenu] = useState<Menu>();
+  // The colour picker under the swatches, once the rainbow swatch is pressed.
+  const [customOpen, setCustomOpen] = useState(false);
   const [fonts, setFonts] = useState<string[]>();
   const [search, setSearch] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
@@ -81,6 +84,7 @@ export default function TextStyleBar({ style, sizePx, onChange, onSizeStep, onCo
 
   const toggle = (next: Menu) => {
     setSearch('');
+    setCustomOpen(false);
     setMenu((open) => (open === next ? undefined : next));
   };
   const color = style.color ?? defaultTextOverlayColor;
@@ -163,9 +167,8 @@ export default function TextStyleBar({ style, sizePx, onChange, onSizeStep, onCo
                 {swatch === color.toLowerCase() && <FiCheck aria-hidden />}
               </button>
             ))}
-            <span className={styles['custom']} title={t('Custom colour')}>
-              <input type="color" value={color} aria-label={t('Custom colour')} onChange={(event) => onColorDrag({ color: event.target.value })} />
-            </span>
+            <button type="button" role="menuitemradio" aria-checked={!swatches.includes(color.toLowerCase())} className={[styles['swatch'], styles['custom']].join(' ')} title={t('Custom colour')} aria-label={t('Custom colour')} aria-expanded={customOpen} onClick={() => setCustomOpen((open) => !open)} />
+            {customOpen && <div className={styles['picker']}><ColorPicker value={color} onChange={(hex) => onColorDrag({ color: hex })} /></div>}
           </div>
         )}
       </div>
@@ -177,15 +180,17 @@ export default function TextStyleBar({ style, sizePx, onChange, onSizeStep, onCo
         </button>
         {menu === 'outline' && (
           <div className={[styles['menu'], styles['swatchMenu']].join(' ')} role="menu" aria-label={t('Outline')}>
-            <button type="button" role="menuitemradio" aria-checked={style.outline == null} className={[styles['swatch'], styles['swatchNone']].join(' ')} title={t('None')} aria-label={t('None')} onClick={() => { onChange({ outline: undefined }); setMenu(undefined); }} />
+            <button type="button" role="menuitemradio" aria-checked={style.outline == null} className={styles['noneRow']} onClick={() => { onChange({ outline: undefined }); setMenu(undefined); }}>
+              <span className={[styles['swatch'], styles['swatchNone']].join(' ')} aria-hidden />
+              {t('None')}
+            </button>
             {swatches.map((swatch) => (
               <button key={swatch} type="button" role="menuitemradio" aria-checked={swatch === style.outline?.toLowerCase()} aria-label={swatch} className={styles['swatch']} style={{ background: swatch }} onClick={() => { onChange({ outline: swatch }); setMenu(undefined); }}>
                 {swatch === style.outline?.toLowerCase() && <FiCheck aria-hidden />}
               </button>
             ))}
-            <span className={styles['custom']} title={t('Custom colour')}>
-              <input type="color" value={style.outline ?? '#000000'} aria-label={t('Custom colour')} onChange={(event) => onColorDrag({ outline: event.target.value })} />
-            </span>
+            <button type="button" role="menuitemradio" aria-checked={style.outline != null && !swatches.includes(style.outline.toLowerCase())} className={[styles['swatch'], styles['custom']].join(' ')} title={t('Custom colour')} aria-label={t('Custom colour')} aria-expanded={customOpen} onClick={() => setCustomOpen((open) => !open)} />
+            {customOpen && <div className={styles['picker']}><ColorPicker value={style.outline ?? '#000000'} onChange={(hex) => onColorDrag({ outline: hex })} /></div>}
           </div>
         )}
       </div>

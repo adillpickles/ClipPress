@@ -1,0 +1,65 @@
+/* The app's own colour picker (ColorPicker.tsx): as wide as what it's put in. */
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.square,
+.hue {
+  position: relative;
+  border-radius: 8px;
+  cursor: crosshair;
+  touch-action: none;
+  outline: none;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .4);
+}
+
+/* White from the left, black from the bottom, over the hue. */
+.square {
+  height: 84px;
+  background-image: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
+}
+
+.hue {
+  height: 10px;
+  border-radius: 999px;
+  cursor: ew-resize;
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+
+.square:focus-visible,
+.hue:focus-visible {
+  box-shadow: var(--cp-focus-ring);
+}
+
+.dot {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-sizing: border-box;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .45), 0 1px 3px rgba(0, 0, 0, .4);
+  pointer-events: none;
+}
+
+.code {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--cp-line);
+  background: var(--cp-bg);
+  color: var(--cp-text);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-transform: lowercase;
+}
+
+.code:focus-visible {
+  border-color: var(--cp-accent);
+}
