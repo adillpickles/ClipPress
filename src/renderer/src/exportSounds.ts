@@ -1,4 +1,5 @@
 import { nanoid } from 'nanoid';
+import pMap from 'p-map';
 
 import type { AddedSound, QuietStretch } from './types';
 import type { ExportedClipTime } from './addedSounds';
@@ -12,6 +13,9 @@ import { getRealVideoStreams } from './util/streams';
 const { stat, utimes } = window.require('fs/promises');
 const { join, extname } = window.require('path');
 
+/** Files remade at once: the sound's encoder uses one processor core per file. */
+const filesAtOnce = 3;
+
 /** Below this a sound isn't worth keeping; the export then stays as it was, and says so. */
 const minFittedBitrate = 24_000;
 
@@ -19,7 +23,7 @@ const minFittedBitrate = 24_000;
  * Puts the sounds into the exported files (Beta 7): the added sounds where they play and the recording's quiet
  * stretches. Each file is remade beside ClipPress's temporary folder (the picture copied, only the sound encoded) and
  * then takes its place, keeping its file times. A file nothing changes in stays as it is. Resolves with the new size of
- * each file it remade.
+ * each file it remade. Several files (one per clip) are remade a few at a time.
  */
 export default async function putSoundsIntoExports({ files, sounds, recordingQuiet, clips, signal, sizes = new Map<string, number>() }: {
   /** `maxBytes`: the size the file was made to fit, which the remade one keeps to. */
@@ -31,9 +35,8 @@ export default async function putSoundsIntoExports({ files, sounds, recordingQui
   /** Filled as each file is remade: when a later file fails, the ones done before it are still known. */
   sizes?: Map<string, number> | undefined,
 }) {
-  for (const { path, window, maxBytes } of files) {
+  await pMap(files, async ({ path, window, maxBytes }) => {
     signal?.throwIfAborted();
-    // eslint-disable-next-line no-await-in-loop
     const meta = await readFileFfprobeMeta(path);
     const audioStreams = meta.streams.filter((stream) => stream.codec_type === 'audio');
     const duration = Number(meta.format.duration) || (window.outEnd - window.outStart);
@@ -54,16 +57,12 @@ export default async function putSoundsIntoExports({ files, sounds, recordingQui
     let bitrate = Number(audioStreams[0]?.bit_rate) || undefined;
     let args = argsAt(bitrate);
     // Nothing changes in this file: it stays as it is.
-    // eslint-disable-next-line no-continue
-    if (args == null) continue;
+    if (args == null) return;
     try {
-      // eslint-disable-next-line no-await-in-loop
       const { atime, mtime } = await stat(path);
       let size = 0;
       for (let attempt = 0; ; attempt += 1) {
-        // eslint-disable-next-line no-await-in-loop
         await runFfmpeg(args, signal != null ? { cancelSignal: signal } : {});
-        // eslint-disable-next-line no-await-in-loop
         ({ size } = await stat(tempPath));
         if (maxBytes == null || size <= maxBytes) break;
         // Over the size it was made to fit (the sound came out a little bigger): the sound is made again that much
@@ -74,16 +73,14 @@ export default async function putSoundsIntoExports({ files, sounds, recordingQui
         bitrate = next;
         args = argsAt(bitrate)!;
       }
-      // eslint-disable-next-line no-await-in-loop
       await moveExportWithRetry(tempPath, path, true);
-      // eslint-disable-next-line no-await-in-loop
       await utimes(path, atime, mtime).catch(() => undefined);
       sizes.set(path, size);
     } catch (err) {
-      // eslint-disable-next-line no-await-in-loop
       await unlinkWithRetry(tempPath).catch(() => undefined);
       throw err;
     }
-  }
+    // Every file gets its turn and is finished before a failure is reported: none is still being replaced afterwards.
+  }, { concurrency: filesAtOnce, stopOnError: false });
   return sizes;
 }
