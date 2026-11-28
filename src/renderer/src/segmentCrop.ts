@@ -152,8 +152,11 @@ export function getCropOutputSize(ratio: number, videoWidth: number, videoHeight
   const frameWidth = even(videoWidth);
   const frameHeight = even(videoHeight);
   if (sameRatio(ratio, 1)) return { width: frameWidth, height: frameHeight };
-  if (ratio < 1) return { width: even(frameWidth * ratio), height: frameHeight };
-  return { width: frameWidth, height: even(frameHeight / ratio) };
+  // Every clip of an export must come out the same size, or they can't be joined: a clip's ratio is its width over
+  // its height, which differs from the next clip's in the last decimal (810 px could become 809.9999999, then 808).
+  const whole = (pixels: number) => even(Math.round(pixels * 1e4) / 1e4);
+  if (ratio < 1) return { width: whole(frameWidth * ratio), height: frameHeight };
+  return { width: frameWidth, height: whole(frameHeight / ratio) };
 }
 
 /** The ratio every clip of an export is cropped to (they share the export's shape): 1 when none is. */

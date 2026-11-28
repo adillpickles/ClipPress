@@ -117,6 +117,11 @@ describe('crop shapes', () => {
     expect(getCropOutputSize(1, 1920, 1080)).toEqual({ width: 1920, height: 1080 });
     expect(getCropOutputSize(vertical, 1920, 1080)).toEqual({ width: 606, height: 1080 });
     expect(getCropOutputSize(getCropShapeRatio('16:9', 1440, 1080), 1440, 1080)).toEqual({ width: 1440, height: 810 });
+    // Every zoom of a shape comes out the same size, so the clips of an export can be joined (2560 x 1440 gave 810 and 808).
+    const shape = fitCropToRatio(undefined, getCropShapeRatio('9:16', 2560, 1440));
+    for (const zoom of [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12]) {
+      expect(getSegmentCropFilter({ crop: zoomSegmentCrop(shape, zoom) }, 2560, 1440)).toMatch(/scale=810:1440,setsar=1$/);
+    }
     const crop = fitCropToRatio(undefined, vertical);
     expect(getSegmentCropFilter({ crop }, 1920, 1080)).toBe('crop=606:1080:656:0,scale=606:1080,setsar=1');
     expect(getSegmentsCropRatio([{}, { crop }])).toBeCloseTo(vertical);

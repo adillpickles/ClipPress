@@ -8,7 +8,7 @@ import {
   fitTextOverlayBox,
   getOverlayFontSize,
   getRotatedVideoDimensions,
-  getTextOverlayFont,
+  getTextOverlayFontFamily,
   getTextOverlayOffsetAt,
   getTextOverlayOutlineWidth,
   getTextOverlayUnderlineRects,
@@ -38,7 +38,11 @@ type Gesture = { kind: 'move' } | { kind: 'corner', corner: TextBoxCorner } | { 
 /** A text as the export draws it (renderTextOverlayPng): its font, colour, outline and underline, at the export's size. */
 function getPreviewTextStyle(style: TextOverlayStyle, fontSizePx: number): CSSProperties {
   return {
-    font: getTextOverlayFont(style, fontSizePx),
+    // Not the `font` shorthand: setting it again on a change of font would put the line height back to normal.
+    fontStyle: style.italic === true ? 'italic' : 'normal',
+    fontWeight: style.bold === true ? 'bold' : 'normal',
+    fontSize: `${fontSizePx}px`,
+    fontFamily: getTextOverlayFontFamily(style),
     lineHeight: textOverlayLineHeight,
     color: style.color ?? 'rgba(255, 255, 255, 0.98)',
     textShadow: '0 1px 4px rgba(0, 0, 0, 0.9)',

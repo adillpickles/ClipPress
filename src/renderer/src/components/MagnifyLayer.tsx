@@ -22,8 +22,12 @@ const clampBox = (box: OverlayBox): OverlayBox => {
   return { width, height, x: Math.min(1 - width, Math.max(0, box.x)), y: Math.min(1 - height, Math.max(0, box.y)) };
 };
 
-/** The copy keeps the part's shape: its height follows its width. */
-const fitBoxToSource = (box: OverlayBox, source: OverlayBox) => clampBox({ ...box, height: box.width * (source.height / source.width) });
+/** The copy keeps the part's shape: its height follows its width, and a tall part's copy is only as wide as still fits. */
+const fitBoxToSource = (box: OverlayBox, source: OverlayBox) => {
+  const shape = source.height / source.width;
+  const width = Math.min(Math.max(box.width, minSize, minSize / shape), 1, 1 / shape);
+  return clampBox({ ...box, width, height: width * shape });
+};
 
 /** The enlarged copy, drawn from the video's own picture each time a new frame shows. */
 function MagnifiedCopy({ clip, videoRef, crop }: { clip: MagnifyOverlayClip, videoRef: RefObject<HTMLVideoElement>, crop: SegmentCrop }) {
