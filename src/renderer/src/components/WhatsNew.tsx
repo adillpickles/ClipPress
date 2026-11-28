@@ -54,7 +54,8 @@ export default function WhatsNew() {
     doneRef.current?.click();
   }, []);
 
-  if (matchingVersions.length === 0) return null;
+  const newestVersion = matchingVersions[0]?.version;
+  if (newestVersion == null) return null;
 
   return (
     <Dialog.Root defaultOpen>
@@ -66,35 +67,30 @@ export default function WhatsNew() {
           </Dialog.Title>
 
           <div className={styles['versions']}>
-            {matchingVersions.map(({ version, highlightsMd }, i) => {
-              // +1 because reverse order
-              const prevVersion = matchingVersions[i + 1]?.version ?? initialLastAppVersion;
+            {matchingVersions.map(({ version, highlightsMd }) => (
+              <div key={version} className={styles['version']}>
+                {!(isMasBuild && matchingVersions.length === 1) && <h2>{formatVersion(version)}</h2>}
 
-              return (
-                <div key={version} className={styles['version']}>
-                  {!(isMasBuild && matchingVersions.length === 1) && <h2>{formatVersion(version)}</h2>}
-
-                  {highlightsMd != null && (
-                    <Suspense fallback={<div style={{ minHeight: '3em' }} />}>
-                      <WhatsNewMarkdown>{highlightsMd}</WhatsNewMarkdown>
-                    </Suspense>
-                  )}
-
-                  {/* The highlights stay short; everything else is one click away. */}
-                  <div className={styles['links']}>
-                    <Button variant="ghost" size="sm" onClick={() => shell.openExternal(getReleaseUrl(version))}><FiFileText aria-hidden /> {t('All release notes')}</Button>
-                    <Button variant="ghost" size="sm" onClick={() => shell.openExternal(compareReleasesUrl(prevVersion, version))}><FiCode aria-hidden /> {t('All code changes')}</Button>
-                  </div>
-                </div>
-              );
-            })}
+                {highlightsMd != null && (
+                  <Suspense fallback={<div style={{ minHeight: '3em' }} />}>
+                    <WhatsNewMarkdown>{highlightsMd}</WhatsNewMarkdown>
+                  </Suspense>
+                )}
+              </div>
+            ))}
           </div>
 
-          <Dialog.ButtonRow>
+          {/* The highlights stay short; everything else is one click away. One row: the links, then the way out. */}
+          <div className={styles['footer']}>
+            <div className={styles['links']}>
+              <Button variant="ghost" size="sm" onClick={() => shell.openExternal(getReleaseUrl(newestVersion))}><FiFileText aria-hidden /> {t('All release notes')}</Button>
+              <Button variant="ghost" size="sm" onClick={() => shell.openExternal(compareReleasesUrl(initialLastAppVersion, newestVersion))}><FiCode aria-hidden /> {t('All code changes')}</Button>
+            </div>
+
             <Dialog.Close asChild>
               <DialogButton ref={doneRef} primary>{t('Got it')}</DialogButton>
             </Dialog.Close>
-          </Dialog.ButtonRow>
+          </div>
 
         </Dialog.Content>
       </Dialog.Portal>
