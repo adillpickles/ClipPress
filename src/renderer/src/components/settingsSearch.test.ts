@@ -28,6 +28,21 @@ describe('settingMatchesSearch', () => {
     expect(settingMatchesSearch('snapshot jpeg', imageFormat)).toBe(false);
   });
 
+  test('finds a setting by the words its simple-editor wording dropped, kept as its extra words', () => {
+    const recycleEdits = {
+      label: 'Recycle edits with the original',
+      details: 'A clean-up after exporting follows its own "Move the recording\'s edits" choice instead.',
+      keywords: 'project file',
+      group: 'Your edits projects',
+    };
+    expect(settingMatchesSearch('project file', recycleEdits)).toBe(true);
+    expect(settingMatchesSearch('file', recycleEdits)).toBe(true);
+    // Words from its heading and its own text together.
+    expect(settingMatchesSearch('projects recycle', recycleEdits)).toBe(true);
+    // Not by its explanation, which doesn't show the word: its "i" stays unlit.
+    expect(isFoundInHelp('file', recycleEdits)).toBe(false);
+  });
+
   test("lights the \"i\" only when the explanation found it and the name didn't", () => {
     expect(isFoundInHelp('captured', imageFormat)).toBe(true);
     expect(isFoundInHelp('image', imageFormat)).toBe(false);

@@ -1,8 +1,8 @@
 import type { CleanupChoicesType } from './dialogs';
 
 /**
- * What happens to the recording after an export, for Settings > Export > "After exporting". Follows the
- * export code in App.tsx: the clean-up runs only when "Do this automatically after each export" is on (and
+ * What happens to the recording after an export, for Settings > Export > After exporting > "Clean up files". Follows
+ * the export code in App.tsx: the clean-up runs only when "Do this automatically after each export" is on (and
  * then asks first if "Ask me each time" is on); without it, simple mode still closes the recording when
  * "Close the recording" is ticked. Moving the original to the Recycle Bin is left out: it has its own switch.
  */
@@ -31,9 +31,9 @@ export default function getAfterExportAction(choices: CleanupChoicesType, simple
 }
 
 /**
- * Whether the original's edits go to the Recycle Bin with it after an export: Settings > Projects > "Recycle edits with
- * the original" (`recycleEdits`), unless the clean-up that runs after this export (asked, or done automatically) has
- * "Move the project file" unticked. That box is a choice made for this export, so it decides.
+ * Whether the original's edits go to the Recycle Bin with it after an export: Settings > Editing > Your edits >
+ * "Recycle edits with the original" (`recycleEdits`), unless the clean-up that runs after this export (asked, or done
+ * automatically) has "Move the project file" unticked. That box is a choice made for this export, so it decides.
  */
 export function shouldRecycleEditsWithOriginal(recycleEdits: boolean, cleanupChoices: CleanupChoicesType | undefined) {
   return recycleEdits && (cleanupChoices == null || cleanupChoices.trashProjectFile === true);
@@ -41,8 +41,8 @@ export function shouldRecycleEditsWithOriginal(recycleEdits: boolean, cleanupCho
 
 /**
  * Whether the original goes to the Recycle Bin after an export. When the clean-up dialog was shown for this export
- * (`asked`), its "Move the original recording" box decides, and Cancel keeps it; otherwise Settings > Export > "Move the
- * original to the Recycle Bin after export" (`recycleOriginal`) does.
+ * (`asked`), its "Move the original recording" box decides, and Cancel keeps it; otherwise Settings > Export > After
+ * exporting > "Move the original to the Recycle Bin" (`recycleOriginal`) does.
  */
 export function shouldRecycleOriginalAfterExport(recycleOriginal: boolean, asked: boolean, cleanupChoices: CleanupChoicesType | undefined) {
   return asked ? cleanupChoices?.trashSourceFile === true : recycleOriginal;

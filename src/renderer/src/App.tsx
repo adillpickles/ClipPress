@@ -926,6 +926,11 @@ function App() {
     electron.ipcRenderer.send('setSimpleMode', simpleMode);
   }, [simpleMode]);
 
+  // The window's native parts take a theme switch at once, not at the next start.
+  useEffect(() => {
+    electron.ipcRenderer.send('setDarkMode', darkMode);
+  }, [darkMode]);
+
   const isFileOpened = !!filePath;
 
   const onOutputFormatUserChange = useCallback(
@@ -3745,7 +3750,7 @@ function App() {
   }, [filePath, filmstrip.frames, openExportFailedDialog, outputPlaybackRate, segmentsToExport, showNotification, t]);
 
   /**
-   * Settings > Export > "Move the original to the Recycle Bin after export". Only after every planned file was
+   * Settings > Export > After exporting > "Move the original to the Recycle Bin". Only after every planned file was
    * written and checked, only through the Recycle Bin, and never if the original changed during the export.
    * Returns whether the recording was closed for it.
    */
@@ -3803,7 +3808,7 @@ function App() {
     } else if (result.recycled) {
       // Not in Recent as "Missing": ClipPress recycled it on purpose, and the result says so.
       setRecentFiles((list) => removeRecentFile(list, sourcePath, isWindows || isMac));
-      // Settings > Projects > "Recycle edits with the original": every copy of them, so none brings them back (#91).
+      // Settings > Editing > Your edits > "Recycle edits with the original": every copy of them, so none brings them back (#91).
       const editsRecycled = shouldRecycleEditsWithOriginal(trashProjectWithSource, cleanupAfter) && (await recycleRecordingProjectCopies(sourcePath, customOutDir, deleteProjectFile)) > 0;
       highlights.add(editsRecycled
         ? i18n.t('The original recording and its edits were moved to the Recycle Bin.')
@@ -3837,7 +3842,7 @@ function App() {
     return trashResponse;
   }, [cleanupChoices, openCleanupFilesDialog, setCleanupChoices, setTrashSourceAfterExport, trashSourceAfterExport]);
 
-  // Settings > After exporting > "Choose…" only picks what happens later, so its dialog saves instead of cleaning up.
+  // Settings > Export > Clean up files > "Choose…" only picks what happens later, so its dialog saves instead of cleaning up.
   const changeCleanupChoices = useCallback(() => askForCleanupChoices({ saveOnly: true }), [askForCleanupChoices]);
 
   const cleanupFilesDialog = useCallback(async () => {

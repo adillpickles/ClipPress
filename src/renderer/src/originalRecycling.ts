@@ -1,5 +1,5 @@
 /**
- * "Move the original to the Recycle Bin after export": only after every planned output was written and
+ * Settings' "Move the original to the Recycle Bin" (after exporting): only after every planned output was written and
  * checked, only ever through the Recycle Bin (never a permanent delete), and never if the original changed
  * since the export started.
  */

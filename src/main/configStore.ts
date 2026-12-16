@@ -387,7 +387,7 @@ export async function init({ customConfigDir }: { customConfigDir: string | unde
   }
 
   // "Move the original to the trash" + "Do this automatically after each export" in the clean-up dialog is now the
-  // Export setting "Move the original to the Recycle Bin after export", which never deletes permanently.
+  // Export setting "Move the original to the Recycle Bin" (under After exporting), which never deletes permanently.
   // Only an unattended setup (no "Ask me each time") becomes the switch, and the old automatic trigger is
   // retired so that turning the switch off really stops it. Asked-each-time setups keep asking.
   const legacyCleanupChoices = store.get('cleanupChoices') as (Config['cleanupChoices'] & { trashSourceFile?: boolean }) | undefined;

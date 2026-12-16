@@ -1,14 +1,16 @@
+/* No taller than its knob, so its focus ring hugs it. */
 .slider {
+  height: 1rem;
   margin: 0;
   accent-color: var(--cp-accent);
   cursor: pointer;
 }
 
-/* A rounded ring like the Select's, rather than the square outline inputs get. */
+/* A rounded ring with a clear gap (whatever is behind shows through), rather than the square outline inputs get. */
 .slider:focus-visible {
-  outline: none;
+  outline: 2px solid var(--cp-focus-color);
+  outline-offset: 2px;
   border-radius: 999px;
-  box-shadow: var(--cp-focus-ring);
 }
 
 /* As a disabled Select. */

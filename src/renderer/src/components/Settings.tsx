@@ -1,5 +1,5 @@
 import type { ChangeEventHandler, KeyboardEventHandler, ReactNode } from 'react';
-import { memo, useCallback, useId, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { FiChevronRight, FiFolder, FiSearch } from 'react-icons/fi';
 import { useTranslation } from 'react-i18next';
 import invariant from 'tiny-invariant';
@@ -72,6 +72,20 @@ function Settings({
   // Searching shows the matching settings of every tab at once.
   const [query, setQuery] = useState('');
   const searching = query.trim() !== '';
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // Escape in the search box clears a search first; only one with nothing to clear closes Settings. The dialog closes on
+  // any Escape not already handled, from a listener on the document, so this one listens on the window, before it.
+  useEffect(() => {
+    if (query === '') return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.target !== searchRef.current) return;
+      e.preventDefault();
+      setQuery('');
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [query]);
   const projectLocationId = useId();
   const showProjectsFolder = useCallback(() => {
     window.require('electron').shell.openPath(getProjectsDir(getProjectStoreEnv())).catch?.(() => undefined);
@@ -362,13 +376,15 @@ function Settings({
                   <>
                     {t('In ClipPress: your recording folders stay clean.')}
                     <br />
-                    {t('Next to the recording: a small project file beside each edited recording.')}
+                    {simpleMode ? t('Next to the recording: a small file of its edits beside each edited recording.') : t('Next to the recording: a small project file beside each edited recording.')}
                     <br />
                     {t('Both: a copy in each place, in case one is lost.')}
                     <br />
-                    {t('In the export folder: a project file beside your exports, or next to the recording while none is chosen.')}
+                    {simpleMode ? t('In the export folder: a file of the edits beside your exports, or next to the recording while none is chosen.') : t('In the export folder: a project file beside your exports, or next to the recording while none is chosen.')}
                   </>
                 )}
+                // The words the simple editor's explanations no longer use still find it, as they do in advanced mode.
+                keywords={t('project file')}
                 controlId={projectLocationId}
               >
                 <div className={styles['inlineControls']}>
@@ -406,6 +422,7 @@ function Settings({
                     {simpleMode ? t('A clean-up after exporting follows its own "Move the recording\'s edits" choice instead.') : t('A clean-up after exporting follows its own "Move the project file" choice instead.')}
                   </>
                 )}
+                keywords={t('project file')}
                 revert={switchBack(trashProjectWithSource, settingDefaults.trashProjectWithSource, setTrashProjectWithSource)}
               >
                 <Switch checked={trashProjectWithSource} onCheckedChange={setTrashProjectWithSource} aria-label={t('Recycle edits with the original')} />
@@ -591,11 +608,11 @@ function Settings({
             <SettingsGroup title={t('After exporting')}>
               <SettingRow
                 label={t('Move the original to the Recycle Bin')}
-                description={t('After each export, once every exported file is saved and checked. Your clip keeps its own name.')}
+                description={t('After each export, only once every exported file is saved and checked. Your clip keeps its own name.')}
                 details={t('Never deleted permanently: if the Recycle Bin can\'t take the recording (too large, a drive without one, or in use), ClipPress keeps it and tells you.')}
                 revert={switchBack(trashSourceAfterExport, settingDefaults.trashSourceAfterExport, setTrashSourceAfterExport)}
               >
-                <Switch checked={trashSourceAfterExport} onCheckedChange={setTrashSourceAfterExport} aria-label={t('Move the original to the Recycle Bin after export')} />
+                <Switch checked={trashSourceAfterExport} onCheckedChange={setTrashSourceAfterExport} aria-label={t('Move the original to the Recycle Bin')} />
               </SettingRow>
 
               <SettingRow
@@ -701,7 +718,7 @@ function Settings({
         <div className={styles['navTop']}>
           <div className={styles['settingsSearch']}>
             <FiSearch aria-hidden />
-            <TextInput value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Search settings')} aria-label={t('Search settings')} />
+            <TextInput ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Search settings')} aria-label={t('Search settings')} />
           </div>
           <div className={styles['navList']} role="tablist" aria-orientation="vertical" onKeyDown={onTabListKeyDown}>
             {categories.map((c) => (

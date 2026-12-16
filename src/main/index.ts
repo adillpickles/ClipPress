@@ -241,11 +241,21 @@ function preloadAfterFirstPage() {
   import('file-type/node').catch((err: unknown) => logger.warn('Failed to load file-type', err));
 }
 
+/** The window's own colour, seen before the page draws and at its edges while resizing: the page's background. */
+const getWindowBackground = (darkMode: boolean) => (darkMode ? '#111317' : '#f5f7fb');
+
+/**
+ * Native surfaces (scrollbars, menus, the window behind the page) take ClipPress' theme rather than Windows', at start
+ * and whenever it is switched (https://www.electronjs.org/docs/latest/tutorial/dark-mode).
+ */
+function applyTheme(darkMode: boolean) {
+  nativeTheme.themeSource = darkMode ? 'dark' : 'light';
+  if (mainWindow != null && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(getWindowBackground(darkMode));
+}
+
 function createWindow() {
   const darkMode = configStore.get('darkMode');
-  // todo follow darkMode setting when user switches
-  // https://www.electronjs.org/docs/latest/tutorial/dark-mode
-  if (darkMode) nativeTheme.themeSource = 'dark';
+  applyTheme(darkMode);
 
   const savedBounds = getSavedBounds();
 
@@ -266,7 +276,7 @@ function createWindow() {
       webSecurity: !isDev,
       preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)),
     },
-    backgroundColor: darkMode ? '#111317' : '#f5f7fb',
+    backgroundColor: getWindowBackground(darkMode),
     minWidth: 960,
     minHeight: 680,
   });
@@ -630,6 +640,9 @@ async function init() {
     });
 
     ipcMain.on('setLanguage', (_e, newLanguage) => changeLanguage(newLanguage));
+    ipcMain.on('setDarkMode', (_e, darkMode: unknown) => {
+      if (typeof darkMode === 'boolean') applyTheme(darkMode);
+    });
     ipcMain.on('setSimpleMode', (_e, simpleMode: unknown) => {
       if (typeof simpleMode !== 'boolean' || simpleMode === menuSimpleMode) return;
       menuSimpleMode = simpleMode;
