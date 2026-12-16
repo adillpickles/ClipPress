@@ -52,8 +52,8 @@ export function getMovedSegments(segments: readonly TimelineSegment[]) {
  * Lays the source file out the way the edit plays: a retimed segment occupies its output
  * length and everything after it ripples, like Resolve's retime controls. Cut gaps stay at
  * normal speed. Where segments overlap, the first one in segment order sets the rate. Segments are in the export's
- * order: with `arrange` (the simple editor), one out of the recording's order is drawn where it was put
- * (getMovedSegments); without it every clip stays at its place in the recording, as in advanced mode.
+ * order: with `arrange` (the timeline, in either editor), one out of the recording's order is drawn where it was put
+ * (getMovedSegments); without it every clip stays at its place in the recording.
  */
 export function createTimelineMap(segments: TimelineSegment[], fileDuration: number, { arrange = false }: { arrange?: boolean } = {}): TimelineMap {
   const insertAt = arrange ? getMovedSegments(segments) : new Map<string, number>();
@@ -137,6 +137,16 @@ export function createTimelineMap(segments: TimelineSegment[], fileDuration: num
  */
 export function getPlaybackPieces(map: TimelineMap) {
   return map.pieces.map(({ sourceStart, sourceEnd, segId }) => ({ sourceStart, sourceEnd, segId }));
+}
+
+/**
+ * The pieces playing follows when some clips are out of the recording's order (in either editor, as the export follows
+ * that order too); undefined when they're all in order, or the clips are what's cut away.
+ */
+export function getArrangedPlaybackPieces(segments: TimelineSegment[], fileDuration: number, invertCutSegments: boolean) {
+  if (invertCutSegments || !(fileDuration > 0) || !Number.isFinite(fileDuration)) return undefined;
+  if (getMovedSegments(segments).size === 0) return undefined;
+  return getPlaybackPieces(createTimelineMap(segments, fileDuration, { arrange: true }));
 }
 
 /**

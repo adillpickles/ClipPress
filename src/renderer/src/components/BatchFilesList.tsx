@@ -22,7 +22,7 @@ const iconStyle = {
   padding: '.2em .3em',
 };
 
-function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBatchFiles, onBatchFileSelect, batchListRemoveFile, closeBatch, onMergeFilesClick, onBatchConvertToSupportedFormatClick, onDrop }: {
+function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBatchFiles, onBatchFileSelect, batchListRemoveFile, closeBatch, onMergeFilesClick, onBatchConvertToSupportedFormatClick, onDrop, tipKeys }: {
   selectedBatchFiles: string[],
   filePath: string | undefined,
   width: number,
@@ -34,6 +34,8 @@ function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBa
   onMergeFilesClick: () => void,
   onBatchConvertToSupportedFormatClick: () => void,
   onDrop: DragEventHandler<HTMLDivElement>,
+  /** The shortcuts of the header's buttons, shown in their hints. */
+  tipKeys?: { convert?: string | undefined, merge?: string | undefined, close?: string | undefined } | undefined,
 }) {
   const { t } = useTranslation();
   const { springAnimation, simpleMode } = useUserSettings();
@@ -92,10 +94,11 @@ function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBa
       <div style={{ paddingBottom: '.5em', paddingTop: 0, paddingLeft: '.5em', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '.2em' }}>
         <div style={{ fontSize: '.8em' }}>{t('Batch file list')}{batchFiles.length > 0 && ` (${batchFiles.length})`}</div>
         <div style={{ flexGrow: 1 }} />
-        <FaHatWizard role="button" title={`${t('Convert to supported format')}...`} style={iconStyle} onClick={onBatchConvertToSupportedFormatClick} />
-        <SortIcon role="button" title={t('Sort items')} style={iconStyle} onClick={onSortClick} />
-        <AiOutlineMergeCells className={simpleMode ? 'export-animation' : undefined} role="button" title={`${t('Merge/concatenate files')}...`} style={{ ...iconStyle, color: primaryContrastColor, background: primaryColor, borderRadius: '.5em' }} onClick={onMergeFilesClick} />
-        <FaTimes role="button" title={t('Close batch')} style={{ ...iconStyle, fontSize: '1.1em', color: 'var(--gray-11)' }} onClick={closeBatch} />
+        {/* The app's own hints: an icon's title would be an SVG <title>, which Windows shows as its tooltip. */}
+        <FaHatWizard role="button" data-tip={`${t('Convert to supported format')}...`} aria-label={t('Convert to supported format')} data-tip-keys={tipKeys?.convert} style={iconStyle} onClick={onBatchConvertToSupportedFormatClick} />
+        <SortIcon role="button" data-tip={t('Sort items')} aria-label={t('Sort items')} style={iconStyle} onClick={onSortClick} />
+        <AiOutlineMergeCells className={simpleMode ? 'export-animation' : undefined} role="button" data-tip={`${t('Merge/concatenate files')}...`} aria-label={t('Merge/concatenate files')} data-tip-keys={tipKeys?.merge} style={{ ...iconStyle, color: primaryContrastColor, background: primaryColor, borderRadius: '.5em' }} onClick={onMergeFilesClick} />
+        <FaTimes role="button" data-tip={t('Close batch')} aria-label={t('Close batch')} data-tip-keys={tipKeys?.close} style={{ ...iconStyle, fontSize: '1.1em', color: 'var(--gray-11)' }} onClick={closeBatch} />
       </div>
 
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd} onDragStart={handleDragStart} modifiers={[restrictToVerticalAxis]}>

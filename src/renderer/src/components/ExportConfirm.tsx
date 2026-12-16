@@ -247,7 +247,8 @@ function renderNotice(
             flexShrink: 0,
             color: primaryTextColor,
           }}
-          title={i18n.t('Learn more')}
+          data-tip={i18n.t('Learn more')}
+          aria-label={i18n.t('Learn more')}
           role="button"
           tabIndex={0}
           onClick={() => shell.openExternal(url)}

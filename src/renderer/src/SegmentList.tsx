@@ -49,7 +49,16 @@ const neutralButtonColor = 'var(--gray-9)';
 
 /** Edits a clip's name in place: Enter or leaving the field saves, Escape cancels. */
 /** The shortcuts of the card menu's items (key strings, as in the key bindings). */
-export interface ClipMenuKeys { rename?: string | undefined, duplicate?: string | undefined, remove?: string | undefined }
+export interface ClipMenuKeys {
+  rename?: string | undefined,
+  duplicate?: string | undefined,
+  remove?: string | undefined,
+  /** Advanced mode's footer buttons. */
+  add?: string | undefined,
+  removeCutpoint?: string | undefined,
+  split?: string | undefined,
+  invertSelection?: string | undefined,
+}
 
 function ClipNameInput({ name, placeholder, maxLength, onDone }: {
   name: string,
@@ -778,7 +787,9 @@ function SegmentList({
               size={24}
               style={{ ...buttonBaseStyle, background: nextSegmentColor }}
               role="button"
-              title={t('Add segment')}
+              data-tip={t('Add segment')}
+              aria-label={t('Add segment')}
+              data-tip-keys={menuKeys?.add}
               onClick={addSegment}
             />
 
@@ -786,7 +797,9 @@ function SegmentList({
               size={24}
               style={{ ...buttonBaseStyle, ...(cutSegments.length > 0 ? { backgroundColor: currentSegColor } : disabledButtonStyle) }}
               role="button"
-              title={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })}
+              data-tip={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })}
+              aria-label={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })}
+              data-tip-keys={menuKeys?.removeCutpoint}
               onClick={() => removeSegment(currentSegIndex)}
             />
 
@@ -794,7 +807,8 @@ function SegmentList({
               <>
                 <FaSortNumericDown
                   size={16}
-                  title={t('Change segment order')}
+                  data-tip={t('Change segment order')}
+                  aria-label={t('Change segment order')}
                   role="button"
                   style={{ ...buttonBaseStyle, padding: 4, ...(cutSegments.length >= 2 ? { backgroundColor: currentSegColor } : disabledButtonStyle) }}
                   onClick={() => onReorderSegs(currentSegIndex)}
@@ -802,7 +816,9 @@ function SegmentList({
 
                 <FaTag
                   size={16}
-                  title={t('Label segment')}
+                  data-tip={t('Label segment')}
+                  aria-label={t('Label segment')}
+                  data-tip-keys={menuKeys?.rename}
                   role="button"
                   style={{ ...buttonBaseStyle, padding: 4, ...(cutSegments.length > 0 ? { backgroundColor: currentSegColor } : disabledButtonStyle) }}
                   onClick={() => onLabelSegment(currentSegIndex)}
@@ -812,7 +828,9 @@ function SegmentList({
 
             <AiOutlineSplitCells
               size={22}
-              title={t('Split segment at cursor')}
+              data-tip={t('Split segment at cursor')}
+              aria-label={t('Split segment at cursor')}
+              data-tip-keys={menuKeys?.split}
               role="button"
               style={{ ...buttonBaseStyle, padding: 1, ...(firstSegmentAtCursor ? { backgroundColor: segAtCursorColor } : disabledButtonStyle) }}
               onClick={splitCurrentSegment}
@@ -821,7 +839,9 @@ function SegmentList({
             {!invertCutSegments && (
               <FaRegCheckCircle
                 size={22}
-                title={t('Invert segment selection')}
+                data-tip={t('Invert segment selection')}
+                aria-label={t('Invert segment selection')}
+                data-tip-keys={menuKeys?.invertSelection}
                 role="button"
                 style={{ ...buttonBaseStyle, padding: 1, ...(cutSegments.length > 0 ? { backgroundColor: neutralButtonColor } : disabledButtonStyle) }}
                 onClick={onInvertSelectedSegments}

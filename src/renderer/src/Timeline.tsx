@@ -403,7 +403,7 @@ function Timeline({
   const retimedKey = invertCutSegments ? '' : retimedSegments.map((seg) => `${seg.start}:${seg.end}:${seg.speed}`).join('|');
   // Clips out of the recording's order (Beta 7): then every clip shapes the map, in the export's order. Without any
   // (almost always) it's keyed on the retimed ones alone, as before.
-  const arrangedSegments = invertCutSegments || !simpleMode ? [] : (retimeDrag == null ? cutSegments : cutSegments.map((seg) => (seg.segId === retimeDrag.segId ? { ...seg, speed: retimeDrag.speed } : seg)));
+  const arrangedSegments = invertCutSegments ? [] : (retimeDrag == null ? cutSegments : cutSegments.map((seg) => (seg.segId === retimeDrag.segId ? { ...seg, speed: retimeDrag.speed } : seg)));
   const arranged = getMovedSegments(arrangedSegments).size > 0;
   const arrangedKey = arranged ? arrangedSegments.map((seg) => `${seg.segId}:${seg.start}:${seg.end}:${seg.speed}`).join('|') : '';
   const timelineMap = useMemo(

@@ -68,8 +68,8 @@ import SegmentCropPreview from './components/SegmentCropPreview';
 import { fitCropToRatio, getCropOutputSize, getCropShapeOptions, getCropShapeRatio, getSegmentCrop, hasSegmentCrop } from './segmentCrop';
 import type { CropShape, SegmentCrop } from './segmentCrop';
 import { getRotatedVideoDimensions } from './textOverlays';
-import { createTimelineMap, getMovedSegments, getPlaybackPieces } from './timelineMap';
-import { addQuietStretch, getAddedSoundFactor, getExportedClipTimes, getExportLength, getOutputTimeAt, getQuietFactor, removeQuietStretchAt } from './addedSounds';
+import { getArrangedPlaybackPieces } from './timelineMap';
+import { addQuietStretch, getAddedSoundFactor, getExportedClipTimes, getExportLength, getOutputTimeAt, getQuietFactor, hasExportSounds as hasSoundsToExport, removeQuietStretchAt } from './addedSounds';
 import { addedSoundBitrate, getSoundPlacement } from './soundMix';
 import putSoundsIntoExports from './exportSounds';
 import useAddedSoundsPreview from './hooks/useAddedSoundsPreview';
@@ -353,7 +353,7 @@ import { combineAudioGain, isClipVolumeChanged, sanitizeClipGainDb } from './uti
 import type { ClipVolume } from './util/audioGain';
 import { recycleOriginal, verifyExportedFiles } from './originalRecycling';
 import type { FileIdentity } from './originalRecycling';
-import { shouldRecycleEditsWithOriginal, shouldRecycleOriginalAfterExport } from './afterExportAction';
+import { shouldCloseAfterExport, shouldRecycleEditsWithOriginal, shouldRecycleOriginalAfterExport } from './afterExportAction';
 import { fileExists, identifyFile, probeOutput, statOutput } from './originalRecyclingIo';
 import styles from './App.module.css';
 import { DirectoryAccessDeclinedError, EmptyExportError, UnsupportedFileError, UserFacingError } from '../errors';
@@ -765,6 +765,15 @@ function App() {
     rename: keyBindingByAction['labelCurrentSegment']?.keys,
     duplicate: keyBindingByAction['duplicateCurrentSegment']?.keys,
     remove: keyBindingByAction['removeSelectedClips']?.keys,
+    add: keyBindingByAction['addSegment']?.keys,
+    removeCutpoint: keyBindingByAction['removeCurrentCutpoint']?.keys,
+    split: keyBindingByAction['splitCurrentSegment']?.keys,
+    invertSelection: keyBindingByAction['invertSelectedSegments']?.keys,
+  }), [keyBindingByAction]);
+  const batchTipKeys = useMemo(() => ({
+    convert: keyBindingByAction['convertFormatBatch']?.keys,
+    merge: keyBindingByAction['concatBatch']?.keys,
+    close: keyBindingByAction['closeBatch']?.keys,
   }), [keyBindingByAction]);
 
   const { working, setWorking, workingRef, abortWorking } = useLoading();
@@ -1517,7 +1526,7 @@ function App() {
   const hasSegmentVolumeChanges = segmentsOrInverse.selected.some((segment) => isClipVolumeChanged(segment));
   // Clip volumes play through the native player too (with the FFmpeg-assisted player they're only in the export).
   const previewClipVolumes = useMemo<PreviewClipVolume[]>(() => {
-    const quiet = simpleMode && !invertCutSegments ? sounds.recordingQuiet : [];
+    const quiet = !invertCutSegments ? sounds.recordingQuiet : [];
     if (invertCutSegments || (quiet.length === 0 && !cutSegments.some((segment) => segment.end != null && isClipVolumeChanged(segment)))) return [];
     // Where clips overlap, the same one wins as for the speed preview: the selected clip, then the first one.
     const active = cutSegments[currentSegIndexSafe];
@@ -1534,7 +1543,7 @@ function App() {
       });
     });
     return [...quietVolumes, ...clipVolumes];
-  }, [currentSegIndexSafe, cutSegments, invertCutSegments, simpleMode, sounds.recordingQuiet]);
+  }, [currentSegIndexSafe, cutSegments, invertCutSegments, sounds.recordingQuiet]);
   usePreviewAudioGain(videoRef, activeAudioStreams.length === 1 ? activeAudioGainByStreamId[activeAudioStreams[0]!.index] : undefined, filePath, previewClipVolumes);
   const [editingCropSegmentId, setEditingCropSegmentId] = useState<string>();
   // Finishes crop editing like its Done button (set by the crop editor while it's open).
@@ -1688,12 +1697,12 @@ function App() {
 
   // Sounds added under the video (Beta 7): where each exported clip sits in the finished video, which they play along.
   const exportedClipTimes = useMemo(() => {
-    if (!simpleMode || invertCutSegments) return [];
+    if (invertCutSegments) return [];
     // The untouched recording isn't on the export's list of clips (it's exported whole): here it's the one clip.
     const whole = isInitialSegment(cutSegments) ? cutSegments[0] : undefined;
     if (segmentsOrInverse.selected.length === 0 && whole != null) return getExportedClipTimes([whole]);
     return getExportedClipTimes(segmentsOrInverse.selected.map((segment) => ({ ...segment, segId: cutSegments[segment.originalIndex]?.segId ?? String(segment.originalIndex) })));
-  }, [cutSegments, invertCutSegments, segmentsOrInverse.selected, simpleMode]);
+  }, [cutSegments, invertCutSegments, segmentsOrInverse.selected]);
   /** Changes an added sound (`null` removes it). */
   const changeAddedSound = useCallback((soundId: string, patch: Partial<AddedSound> | null, options?: UndoableSetOptions) => {
     setSounds((current) => ({
@@ -1747,10 +1756,10 @@ function App() {
   }, [changeAddedSound, changeQuietStretches, soundVolumeEditor]);
 
   /**
-   * After an export (simple editor): the added sounds and the recording's quiet stretches go into the files written,
-   * a file per clip with its clip's stretch of the finished video, a joined one with all of it.
+   * After an export: the added sounds and the recording's quiet stretches go into the files written, a file per clip
+   * with its clip's stretch of the finished video, a joined one with all of it.
    */
-  const hasExportSounds = simpleMode && !invertCutSegments && (sounds.added.length > 0 || sounds.recordingQuiet.length > 0);
+  const hasExportSounds = hasSoundsToExport(sounds, invertCutSegments);
   /** The clips an export writes, in the finished video's time: the whole recording when no clip was made. */
   const getExportSoundClips = useCallback((segments: readonly SegmentToExport[]) => getExportedClipTimes(segments.length > 0
     ? segments.map((segment, index) => ({ ...segment, segId: String(index) }))
@@ -1806,11 +1815,7 @@ function App() {
   // playback stops.
   // Clips out of the recording's order (Beta 7): playing follows the timeline, left to right, jumping to a clip shown
   // out of order and back; the playhead is drawn on that clip meanwhile (getPlayheadSegId).
-  const arrangedPieces = useMemo(() => {
-    if (!simpleMode || invertCutSegments || !isDurationValid(fileDuration)) return undefined;
-    if (getMovedSegments(cutSegments).size === 0) return undefined;
-    return getPlaybackPieces(createTimelineMap(cutSegments, fileDuration, { arrange: true }));
-  }, [cutSegments, fileDuration, invertCutSegments, simpleMode]);
+  const arrangedPieces = useMemo(() => (isDurationValid(fileDuration) ? getArrangedPlaybackPieces(cutSegments, fileDuration, invertCutSegments) : undefined), [cutSegments, fileDuration, invertCutSegments]);
   const arrangedPiecesRef = useRef(arrangedPieces);
   const playPieceRef = useRef<number>();
   const currentSegRef = useRef(currentCutSeg);
@@ -4420,9 +4425,10 @@ function App() {
     };
     // Cancel stops the FFmpeg running then; between steps it's caught here, so the next step doesn't start.
     const exportAbort = new AbortController();
-    // The simple editor's card titles the phase with a playful line (Working.tsx); advanced mode keeps the plain step.
+    // The card shows the export's phase (its strip of the clips while there is one); the simple editor titles it with a
+    // playful line (Working.tsx), advanced mode with the plain step.
     const setExportWorking = ({ phase, ...state }: { text: string, detailText?: string | undefined, phase?: ExportPhase | undefined }) => (
-      setWorking({ ...state, phase: simpleMode ? phase : undefined, abortController: exportAbort })
+      setWorking({ ...state, phase, abortController: exportAbort })
     );
 
     const quality = resolveExportQuality({
@@ -4461,6 +4467,10 @@ function App() {
         && (hasSegmentSpeedChanges || hasSegmentCropChanges || hasSegmentVolumeChanges)
       ) {
         throw new UserFacingError(i18n.t('Choose a clip export mode to apply speed, crop and volume changes. Chapters-only export keeps the original video.'));
+      }
+      // Advanced mode: an added sound or a muted part would land in the wrong place in the whole recording.
+      if (!simpleMode && hasExportSounds && isChaptersOnlyExport({ segmentsToChaptersOnly, isSizeLimited: quality.isSizeLimited })) {
+        throw new UserFacingError(i18n.t('Choose a clip export mode to keep the added sounds and muted parts. Chapters-only export keeps the original video.'));
       }
 
       // With every picture left out, both qualities make a sound file (the plain cut below).
@@ -4810,7 +4820,7 @@ function App() {
           exportedPaths,
           warnings: [...warnings],
           mergedPath: mergedFinal?.created ? mergedFinal.path : undefined,
-          closeAfter: newCleanupChoices == null && !closedForRecycling && exportedPaths.length > 0 && !cleanupChoices.cleanupAfterExport && simpleMode && cleanupChoices.closeFile,
+          closeAfter: shouldCloseAfterExport({ cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
           showResult: (extras) => openSizeLimitedFinishedDialog({
             filePaths: exportedPaths,
             warnings: [...warnings],
@@ -5082,7 +5092,7 @@ function App() {
           exportedPaths,
           warnings: [...warnings],
           mergedPath: mergedResult?.created ? mergedResult.path : undefined,
-          closeAfter: newCleanupChoices == null && !closedForRecycling && exportedPaths.length > 0 && !cleanupChoices.cleanupAfterExport && simpleMode && cleanupChoices.closeFile,
+          closeAfter: shouldCloseAfterExport({ cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
           showResult: (extras) => openCutFinishedDialog({
             filePaths: exportedPaths,
             warnings: [...warnings],
@@ -5353,7 +5363,7 @@ function App() {
         exportedPaths,
         warnings: [...warnings],
         mergedPath: mergedResult?.created ? mergedResult.path : undefined,
-        closeAfter: newCleanupChoices == null && !closedForRecycling && exportedPaths.length > 0 && !cleanupChoices.cleanupAfterExport && simpleMode && cleanupChoices.closeFile,
+        closeAfter: shouldCloseAfterExport({ cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
         showResult: (extras) => openCutFinishedDialog({
           filePaths: exportedPaths,
           warnings: [...warnings],
@@ -5431,6 +5441,7 @@ function App() {
   }, [
     sizeLimitedAddedAudio.files,
     getAddedSoundsRoomMb,
+    hasExportSounds,
     getSoundOnlyPlan,
     exportProtectedPaths,
     withSoundFileExt,
@@ -8520,6 +8531,7 @@ function App() {
                       onMergeFilesClick={concatBatch}
                       onBatchConvertToSupportedFormatClick={convertFormatBatch}
                       onDrop={handleBatchFilesDrop}
+                      tipKeys={batchTipKeys}
                     />
                   )}
                 </AnimatePresence>
@@ -9276,7 +9288,7 @@ function App() {
                   <Working
                     text={working.text}
                     detailText={working.detailText}
-                    phase={working.phase}
+                    phase={simpleMode ? working.phase : undefined}
                     quiet={working.quiet}
                     progress={progress}
                     strip={exportStrip}
