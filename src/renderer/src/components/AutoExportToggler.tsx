@@ -1,21 +1,24 @@
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FaBan, FaFileExport } from 'react-icons/fa';
 
 import useUserSettings from '../hooks/useUserSettings';
-import Button from './Button';
-import { dangerColor } from '../colors';
+import Select from './Select';
 
-function AutoExportToggler() {
+/** What an export does with the tracks it can't cut (data tracks): saves them to their own files, or leaves them out. */
+function AutoExportToggler({ id }: { /** For a label that names it (Settings' row). */ id?: string }) {
   const { t } = useTranslation();
   const { autoExportExtraStreams, setAutoExportExtraStreams } = useUserSettings();
 
-  const Icon = autoExportExtraStreams ? FaFileExport : FaBan;
-
   return (
-    <Button style={{ padding: '0.3em 1em' }} onClick={() => setAutoExportExtraStreams(!autoExportExtraStreams)}>
-      <Icon style={{ verticalAlign: 'middle', marginRight: '.5em', color: autoExportExtraStreams ? undefined : dangerColor }} />{autoExportExtraStreams ? t('Extract') : t('Discard')}
-    </Button>
+    <Select
+      id={id}
+      value={autoExportExtraStreams ? 'extract' : 'discard'}
+      onChange={(e) => setAutoExportExtraStreams(e.target.value === 'extract')}
+      aria-label={id == null ? t('Tracks that cannot be cut') : undefined}
+    >
+      <option value="extract">{t('Extract')}</option>
+      <option value="discard">{t('Discard')}</option>
+    </Select>
   );
 }
 

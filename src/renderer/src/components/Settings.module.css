@@ -154,9 +154,8 @@
   gap: .35rem;
 }
 
-.range {
+.qualitySlider {
   width: 12rem;
-  accent-color: var(--accent-9);
 }
 
 .inlineControls {
@@ -272,6 +271,28 @@
   margin-top: 1.25rem;
 }
 
-.moreShortcuts {
-  margin-top: .35rem;
+/* A headed group of a tab's settings (Editing › Your edits): the Shortcuts tab's heading (.groupTitle) over rows as
+   tall as the rest of the tab's. Like those groups, it hides when the search finds nothing in it. */
+.settingsGroup {
+  margin-top: .75rem;
+}
+
+.settingsGroup:not(:has([data-setting-row])) {
+  display: none;
+}
+
+/* The heading begins the group, so no line above it, as between the Shortcuts tab's groups. */
+.row:has(+ .settingsGroup) {
+  border-bottom: none;
+}
+
+/* An ⓘ beside the heading, kept from making that heading taller than the others. */
+.settingsGroup .groupTitle {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+
+.settingsGroup .groupTitle button {
+  margin-block: -.3rem;
 }

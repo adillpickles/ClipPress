@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { findSearchMatches, matchesSearch } from './settingsSearch';
+import { findSearchMatches, isFoundInHelp, matchesSearch, settingMatchesSearch } from './settingsSearch';
 
 describe('matchesSearch', () => {
   test('every word typed is somewhere in the text, in any case and order', () => {
@@ -12,6 +12,29 @@ describe('matchesSearch', () => {
 
   test('an empty search finds everything', () => {
     expect(matchesSearch('  ', 'Anything')).toBe(true);
+  });
+});
+
+describe('settingMatchesSearch', () => {
+  const imageFormat = { label: 'Image format', description: 'For frames captured from the video.', group: 'Snapshots' };
+  const recycleOriginal = { label: 'Move the original to the Recycle Bin', description: 'After each export.', keywords: 'delete', group: 'After exporting' };
+
+  test('finds a setting by its name, explanation, extra words or the heading it sits under', () => {
+    expect(settingMatchesSearch('format', imageFormat)).toBe(true);
+    expect(settingMatchesSearch('captured', imageFormat)).toBe(true);
+    expect(settingMatchesSearch('snapshot', imageFormat)).toBe(true);
+    expect(settingMatchesSearch('delete', recycleOriginal)).toBe(true);
+    expect(settingMatchesSearch('after exporting', recycleOriginal)).toBe(true);
+    expect(settingMatchesSearch('snapshot jpeg', imageFormat)).toBe(false);
+  });
+
+  test("lights the \"i\" only when the explanation found it and the name didn't", () => {
+    expect(isFoundInHelp('captured', imageFormat)).toBe(true);
+    expect(isFoundInHelp('image', imageFormat)).toBe(false);
+    // The heading shows its own match.
+    expect(isFoundInHelp('snapshot', imageFormat)).toBe(false);
+    expect(isFoundInHelp('', imageFormat)).toBe(false);
+    expect(isFoundInHelp('captured', { label: 'Image format' })).toBe(false);
   });
 });
 

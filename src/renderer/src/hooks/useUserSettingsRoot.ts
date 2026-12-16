@@ -3,7 +3,7 @@ import i18n from 'i18next';
 import type { Transition } from 'motion/react';
 
 import type { Config } from '../../../common/types.js';
-import getEffectiveSimpleMode from '../../../common/interfaceMode.js';
+import getEffectiveSimpleMode, { getShowAdvancedSettings } from '../../../common/interfaceMode.js';
 import type { ResetByResetAllSettings } from '../../../common/resetAllSettings.js';
 
 import { errorToast } from '../swal';
@@ -132,10 +132,14 @@ export default function useUserSettingsRoot() {
   useEffect(() => safeSetConfig({ segmentsToChapters }), [segmentsToChapters]);
   const [savedSimpleMode, setSimpleMode] = useState(safeGetConfigInitial('simpleMode'));
   useEffect(() => safeSetConfig({ simpleMode: savedSimpleMode }), [savedSimpleMode]);
+  // "Show advanced options": left unset until it is switched, so until then it follows the mode (below).
+  const [savedShowAdvancedSettings, setShowAdvancedSettings] = useState(safeGetConfigInitial('showAdvancedSettings'));
+  useEffect(() => safeSetConfig({ showAdvancedSettings: savedShowAdvancedSettings }), [savedShowAdvancedSettings]);
   const [enableAdvancedMode, setEnableAdvancedMode] = useState(safeGetConfigInitial('enableAdvancedMode'));
   useEffect(() => safeSetConfig({ enableAdvancedMode }), [enableAdvancedMode]);
   // The mode the app runs in. Kept apart from the saved one, so turning advanced mode off and on again restores it.
   const simpleMode = getEffectiveSimpleMode({ enableAdvancedMode, simpleMode: savedSimpleMode });
+  const showAdvancedSettings = getShowAdvancedSettings({ showAdvancedSettings: savedShowAdvancedSettings, simpleMode });
   const [cutFileTemplate, setCutFileTemplate] = useState(safeGetConfigInitial('outSegTemplate'));
   useEffect(() => safeSetConfig({ outSegTemplate: cutFileTemplate }), [cutFileTemplate]);
   const [cutMergedFileTemplate, setCutMergedFileTemplate] = useState(safeGetConfigInitial('mergedFileTemplate'));
@@ -296,6 +300,7 @@ export default function useUserSettingsRoot() {
       askBeforeClose: setAskBeforeClose,
       enableAdvancedMode: setEnableAdvancedMode,
       simpleMode: setSimpleMode,
+      showAdvancedSettings: setShowAdvancedSettings,
       enableAskForFileOpenAction: setEnableAskForFileOpenAction,
       storeWindowBounds: setStoreWindowBounds,
       preferStrongColors: setPreferStrongColors,
@@ -471,6 +476,7 @@ export default function useUserSettingsRoot() {
     segmentsToChapters,
     simpleMode,
     enableAdvancedMode,
+    showAdvancedSettings,
     cutFileTemplate,
     cutMergedFileTemplate,
     mergedFileTemplate,
@@ -574,6 +580,7 @@ export default function useUserSettingsRoot() {
     segmentsToChapters,
     simpleMode,
     enableAdvancedMode,
+    showAdvancedSettings,
     cutFileTemplate,
     cutMergedFileTemplate,
     mergedFileTemplate,
@@ -695,6 +702,7 @@ export default function useUserSettingsRoot() {
     setSegmentsToChapters,
     setSimpleMode,
     setEnableAdvancedMode,
+    setShowAdvancedSettings,
     setCutFileTemplate,
     setCutMergedFileTemplate,
     setMergedFileTemplate,
@@ -726,6 +734,7 @@ export default function useUserSettingsRoot() {
     setUpdateMode,
     setCleanupChoices,
     setAllowMultipleInstances,
+    setDarkMode,
     toggleDarkMode,
     setPreferStrongColors,
     setExportProgressStyle,

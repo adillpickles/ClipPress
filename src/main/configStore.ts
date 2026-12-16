@@ -63,6 +63,7 @@ const defaults: Config = {
   segmentsToChapters: false,
   simpleMode: true,
   enableAdvancedMode: false,
+  showAdvancedSettings: undefined,
   outSegTemplate: undefined,
   mergedFileTemplate: undefined,
   mergedFilesTemplate: undefined,

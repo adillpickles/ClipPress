@@ -18,6 +18,9 @@ const settingDefaults = {
   captureFrameMethod: 'videotag',
   captureFrameFileNameFormat: 'timestamp',
   projectFileLocation: 'app',
+  darkMode: true,
+  autoExportExtraStreams: true,
+  captureFrameQuality: 0.95,
   // Switches.
   exportConfirmEnabled: true,
   hideOsNotifications: undefined,

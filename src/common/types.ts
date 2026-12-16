@@ -148,6 +148,8 @@ export interface Config {
   simpleMode: boolean,
   /** Shows the Simple/Advanced switch. While off, the app runs the new editor whatever simpleMode says. */
   enableAdvancedMode: boolean,
+  /** Settings' "Show advanced options", once it has been switched; until then it follows the mode (see interfaceMode.ts). */
+  showAdvancedSettings: boolean | undefined,
   /** todo: rename to cutFileTemplate */
   outSegTemplate: string | undefined
   /** todo: rename to cutMergedFileTemplate */

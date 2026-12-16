@@ -1,0 +1,18 @@
+.slider {
+  margin: 0;
+  accent-color: var(--cp-accent);
+  cursor: pointer;
+}
+
+/* A rounded ring like the Select's, rather than the square outline inputs get. */
+.slider:focus-visible {
+  outline: none;
+  border-radius: 999px;
+  box-shadow: var(--cp-focus-ring);
+}
+
+/* As a disabled Select. */
+.slider:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}

@@ -70,11 +70,10 @@
   box-shadow: var(--cp-focus-ring);
 }
 
+/* The shared Slider's look; here it fills the row. */
 .slider {
   flex: 1;
   min-width: 0;
-  margin: 0;
-  accent-color: var(--cp-accent);
 }
 
 .value {

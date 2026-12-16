@@ -4,6 +4,7 @@ import { FiVolume2, FiVolumeX } from 'react-icons/fi';
 import { useTranslation } from 'react-i18next';
 
 import AnchoredPopover from './AnchoredPopover';
+import Slider from './Slider';
 import styles from './ClipVolumePopover.module.css';
 import { dbToPercent, formatVolumePercent, getClipPlaysAtPercent, isMutedAudioGain, isNeutralAudioGain, maxClipVolumePercent, percentToDb, snapToFullVolume } from '../util/audioGain';
 
@@ -101,10 +102,9 @@ function ClipVolumePopover({ anchor, title, clipLabel, audioGainDb, audioMuted, 
         >
           <MuteIcon aria-hidden />
         </button>
-        <input
+        <Slider
           ref={sliderRef}
           className={styles['slider']}
-          type="range"
           min={0}
           max={maxClipVolumePercent}
           step={1}

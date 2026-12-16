@@ -711,8 +711,6 @@ function App() {
   } = allUserSettings;
   const { clipsFolderOfferDismissed } = allUserSettings.settings;
 
-  const [showAdvancedSettings, setShowAdvancedSettings] = useState(!simpleMode);
-
   const { withErrorHandling, handleError, genericError, setGenericError } = useErrorHandling();
 
   const {
@@ -9216,8 +9214,6 @@ function App() {
                         }}
                         askForCleanupChoices={changeCleanupChoices}
                         onProjectFileLocationChange={changeProjectFileLocation}
-                        showAdvancedSettings={showAdvancedSettings}
-                        setShowAdvancedSettings={setShowAdvancedSettings}
                       />
                     </div>
                     <Dialog.CloseButton />

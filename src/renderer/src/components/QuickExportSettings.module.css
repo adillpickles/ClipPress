@@ -1,4 +1,4 @@
-/* One setting row's worth of space (see Settings.module.css .row), holding the four quick exports. */
+/* One setting row's worth of space (see Settings.module.css .row), holding the quick exports under their heading. */
 .block {
   padding: .85rem 0;
   border-bottom: 1px solid var(--cp-line);
@@ -6,16 +6,6 @@
 
 .block:last-child {
   border-bottom: none;
-}
-
-.heading {
-  display: flex;
-  align-items: center;
-  gap: .35rem;
-  color: var(--cp-text);
-  font-size: .875rem;
-  font-weight: 500;
-  line-height: 1.35;
 }
 
 /* Shortcut, name, quality: the names and the quality controls line up from row to row. */
@@ -26,7 +16,6 @@
   grid-auto-flow: dense;
   align-items: center;
   gap: .5rem .75rem;
-  margin-top: .7rem;
 }
 
 .keys {
@@ -94,8 +83,16 @@
   box-shadow: var(--cp-focus-ring);
 }
 
-.add {
+/* "Add shortcut" on the left, and the caller's button (More shortcuts) on the right, on one line. */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
   margin-top: .6rem;
+}
+
+.endAction {
+  margin-left: auto;
 }
 
 /* A shortcut's key caps sit in the first column; its "Already used by…" question takes a row of its own, so the

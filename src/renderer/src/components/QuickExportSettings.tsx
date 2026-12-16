@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FiPlus, FiX } from 'react-icons/fi';
@@ -8,7 +9,6 @@ import type { ExportEncodeMode, KeyboardAction, QuickExportPreset, SizeLimitPres
 import { describeExportQuality } from '../quickExport';
 import { getShownBindings } from '../shortcutKeys';
 import Button from './Button';
-import HelpTip from './HelpTip';
 import ShortcutField from './ShortcutField';
 import { useShortcutGroups } from './ShortcutSettings';
 import Select from './Select';
@@ -17,11 +17,14 @@ import SizeLimitMbInput from './SizeLimitMbInput';
 import styles from './QuickExportSettings.module.css';
 
 /**
- * Settings > Export: the quick export shortcuts. The first exports with the last settings and has nothing to set;
- * each of the others gets a name and a quality (Original quality, or a size limit with a preset). Three are always
- * there; "Add shortcut" adds more, up to nine, each with its own shortcut.
+ * Settings > Export: the quick export shortcuts, under their heading. The first exports with the last settings and has
+ * nothing to set; each of the others gets a name and a quality (Original quality, or a size limit with a preset). Three
+ * are always there; "Add shortcut" adds more, up to nine, each with its own shortcut.
  */
-export default function QuickExportSettings() {
+export default function QuickExportSettings({ endAction }: {
+  /** A button at the end of the "Add shortcut" line, on the right. */
+  endAction?: ReactNode,
+}) {
   const { t } = useTranslation();
   const { quickExportPresets, setQuickExportPresets, keyBindings, setKeyBindings } = useUserSettings();
   const { getActionName } = useShortcutGroups();
@@ -61,14 +64,6 @@ export default function QuickExportSettings() {
 
   return (
     <div className={styles['block']}>
-      <div className={styles['heading']}>
-        {t('Quick exports')}
-        <HelpTip>
-          <p>{t('Export straight away, without the export options.')}</p>
-          <p>{t('The first uses your last export settings, like Ctrl+click on Export. The others export once with the quality set here, and leave your export options as they are. Files, names and the save folder are always your last ones.')}</p>
-        </HelpTip>
-      </div>
-
       <div className={styles['list']}>
         {renderShortcut('quickExport', t('Export with the last settings'))}
         <div className={styles['lastSettings']}>{t('With the last settings')}</div>
@@ -134,11 +129,16 @@ export default function QuickExportSettings() {
         })}
       </div>
 
-      {presets.length < quickExportPresetActions.length && (
-        <Button variant="ghost" size="sm" className={styles['add']} onClick={addPreset}>
-          <FiPlus aria-hidden />
-          {t('Add shortcut')}
-        </Button>
+      {(presets.length < quickExportPresetActions.length || endAction != null) && (
+        <div className={styles['actions']}>
+          {presets.length < quickExportPresetActions.length && (
+            <Button variant="ghost" size="sm" onClick={addPreset}>
+              <FiPlus aria-hidden />
+              {t('Add shortcut')}
+            </Button>
+          )}
+          {endAction != null && <div className={styles['endAction']}>{endAction}</div>}
+        </div>
       )}
     </div>
   );

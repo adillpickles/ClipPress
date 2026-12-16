@@ -6,6 +6,11 @@ export const SettingsSearchContext = createContext('');
 
 export const useSettingsSearch = () => useContext(SettingsSearchContext);
 
+/** The heading of the group a setting sits under ("Snapshots"), which finds it too. */
+export const SettingsGroupContext = createContext<string | undefined>(undefined);
+
+export const useSettingsGroup = () => useContext(SettingsGroupContext);
+
 /** The words in a setting's name, description or details (React nodes), for searching. */
 export function getNodeText(node: ReactNode): string {
   if (node == null || typeof node === 'boolean') return '';
@@ -24,6 +29,22 @@ export function matchesSearch(query: string, ...texts: ReactNode[]) {
   const text = texts.map((t) => getNodeText(t)).join(' ').toLocaleLowerCase();
   return words.every((word) => text.includes(word));
 }
+
+export interface SearchableSetting {
+  label: ReactNode,
+  description?: ReactNode,
+  details?: ReactNode,
+  keywords?: string | undefined,
+  /** The heading it sits under, if any. */
+  group?: string | undefined,
+}
+
+/** A setting is found by its name, its explanation, its extra words or its group's heading. */
+export const settingMatchesSearch = (query: string, { label, description, details, keywords, group }: SearchableSetting) => matchesSearch(query, label, description, details, keywords, group);
+
+/** Found by its explanation, which its name doesn't show: its "i" lights up. Its group's heading shows by itself. */
+export const isFoundInHelp = (query: string, { label, description, details }: SearchableSetting) => (description != null || details != null)
+  && query.trim() !== '' && !matchesSearch(query, label) && matchesSearch(query, label, description, details);
 
 /** Where each word of the query first appears in a text, in order and merged, for highlighting it. */
 export function findSearchMatches(text: string, query: string) {

@@ -17,6 +17,7 @@ import { morphFromWorkingCard } from './Working';
 import HelpTip from './HelpTip';
 import styles from './GenericDialog.module.css';
 import useLastDefined from '../hooks/useLastDefined';
+import useUserSettings from '../hooks/useUserSettings';
 
 
 export interface GenericDialogParams {
@@ -500,6 +501,8 @@ export function useDialog() {
         const cleanupAfterExport = getVal('cleanupAfterExport');
 
         const { onOpenChange } = useGenericDialogContext();
+        // The simple editor's words for the files (preview copies, edits); advanced mode keeps its own.
+        const { simpleMode } = useUserSettings();
 
         const handleOkClick = useCallback(() => {
           resolve(choices);
@@ -535,10 +538,10 @@ export function useDialog() {
                 <Checkbox label={t('Close the recording')} checked={closeFile} disabled={trashSourceFile || trashTmpFiles} onCheckedChange={(checked) => onChange('closeFile', checked)} />
                 {(trashSourceFile || trashTmpFiles) && <HelpTip>{t('The recording has to be closed before its files can be moved.')}</HelpTip>}
               </div>
-              <Checkbox label={t('Move temporary preview files to the Recycle Bin')} checked={trashTmpFiles} onCheckedChange={(checked) => onChange('trashTmpFiles', checked)} />
+              <Checkbox label={simpleMode ? t('Move preview copies to the Recycle Bin') : t('Move temporary preview files to the Recycle Bin')} checked={trashTmpFiles} onCheckedChange={(checked) => onChange('trashTmpFiles', checked)} />
               <Checkbox label={t('Move the original recording to the Recycle Bin')} checked={trashSourceFile} onCheckedChange={(checked) => onChange('trashSourceFile', checked)} />
-              <Checkbox label={t('Move the project file to the Recycle Bin')} checked={trashProjectFile} onCheckedChange={(checked) => onChange('trashProjectFile', checked)} />
-              <Checkbox label={t('Delete temporary and project files permanently if the Recycle Bin can\'t take them')} disabled={!(trashTmpFiles || trashProjectFile || trashSourceFile)} checked={deleteIfTrashFails} onCheckedChange={(checked) => onChange('deleteIfTrashFails', checked)} />
+              <Checkbox label={simpleMode ? t('Move the recording\'s edits to the Recycle Bin') : t('Move the project file to the Recycle Bin')} checked={trashProjectFile} onCheckedChange={(checked) => onChange('trashProjectFile', checked)} />
+              <Checkbox label={simpleMode ? t('Delete preview copies and edits permanently if the Recycle Bin can\'t take them') : t('Delete temporary and project files permanently if the Recycle Bin can\'t take them')} disabled={!(trashTmpFiles || trashProjectFile || trashSourceFile)} checked={deleteIfTrashFails} onCheckedChange={(checked) => onChange('deleteIfTrashFails', checked)} />
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '.55rem', paddingTop: '1rem', borderTop: '1px solid var(--cp-line)' }}>

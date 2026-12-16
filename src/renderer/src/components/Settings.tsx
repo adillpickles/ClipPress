@@ -1,6 +1,6 @@
-import type { ChangeEventHandler, KeyboardEventHandler } from 'react';
+import type { ChangeEventHandler, KeyboardEventHandler, ReactNode } from 'react';
 import { memo, useCallback, useId, useMemo, useState } from 'react';
-import { FiFolder, FiSearch, FiX } from 'react-icons/fi';
+import { FiChevronRight, FiFolder, FiSearch } from 'react-icons/fi';
 import { useTranslation } from 'react-i18next';
 import invariant from 'tiny-invariant';
 
@@ -26,12 +26,33 @@ import SettingRow from './SettingRow';
 import QuickExportSettings from './QuickExportSettings';
 import ShortcutSettings from './ShortcutSettings';
 import TextInput from './TextInput';
-import { SettingsSearchContext, matchesSearch } from './settingsSearch';
+import Slider from './Slider';
+import HelpTip from './HelpTip';
+import SearchHighlight from './SearchHighlight';
+import { SettingsGroupContext, SettingsSearchContext, matchesSearch } from './settingsSearch';
 import getAfterExportAction from '../afterExportAction';
 import type { AfterExportAction } from '../afterExportAction';
 
-export type SettingsCategory = 'general' | 'interface' | 'editing' | 'export' | 'snapshots' | 'shortcuts' | 'projects' | 'updates' | 'advanced';
+export type SettingsCategory = 'general' | 'interface' | 'editing' | 'export' | 'shortcuts' | 'updates' | 'advanced';
 type Category = SettingsCategory;
+
+/**
+ * Some of a tab's settings under a small heading, as the Shortcuts tab's groups. The search finds them by the heading
+ * too (and by `keywords`, such as a tab's old name); a group with nothing found hides with its heading (CSS).
+ */
+function SettingsGroup({ title, help, keywords, children }: { title: string, help?: ReactNode, keywords?: string, children: ReactNode }) {
+  return (
+    <SettingsGroupContext.Provider value={keywords != null ? `${title} ${keywords}` : title}>
+      <section className={styles['settingsGroup']}>
+        <h3 className={styles['groupTitle']}>
+          <SearchHighlight text={title} />
+          {help}
+        </h3>
+        {children}
+      </section>
+    </SettingsGroupContext.Provider>
+  );
+}
 
 function Settings({
   category,
@@ -39,8 +60,6 @@ function Settings({
   onKeyboardShortcutsDialogRequested,
   askForCleanupChoices,
   onProjectFileLocationChange,
-  showAdvancedSettings,
-  setShowAdvancedSettings,
 }: {
   /** The tab shown: held by the app, so the shortcuts dialog can open Settings at Shortcuts. */
   category: Category,
@@ -48,8 +67,6 @@ function Settings({
   onKeyboardShortcutsDialogRequested: () => void,
   askForCleanupChoices: () => Promise<unknown>,
   onProjectFileLocationChange: (location: ProjectFileLocation) => Promise<void>,
-  showAdvancedSettings: boolean,
-  setShowAdvancedSettings: (v: boolean) => void,
 }) {
   const { t } = useTranslation();
   // Searching shows the matching settings of every tab at once.
@@ -60,7 +77,7 @@ function Settings({
     window.require('electron').shell.openPath(getProjectsDir(getProjectStoreEnv())).catch?.(() => undefined);
   }, []);
 
-  const { customOutDir, clipsFolder, setClipsFolder, cleanupChoices, simpleMode, captureFormat, setCaptureFormat, waveformHeight, setWaveformHeight, keyframeCut, toggleKeyframeCut, timecodeFormat, setTimecodeFormat, invertCutSegments, setInvertCutSegments, askBeforeClose, setAskBeforeClose, enableImportChapters, setEnableImportChapters, enableAskForFileOpenAction, setEnableAskForFileOpenAction, autoSaveProjectFile, setAutoSaveProjectFile, language, setLanguage, hideNotifications, setHideNotifications, hideOsNotifications, setHideOsNotifications, autoLoadTimecode, setAutoLoadTimecode, enableAutoHtml5ify, setEnableAutoHtml5ify, customFfPath, setCustomFfPath, projectFileLocation, captureFrameMethod, setCaptureFrameMethod, captureFrameQuality, setCaptureFrameQuality, captureFrameFileNameFormat, setCaptureFrameFileNameFormat, enableNativeHevc, setEnableNativeHevc, allowMultipleInstances, setAllowMultipleInstances, preferStrongColors, setPreferStrongColors, treatInputFileModifiedTimeAsStart, setTreatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart, setTreatOutputFileModifiedTimeAsStart, exportConfirmEnabled, toggleExportConfirmEnabled, storeWindowBounds, setStoreWindowBounds, reducedMotion, setReducedMotion, exportProgressStyle, setExportProgressStyle, ffmpegHwaccel, setFfmpegHwaccel, exportGpuAcceleration, setExportGpuAcceleration, sizeLimitVideoFormat, setSizeLimitVideoFormat, trashSourceAfterExport, setTrashSourceAfterExport, enableAdvancedMode, setEnableAdvancedMode, trashProjectWithSource, setTrashProjectWithSource, copyAfterExport, setCopyAfterExport, playOnOpen, setPlayOnOpen, resetAllSettings } = useUserSettings();
+  const { customOutDir, clipsFolder, setClipsFolder, cleanupChoices, simpleMode, captureFormat, setCaptureFormat, waveformHeight, setWaveformHeight, keyframeCut, toggleKeyframeCut, timecodeFormat, setTimecodeFormat, invertCutSegments, setInvertCutSegments, askBeforeClose, setAskBeforeClose, enableImportChapters, setEnableImportChapters, enableAskForFileOpenAction, setEnableAskForFileOpenAction, autoSaveProjectFile, setAutoSaveProjectFile, language, setLanguage, hideNotifications, setHideNotifications, hideOsNotifications, setHideOsNotifications, autoLoadTimecode, setAutoLoadTimecode, enableAutoHtml5ify, setEnableAutoHtml5ify, customFfPath, setCustomFfPath, projectFileLocation, captureFrameMethod, setCaptureFrameMethod, captureFrameQuality, setCaptureFrameQuality, captureFrameFileNameFormat, setCaptureFrameFileNameFormat, enableNativeHevc, setEnableNativeHevc, allowMultipleInstances, setAllowMultipleInstances, preferStrongColors, setPreferStrongColors, treatInputFileModifiedTimeAsStart, setTreatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart, setTreatOutputFileModifiedTimeAsStart, exportConfirmEnabled, toggleExportConfirmEnabled, storeWindowBounds, setStoreWindowBounds, reducedMotion, setReducedMotion, exportProgressStyle, setExportProgressStyle, ffmpegHwaccel, setFfmpegHwaccel, exportGpuAcceleration, setExportGpuAcceleration, sizeLimitVideoFormat, setSizeLimitVideoFormat, trashSourceAfterExport, setTrashSourceAfterExport, enableAdvancedMode, setEnableAdvancedMode, trashProjectWithSource, setTrashProjectWithSource, copyAfterExport, setCopyAfterExport, playOnOpen, setPlayOnOpen, resetAllSettings, darkMode, setDarkMode, autoExportExtraStreams, setAutoExportExtraStreams, showAdvancedSettings, setShowAdvancedSettings } = useUserSettings();
 
   const onLangChange = useCallback<ChangeEventHandler<HTMLSelectElement>>((e) => {
     const { value } = e.target;
@@ -97,27 +114,35 @@ function Settings({
     setCustomFfPath(undefined);
   }, [setCustomFfPath]);
 
+  // In the simple editor's words (preview copies, edits), as its Clean up files window has them.
   const afterExportLabels = useMemo<Record<AfterExportAction, string>>(() => ({
     nothing: t('Keep the recording open'),
     close: t('Close the recording'),
     ask: t('Ask each time'),
-    binTemp: t('Move temporary files to the Recycle Bin'),
-    closeAndBinTemp: t('Close the recording and move temporary files to the Recycle Bin'),
-    binProject: t('Move the project file to the Recycle Bin'),
-    closeAndBinProject: t('Close the recording and move its project file to the Recycle Bin'),
-    binTempAndProject: t('Move temporary and project files to the Recycle Bin'),
-    closeAndBinTempAndProject: t('Close the recording and move temporary and project files to the Recycle Bin'),
-  }), [t]);
+    ...(simpleMode ? {
+      binTemp: t('Move preview copies to the Recycle Bin'),
+      closeAndBinTemp: t('Close the recording and move its preview copies to the Recycle Bin'),
+      binProject: t('Move the recording\'s edits to the Recycle Bin'),
+      closeAndBinProject: t('Close the recording and move its edits to the Recycle Bin'),
+      binTempAndProject: t('Move the recording\'s preview copies and edits to the Recycle Bin'),
+      closeAndBinTempAndProject: t('Close the recording and move its preview copies and edits to the Recycle Bin'),
+    } : {
+      binTemp: t('Move temporary files to the Recycle Bin'),
+      closeAndBinTemp: t('Close the recording and move temporary files to the Recycle Bin'),
+      binProject: t('Move the project file to the Recycle Bin'),
+      closeAndBinProject: t('Close the recording and move its project file to the Recycle Bin'),
+      binTempAndProject: t('Move temporary and project files to the Recycle Bin'),
+      closeAndBinTempAndProject: t('Close the recording and move temporary and project files to the Recycle Bin'),
+    }),
+  }), [simpleMode, t]);
 
-
+  // Snapshots and the edits are groups in Editing rather than thin tabs of their own.
   const categories = useMemo(() => ([
     { id: 'general', label: t('General') },
     { id: 'interface', label: t('Appearance') },
     { id: 'editing', label: t('Editing') },
     { id: 'export', label: t('Export') },
-    { id: 'snapshots', label: t('Snapshots') },
     { id: 'shortcuts', label: t('Shortcuts') },
-    { id: 'projects', label: t('Projects') },
     ...(!isStoreBuild ? [{ id: 'updates' as const, label: t('Updates') }] : []),
     ...(showAdvancedSettings ? [{ id: 'advanced' as const, label: t('Advanced') }] : []),
   ] satisfies { id: Category, label: string }[]), [showAdvancedSettings, t]);
@@ -140,6 +165,8 @@ function Settings({
   const chaptersId = useId();
   const captureFormatId = useId();
   const videoFormatId = useId();
+  const themeId = useId();
+  const extraTracksId = useId();
   const advancedToggleId = useId();
   const tabsId = useId();
   const getTabId = (id: Category) => `${tabsId}-tab-${id}`;
@@ -188,15 +215,6 @@ function Settings({
               </div>
             </SettingRow>
 
-            <SettingRow
-              label={t('Review before exporting')}
-              description={t('Show the export options each time you export.')}
-              details={t('The export options let you choose the quality or file size, how clips are saved and what they are called. Without them, Export uses your last choices straight away.')}
-              revert={switchBack(exportConfirmEnabled, settingDefaults.exportConfirmEnabled, toggleExportConfirmEnabled)}
-            >
-              <Switch checked={exportConfirmEnabled} onCheckedChange={toggleExportConfirmEnabled} aria-label={t('Review before exporting')} />
-            </SettingRow>
-
             <SettingRow label={t('System notifications')} description={t('Tell me when an export finishes.')} revert={switchBack(!hideOsNotifications, settingDefaults.hideOsNotifications == null, (v) => setHideOsNotifications(v ? undefined : 'all'))}>
               <Switch checked={!hideOsNotifications} onCheckedChange={(v) => setHideOsNotifications(v ? undefined : 'all')} aria-label={t('System notifications')} />
             </SettingRow>
@@ -227,7 +245,8 @@ function Settings({
 
             {/* Tucked at the end of General, as apps keep a global reset (Chrome at the end of its settings); asks in
                 place, like Reset all shortcuts at the end of Shortcuts. */}
-            <SettingRow label={t('Reset all settings')} description={t('Every setting back to how ClipPress starts, shortcuts and folders included.')} keywords={t('default restore')}>
+            {/* The theme is how it was left, like the window (keptByResetAllSettings). */}
+            <SettingRow label={t('Reset all settings')} description={t('Every setting back to how ClipPress starts, shortcuts and folders included. The theme stays.')} keywords={t('default restore')}>
               {/* Bordered, like the rows' other buttons (Change…); it grows into its question. */}
               <ConfirmButton variant="default" grow question={t('Reset every setting?')} confirmLabel={t('Reset')} onConfirm={resetEverySetting}>{t('Reset…')}</ConfirmButton>
             </SettingRow>
@@ -238,6 +257,14 @@ function Settings({
       case 'interface': {
         return (
           <>
+            {/* The same setting as the toggle-dark-mode shortcut. */}
+            <SettingRow label={t('Theme')} controlId={themeId} keywords={t('dark light mode')} revert={backTo(darkMode !== settingDefaults.darkMode, t('Dark'), () => setDarkMode(settingDefaults.darkMode))}>
+              <Select id={themeId} value={darkMode ? 'dark' : 'light'} onChange={(e) => setDarkMode(e.target.value === 'dark')}>
+                <option value="dark">{t('Dark')}</option>
+                <option value="light">{t('Light')}</option>
+              </Select>
+            </SettingRow>
+
             <SettingRow label={t('Stronger colors')} description={t('More saturated colors for clips on the timeline.')} revert={switchBack(preferStrongColors, settingDefaults.preferStrongColors, setPreferStrongColors)}>
               <Switch checked={preferStrongColors} onCheckedChange={setPreferStrongColors} aria-label={t('Stronger colors')} />
             </SettingRow>
@@ -267,7 +294,8 @@ function Settings({
               </SettingRow>
             )}
 
-            {showAdvancedSettings && (
+            {/* Only advanced mode's timeline has that waveform. */}
+            {showAdvancedSettings && !simpleMode && (
               <NumberSettingRow label={t('Waveform height')} value={waveformHeight} setValue={setWaveformHeight} defaultValue={40} min={20} max={1000} step={10} fineStep={1} decimals={0} unit="px" />
             )}
           </>
@@ -314,6 +342,134 @@ function Settings({
                 </Select>
               </SettingRow>
             )}
+
+            {/* Once a tab of its own, "Projects": its old name still finds it. */}
+            <SettingsGroup title={t('Your edits')} keywords={t('projects')}>
+              <SettingRow
+                label={t('Save edits automatically')}
+                description={t('Opening the same recording again brings back your clips, text and settings.')}
+                details={t('Edits of recordings that have been gone for 30 days, and backups older than that, move to the Recycle Bin.')}
+                revert={switchBack(autoSaveProjectFile, settingDefaults.autoSaveProjectFile, setAutoSaveProjectFile)}
+              >
+                <Switch checked={autoSaveProjectFile} onCheckedChange={setAutoSaveProjectFile} aria-label={t('Save edits automatically')} />
+              </SettingRow>
+
+              <SettingRow
+                label={t('Where edits are kept')}
+                revert={backTo(autoSaveProjectFile && projectFileLocation !== settingDefaults.projectFileLocation, t('In ClipPress'), () => { onProjectFileLocationChange(settingDefaults.projectFileLocation).catch(() => undefined); })}
+                description={t('Where ClipPress saves the clips, text and settings for each recording.')}
+                details={(
+                  <>
+                    {t('In ClipPress: your recording folders stay clean.')}
+                    <br />
+                    {t('Next to the recording: a small project file beside each edited recording.')}
+                    <br />
+                    {t('Both: a copy in each place, in case one is lost.')}
+                    <br />
+                    {t('In the export folder: a project file beside your exports, or next to the recording while none is chosen.')}
+                  </>
+                )}
+                controlId={projectLocationId}
+              >
+                <div className={styles['inlineControls']}>
+                  {/* The saved choice, even when it waits for an export folder (its label says so): showing "Next to the
+                      recording" instead would make that option impossible to pick, and leave a later export folder
+                      quietly taking the project files. */}
+                  <Select
+                    id={projectLocationId}
+                    value={projectFileLocation}
+                    disabled={!autoSaveProjectFile}
+                    onChange={(e) => onProjectFileLocationChange(e.target.value as ProjectFileLocation)}
+                  >
+                    <option value="app">{t('In ClipPress')}</option>
+                    <option value="recording">{t('Next to the recording')}</option>
+                    <option value="both">{t('Both')}</option>
+                    <option value="exportFolder" disabled={customOutDir == null}>{customOutDir == null ? t('In the export folder (choose one under Export)') : t('In the export folder')}</option>
+                  </Select>
+                  {(projectFileLocation === 'app' || projectFileLocation === 'both') && (
+                    <Button onClick={showProjectsFolder}>
+                      <FiFolder aria-hidden />
+                      {t('Show folder')}
+                    </Button>
+                  )}
+                </div>
+              </SettingRow>
+
+              <SettingRow
+                label={t('Recycle edits with the original')}
+                description={t('When the original goes to the Recycle Bin after an export, its edits go too.')}
+                details={(
+                  <>
+                    {t('Every copy: in ClipPress, next to the recording, and older backups. You can restore them from the Recycle Bin.')}
+                    <br />
+                    {/* Named as the Clean up files window names that box in each mode. */}
+                    {simpleMode ? t('A clean-up after exporting follows its own "Move the recording\'s edits" choice instead.') : t('A clean-up after exporting follows its own "Move the project file" choice instead.')}
+                  </>
+                )}
+                revert={switchBack(trashProjectWithSource, settingDefaults.trashProjectWithSource, setTrashProjectWithSource)}
+              >
+                <Switch checked={trashProjectWithSource} onCheckedChange={setTrashProjectWithSource} aria-label={t('Recycle edits with the original')} />
+              </SettingRow>
+            </SettingsGroup>
+
+            <SettingsGroup title={t('Snapshots')} keywords={t('screenshots')}>
+              {/* Found by the formats it offers, too. */}
+              <SettingRow label={t('Image format')} description={t('For frames captured from the video.')} keywords="JPEG PNG WebP" controlId={captureFormatId} revert={backTo(captureFormat !== settingDefaults.captureFormat, 'JPEG', () => setCaptureFormat(settingDefaults.captureFormat))}>
+                <Select id={captureFormatId} value={captureFormat} onChange={(e) => setCaptureFormat(e.target.value as CaptureFormat)}>
+                  <option value="jpeg">JPEG</option>
+                  <option value="png">PNG</option>
+                  <option value="webp">WebP</option>
+                </Select>
+              </SettingRow>
+
+              {/* PNG is lossless, so quality only matters there for the copies to the clipboard (always JPEG):
+                  that stays reachable with the advanced options. */}
+              {(captureFormat !== 'png' || showAdvancedSettings) && (
+                <SettingRow
+                  label={t('Image quality')}
+                  value={`${Math.round(captureFrameQuality * 100)}%`}
+                  details={t('Also used for snapshots copied to the clipboard.')}
+                  revert={backTo(Math.round(captureFrameQuality * 100) !== Math.round(settingDefaults.captureFrameQuality * 100), `${Math.round(settingDefaults.captureFrameQuality * 100)}%`, () => setCaptureFrameQuality(settingDefaults.captureFrameQuality))}
+                >
+                  <Slider
+                    className={styles['qualitySlider']}
+                    aria-label={t('Image quality')}
+                    aria-valuetext={`${Math.round(captureFrameQuality * 100)}%`}
+                    min={1}
+                    max={100}
+                    step={1}
+                    value={Math.round(captureFrameQuality * 100)}
+                    onChange={(e) => setCaptureFrameQuality(Math.max(Math.min(1, parseInt(e.target.value, 10) / 100), 0.01))}
+                  />
+                </SettingRow>
+              )}
+
+              {showAdvancedSettings && (
+                <SettingRow
+                  label={t('Capture method')}
+                  revert={backTo(captureFrameMethod !== settingDefaults.captureFrameMethod, t('HTML video tag'), () => setCaptureFrameMethod(settingDefaults.captureFrameMethod))}
+                  details={t('FFmpeg capture method might sometimes capture more correct colors, but the captured snapshot might be off by one or more frames, relative to the preview.')}
+                >
+                  <Select value={captureFrameMethod} onChange={(e) => setCaptureFrameMethod(e.target.value as typeof captureFrameMethod)} aria-label={t('Capture method')}>
+                    <option value="videotag">{t('HTML video tag')}</option>
+                    <option value="ffmpeg">{t('FFmpeg')}</option>
+                  </Select>
+                </SettingRow>
+              )}
+
+              {showAdvancedSettings && (
+                <SettingRow
+                  label={t('Names of extracted frames')}
+                  revert={backTo(captureFrameFileNameFormat !== settingDefaults.captureFrameFileNameFormat, t('Frame timestamp'), () => setCaptureFrameFileNameFormat(settingDefaults.captureFrameFileNameFormat))}
+                  details={t('Note that this only applies when extracting multiple frames. When "Frame number" is selected, frame numbers are relative to the start of the clip (starting from 1).')}
+                >
+                  <Select value={captureFrameFileNameFormat} onChange={(e) => setCaptureFrameFileNameFormat(e.target.value as typeof captureFrameFileNameFormat)} aria-label={t('Names of extracted frames')}>
+                    <option value="timestamp">{t('Frame timestamp')}</option>
+                    <option value="index">{t('Frame number')}</option>
+                  </Select>
+                </SettingRow>
+              )}
+            </SettingsGroup>
           </>
         );
       }
@@ -321,6 +477,15 @@ function Settings({
       case 'export': {
         return (
           <>
+            <SettingRow
+              label={t('Review before exporting')}
+              description={t('Show the export options each time you export.')}
+              details={t('The export options let you choose the quality or file size, how clips are saved and what they are called. Without them, Export uses your last choices straight away.')}
+              revert={switchBack(exportConfirmEnabled, settingDefaults.exportConfirmEnabled, toggleExportConfirmEnabled)}
+            >
+              <Switch checked={exportConfirmEnabled} onCheckedChange={toggleExportConfirmEnabled} aria-label={t('Review before exporting')} />
+            </SettingRow>
+
             <SettingRow
               label={t('Use the GPU')}
               description={t('Reads and encodes video on the graphics card (NVIDIA, AMD or Intel), which makes most exports several times faster.')}
@@ -371,32 +536,6 @@ function Settings({
               </SettingRow>
             )}
 
-            <SettingRow
-              label={t('Move the original to the Recycle Bin after export')}
-              description={t('Only after every exported file is saved and checked. Your clip keeps its own name.')}
-              details={t('Never deleted permanently: if the Recycle Bin can\'t take the recording (too large, a drive without one, or in use), ClipPress keeps it and tells you.')}
-              revert={switchBack(trashSourceAfterExport, settingDefaults.trashSourceAfterExport, setTrashSourceAfterExport)}
-            >
-              <Switch checked={trashSourceAfterExport} onCheckedChange={setTrashSourceAfterExport} aria-label={t('Move the original to the Recycle Bin after export')} />
-            </SettingRow>
-
-            <SettingRow
-              label={t('After exporting')}
-              description={t('Close the recording, or move temporary and project files to the Recycle Bin.')}
-              value={afterExportLabels[getAfterExportAction(cleanupChoices, simpleMode)]}
-            >
-              <Button onClick={askForCleanupChoices}>{t('Choose…')}</Button>
-            </SettingRow>
-
-            {matchesSearch(query, t('Quick exports'), t('Original quality'), 'Discord Email Ctrl') && (
-              <div data-setting-row="">
-                <QuickExportSettings />
-                {!searching && (
-                  <Button variant="ghost" size="sm" className={styles['moreShortcuts']} onClick={() => setCategory('shortcuts')}>{t('More shortcuts')}</Button>
-                )}
-              </div>
-            )}
-
             {showAdvancedSettings && (
               <SettingRow
                 label={t('Keyframe cut')}
@@ -421,8 +560,10 @@ function Settings({
                 label={t('Tracks that cannot be cut')}
                 description={t('Data tracks such as GoPro GPS or telemetry.')}
                 details={t("They can't be cut, so an export can't copy them. Extract saves them to their own files; Discard leaves them out.")}
+                controlId={extraTracksId}
+                revert={backTo(autoExportExtraStreams !== settingDefaults.autoExportExtraStreams, t('Extract'), () => setAutoExportExtraStreams(settingDefaults.autoExportExtraStreams))}
               >
-                <AutoExportToggler />
+                <AutoExportToggler id={extraTracksId} />
               </SettingRow>
             )}
 
@@ -444,68 +585,52 @@ function Settings({
                 </Select>
               </SettingRow>
             )}
-          </>
-        );
-      }
 
-      case 'snapshots': {
-        return (
-          <>
-            <SettingRow label={t('Image format')} description={t('For frames captured from the video.')} controlId={captureFormatId} revert={backTo(captureFormat !== settingDefaults.captureFormat, 'JPEG', () => setCaptureFormat(settingDefaults.captureFormat))}>
-              <Select id={captureFormatId} value={captureFormat} onChange={(e) => setCaptureFormat(e.target.value as CaptureFormat)}>
-                <option value="jpeg">JPEG</option>
-                <option value="png">PNG</option>
-                <option value="webp">WebP</option>
-              </Select>
-            </SettingRow>
-
-            {/* PNG is lossless, so quality only matters there for the copies to the clipboard (always JPEG):
-                that stays reachable with the advanced options. */}
-            {(captureFormat !== 'png' || showAdvancedSettings) && (
+            {/* What happens to the recording once its clips are out: the switch for the original, and the clean-up
+                (shouldRecycleOriginalAfterExport: when the clean-up asks after an export, its own box decides). */}
+            <SettingsGroup title={t('After exporting')}>
               <SettingRow
-                label={t('Image quality')}
-                value={`${Math.round(captureFrameQuality * 100)}%`}
-                details={t('Also used for snapshots copied to the clipboard.')}
+                label={t('Move the original to the Recycle Bin')}
+                description={t('After each export, once every exported file is saved and checked. Your clip keeps its own name.')}
+                details={t('Never deleted permanently: if the Recycle Bin can\'t take the recording (too large, a drive without one, or in use), ClipPress keeps it and tells you.')}
+                revert={switchBack(trashSourceAfterExport, settingDefaults.trashSourceAfterExport, setTrashSourceAfterExport)}
               >
-                <input
-                  type="range"
-                  className={styles['range']}
-                  aria-label={t('Image quality')}
-                  aria-valuetext={`${Math.round(captureFrameQuality * 100)}%`}
-                  min={1}
-                  max={100}
-                  step={1}
-                  value={Math.round(captureFrameQuality * 100)}
-                  onChange={(e) => setCaptureFrameQuality(Math.max(Math.min(1, parseInt(e.target.value, 10) / 100), 0.01))}
-                />
+                <Switch checked={trashSourceAfterExport} onCheckedChange={setTrashSourceAfterExport} aria-label={t('Move the original to the Recycle Bin after export')} />
               </SettingRow>
-            )}
 
-            {showAdvancedSettings && (
               <SettingRow
-                label={t('Capture method')}
-                revert={backTo(captureFrameMethod !== settingDefaults.captureFrameMethod, t('HTML video tag'), () => setCaptureFrameMethod(settingDefaults.captureFrameMethod))}
-                details={t('FFmpeg capture method might sometimes capture more correct colors, but the captured snapshot might be off by one or more frames, relative to the preview.')}
+                label={t('Clean up files')}
+                description={t('Whether the recording closes after each export, and what a clean-up moves to the Recycle Bin.')}
+                // Its old explanation's words.
+                keywords={t('temporary project')}
+                value={afterExportLabels[getAfterExportAction(cleanupChoices, simpleMode)]}
               >
-                <Select value={captureFrameMethod} onChange={(e) => setCaptureFrameMethod(e.target.value as typeof captureFrameMethod)} aria-label={t('Capture method')}>
-                  <option value="videotag">{t('HTML video tag')}</option>
-                  <option value="ffmpeg">{t('FFmpeg')}</option>
-                </Select>
+                <Button onClick={askForCleanupChoices}>{t('Choose…')}</Button>
               </SettingRow>
-            )}
+            </SettingsGroup>
 
-            {showAdvancedSettings && (
-              <SettingRow
-                label={t('Names of extracted frames')}
-                revert={backTo(captureFrameFileNameFormat !== settingDefaults.captureFrameFileNameFormat, t('Frame timestamp'), () => setCaptureFrameFileNameFormat(settingDefaults.captureFrameFileNameFormat))}
-                details={t('Note that this only applies when extracting multiple frames. When "Frame number" is selected, frame numbers are relative to the start of the clip (starting from 1).')}
-              >
-                <Select value={captureFrameFileNameFormat} onChange={(e) => setCaptureFrameFileNameFormat(e.target.value as typeof captureFrameFileNameFormat)} aria-label={t('Names of extracted frames')}>
-                  <option value="timestamp">{t('Frame timestamp')}</option>
-                  <option value="index">{t('Frame number')}</option>
-                </Select>
-              </SettingRow>
-            )}
+            <SettingsGroup
+              title={t('Quick exports')}
+              help={(
+                <HelpTip>
+                  <p>{t('Export straight away, without the export options.')}</p>
+                  <p>{t('The first uses your last export settings, like Ctrl+click on Export. The others export once with the quality set here, and leave your export options as they are. Files, names and the save folder are always your last ones.')}</p>
+                </HelpTip>
+              )}
+            >
+              {matchesSearch(query, t('Quick exports'), t('Original quality'), 'Discord Email Ctrl') && (
+                <div data-setting-row="">
+                  <QuickExportSettings
+                    endAction={searching ? undefined : (
+                      <Button variant="ghost" size="sm" onClick={() => setCategory('shortcuts')}>
+                        {t('More shortcuts')}
+                        <FiChevronRight aria-hidden />
+                      </Button>
+                    )}
+                  />
+                </div>
+              )}
+            </SettingsGroup>
           </>
         );
       }
@@ -516,77 +641,6 @@ function Settings({
             onAllShortcutsRequested={onKeyboardShortcutsDialogRequested}
             showAdvancedSettings={showAdvancedSettings}
           />
-        );
-      }
-
-      case 'projects': {
-        return (
-          <>
-            <SettingRow
-              label={t('Save edits automatically')}
-              description={t('Opening the same recording again brings back your clips, text and settings.')}
-              details={t('Edits of recordings that have been gone for 30 days, and backups older than that, move to the Recycle Bin.')}
-              revert={switchBack(autoSaveProjectFile, settingDefaults.autoSaveProjectFile, setAutoSaveProjectFile)}
-            >
-              <Switch checked={autoSaveProjectFile} onCheckedChange={setAutoSaveProjectFile} aria-label={t('Save edits automatically')} />
-            </SettingRow>
-
-            <SettingRow
-              label={t('Where edits are kept')}
-              revert={backTo(autoSaveProjectFile && projectFileLocation !== settingDefaults.projectFileLocation, t('In ClipPress'), () => { onProjectFileLocationChange(settingDefaults.projectFileLocation).catch(() => undefined); })}
-              description={t('Where ClipPress saves the clips, text and settings for each recording.')}
-              details={(
-                <>
-                  {t('In ClipPress: your recording folders stay clean.')}
-                  <br />
-                  {t('Next to the recording: a small project file beside each edited recording.')}
-                  <br />
-                  {t('Both: a copy in each place, in case one is lost.')}
-                  <br />
-                  {t('In the export folder: a project file beside your exports, or next to the recording while none is chosen.')}
-                </>
-              )}
-              controlId={projectLocationId}
-            >
-              <div className={styles['inlineControls']}>
-                {/* The saved choice, even when it waits for an export folder (its label says so): showing "Next to the
-                    recording" instead would make that option impossible to pick, and leave a later export folder
-                    quietly taking the project files. */}
-                <Select
-                  id={projectLocationId}
-                  value={projectFileLocation}
-                  disabled={!autoSaveProjectFile}
-                  onChange={(e) => onProjectFileLocationChange(e.target.value as ProjectFileLocation)}
-                >
-                  <option value="app">{t('In ClipPress')}</option>
-                  <option value="recording">{t('Next to the recording')}</option>
-                  <option value="both">{t('Both')}</option>
-                  <option value="exportFolder" disabled={customOutDir == null}>{customOutDir == null ? t('In the export folder (choose one under Export)') : t('In the export folder')}</option>
-                </Select>
-                {(projectFileLocation === 'app' || projectFileLocation === 'both') && (
-                  <Button onClick={showProjectsFolder}>
-                    <FiFolder aria-hidden />
-                    {t('Show folder')}
-                  </Button>
-                )}
-              </div>
-            </SettingRow>
-
-            <SettingRow
-              label={t('Recycle edits with the original')}
-              description={t('When the original goes to the Recycle Bin after an export, its edits go too.')}
-              details={(
-                <>
-                  {t('Every copy: in ClipPress, next to the recording, and older backups. You can restore them from the Recycle Bin.')}
-                  <br />
-                  {t('A clean-up after exporting follows its own "Move the project file" choice instead.')}
-                </>
-              )}
-              revert={switchBack(trashProjectWithSource, settingDefaults.trashProjectWithSource, setTrashProjectWithSource)}
-            >
-              <Switch checked={trashProjectWithSource} onCheckedChange={setTrashProjectWithSource} aria-label={t('Recycle edits with the original')} />
-            </SettingRow>
-          </>
         );
       }
 
@@ -602,15 +656,9 @@ function Settings({
                 label={t('Custom FFmpeg')}
                 value={customFfPath ?? t('Using the FFmpeg that comes with ClipPress.')}
                 details={t('This allows you to specify custom FFmpeg and FFprobe binaries to use. Make sure the "ffmpeg" and "ffprobe" executables exist in the same directory, and then select the directory.')}
+                revert={customFfPath ? <RevertButton title={t('Use the built-in FFmpeg')} onClick={clearCustomFfPath} /> : undefined}
               >
-                <div className={styles['controlGroup']}>
-                  <Button onClick={changeCustomFfPath}>{t('Choose…')}</Button>
-                  {customFfPath && (
-                    <Button variant="ghost" onClick={clearCustomFfPath} title={t('Use the built-in FFmpeg')} aria-label={t('Use the built-in FFmpeg')}>
-                      <FiX aria-hidden />
-                    </Button>
-                  )}
-                </div>
+                <Button onClick={changeCustomFfPath}>{t('Choose…')}</Button>
               </SettingRow>
             )}
 

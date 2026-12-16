@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import HelpTip from './HelpTip';
 import SearchHighlight from './SearchHighlight';
-import { matchesSearch, useSettingsSearch } from './settingsSearch';
+import { isFoundInHelp, settingMatchesSearch, useSettingsGroup, useSettingsSearch } from './settingsSearch';
 import styles from './Settings.module.css';
 
 /**
@@ -27,10 +27,12 @@ export default function SettingRow({ label, revert, description, details, value,
   keywords?: string | undefined,
 }) {
   const query = useSettingsSearch();
-  if (!matchesSearch(query, label, description, details, keywords)) return null;
+  const group = useSettingsGroup();
+  const setting = { label, description, details, keywords, group };
+  if (!settingMatchesSearch(query, setting)) return null;
   const hasHelp = description != null || details != null;
   // Found by its explanation alone: the "i" lights up, since the name shows nothing found.
-  const foundInHelp = hasHelp && query.trim() !== '' && !matchesSearch(query, label) && matchesSearch(query, label, description, details);
+  const foundInHelp = isFoundInHelp(query, setting);
   const highlight = (node: ReactNode) => (typeof node === 'string' ? <SearchHighlight text={node} /> : node);
 
   return (

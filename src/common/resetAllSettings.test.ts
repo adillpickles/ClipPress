@@ -30,6 +30,11 @@ describe('Reset all settings', () => {
     ]));
   });
 
+  it('turns "Show advanced options" back to following the mode', () => {
+    expect(reset).toContain('showAdvancedSettings');
+    expect(configStore).toMatch(/\n {2}showAdvancedSettings: undefined,\n/);
+  });
+
   it('leaves history, the window and the theme alone', () => {
     expect(keptByResetAllSettings).toEqual(expect.arrayContaining(['recentFiles', 'shelfOrder', 'windowBounds', 'darkMode']));
   });
