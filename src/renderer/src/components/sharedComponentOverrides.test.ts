@@ -221,7 +221,7 @@ function findClashes() {
 describe('classes handed to shared components', () => {
   it('are all found (a check that finds nothing passes for nothing)', () => {
     const found = new Set(findUsages(findSharedComponents()).map(({ file, component }) => `${toRendererPath(file)} ${component.name}`));
-    for (const usage of ['components/ShelfButton.tsx AnchoredPopover', 'components/ShortcutField.tsx Select', 'components/QuickExportSettings.tsx ShortcutField', 'components/GenericDialog.tsx Dialog.Content', 'components/GenericDialog.tsx Dialog.Title', 'components/MissingRecordingDialog.tsx AlertDialog.Content']) {
+    for (const usage of ['components/ShelfButton.tsx AnchoredPopover', 'components/QuickExportSettings.tsx ShortcutField', 'components/GenericDialog.tsx Dialog.Content', 'components/GenericDialog.tsx Dialog.Title', 'components/MissingRecordingDialog.tsx AlertDialog.Content']) {
       expect(found).toContain(usage);
     }
     expect(found.size).toBeGreaterThanOrEqual(10);

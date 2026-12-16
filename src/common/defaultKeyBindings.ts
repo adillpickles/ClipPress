@@ -1,4 +1,4 @@
-import type { KeyBinding, ModifierKey, MouseGesture } from './types.ts';
+import type { KeyBinding, MouseBinding } from './types.ts';
 import { quickExportKeyBindings } from './quickExport.js';
 
 // The shortcuts a new install starts with (and Reset all shortcuts goes back to); shared so Settings can tell a
@@ -98,7 +98,13 @@ const defaultKeyBindings: KeyBinding[] = [
   { keys: 'MetaLeft+KeyD', action: 'duplicateCurrentSegment' },
 ];
 
-/** The mouse gestures' own modifiers (Ctrl+wheel zooms, and so on). */
-export const defaultMouseModifierKeys: Record<MouseGesture, ModifierKey> = { zoom: 'ctrl', frameSeek: 'alt', keyframeSeek: 'shift', segment: 'shift' };
+/** The mouse's shortcuts a new install starts with (and Reset all shortcuts goes back to). */
+export const defaultMouseBindings: MouseBinding[] = [
+  { keys: 'Wheel', gesture: 'seek' },
+  { keys: 'ControlLeft+Wheel', gesture: 'zoom' },
+  { keys: 'AltLeft+Wheel', gesture: 'frameSeek' },
+  { keys: 'ShiftLeft+Wheel', gesture: 'keyframeSeek' },
+  { keys: 'ShiftLeft+Drag', gesture: 'segment' },
+];
 
 export default defaultKeyBindings;

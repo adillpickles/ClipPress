@@ -14,7 +14,8 @@ import { isWindows, pathExists } from './util.js';
 import { fallbackLng } from './i18nCommon.js';
 import retrySettingsWrite from './settingsWriteRetry.js';
 import { addQuickExportKeyBindings, defaultQuickExportPresets, migrateQuickExportPresets, normalizeQuickExportPresets } from '../common/quickExport.js';
-import defaultKeyBindings, { defaultMouseModifierKeys } from '../common/defaultKeyBindings.js';
+import defaultKeyBindings, { defaultMouseBindings } from '../common/defaultKeyBindings.js';
+import { legacyMouseSettings, migrateLegacyMouseSettings, sanitizeMouseBindings } from '../common/mouseBindings.js';
 
 const { app } = electron;
 
@@ -81,11 +82,7 @@ const defaults: Config = {
   clipsFolderOfferDismissed: false,
   projectFileLocation: 'app',
   enableOverwriteOutput: true,
-  mouseWheelZoomModifierKey: defaultMouseModifierKeys.zoom,
-  mouseWheelFrameSeekModifierKey: defaultMouseModifierKeys.frameSeek,
-  mouseWheelKeyframeSeekModifierKey: defaultMouseModifierKeys.keyframeSeek,
-  segmentMouseModifierKey: defaultMouseModifierKeys.segment,
-  extraMouseModifierKeys: {},
+  mouseBindings: defaultMouseBindings,
   captureFrameMethod: 'videotag', // we don't default to ffmpeg because ffmpeg might choose a frame slightly off
   captureFrameQuality: 0.95,
   captureFrameFileNameFormat: 'timestamp',
@@ -749,5 +746,20 @@ export async function init({ customConfigDir }: { customConfigDir: string | unde
       && !existingBindings.some((existing) => normalize(existing.keys) === normalize(binding.keys) || existing.action === binding.action));
     if (added.length > 0) set('keyBindings', [...existingBindings, ...added]);
     setStored('changeSpeedShortcutMigrated', true);
+  }
+
+  // The mouse's shortcuts are recorded like keys (Beta 7): made once from each gesture's modifier and those added in
+  // Settings, which the settings file then no longer keeps.
+  const storedLegacyMouseSettings = legacyMouseSettings.filter((key) => store.has(key));
+  if (!storedKeys.has('mouseBindings')) {
+    if (storedLegacyMouseSettings.length > 0) logger.info('Migrating the mouse gestures\' modifiers to mouse shortcuts');
+    set('mouseBindings', migrateLegacyMouseSettings(Object.fromEntries(legacyMouseSettings.map((key) => [key, store.get(key)]))));
+  }
+  storedLegacyMouseSettings.forEach((key) => deleteStored(key));
+  const storedMouseBindings: unknown = store.get('mouseBindings');
+  const validMouseBindings = sanitizeMouseBindings(storedMouseBindings);
+  if (validMouseBindings !== storedMouseBindings) {
+    logger.warn('Dropped malformed mouse shortcuts from the settings file');
+    set('mouseBindings', validMouseBindings);
   }
 }

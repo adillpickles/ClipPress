@@ -21,7 +21,7 @@ import type { Frame } from './ffmpeg';
 import type { AddedSound, QuietStretch, FormatTimecode, InverseCutSegment, OverviewWaveform, OverlayClip, RenderableWaveform, WaveformSlice, StateSegment, Thumbnail } from './types';
 import Button from './components/Button';
 import type { UseSegments } from './hooks/useSegments';
-import { isGestureModifierHeld } from './hooks/useTimelineScroll';
+import { makeMouseGestureFinder } from './shortcutKeys';
 import useGlidingSegments from './hooks/useGlidingSegments';
 import useStableHandlers from './hooks/useStableHandlers';
 import { snapDraggedEdge } from './clipEdgeSnap';
@@ -359,7 +359,9 @@ function Timeline({
 }) {
   const { t } = useTranslation();
 
-  const { invertCutSegments, segmentMouseModifierKey, extraMouseModifierKeys, simpleMode } = useUserSettings();
+  const { invertCutSegments, mouseBindings, simpleMode } = useUserSettings();
+  // The clip drag: only with exactly its keys held, and never one of the drags the editor does itself (Ctrl+drag copies).
+  const findMouseGesture = useMemo(() => makeMouseGestureFinder(mouseBindings, simpleMode), [mouseBindings, simpleMode]);
 
   const timelineScrollerRef = useRef<HTMLDivElement>(null);
   const timelineScrollerSkipEventRef = useRef<boolean>(false);
@@ -694,7 +696,7 @@ function Timeline({
     // start/end handles 1.5% of visible timeline
     const threshold = ((0.01 / 2) * fileDurationNonZero) / zoom;
 
-    if (currentCutSeg != null && currentCutSeg.selected && isGestureModifierHeld(e, segmentMouseModifierKey, extraMouseModifierKeys, 'segment')) {
+    if (currentCutSeg != null && currentCutSeg.selected && findMouseGesture('Drag', e) === 'segment') {
       if (Math.abs(mouseTimelinePos - currentCutSeg.start) < threshold) {
         resizingSegmentRef.current = { operation: currentCutSeg.end == null ? 'move' : 'start' }; // move marker or resize segment
       } else if (currentCutSeg.end != null && Math.abs(mouseTimelinePos - currentCutSeg.end) < threshold) {
@@ -821,7 +823,7 @@ function Timeline({
     // or the playhead would follow the pointer and playback stay paused.
     window.addEventListener('blur', onMouseUp, { once: true });
     window.addEventListener('mousemove', onMouseMove);
-  }, [extraMouseModifierKeys, fileDurationNonZero, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, segmentMouseModifierKey, setCutTime, simpleMode, timelineMap, zoom]);
+  }, [fileDurationNonZero, findMouseGesture, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, setCutTime, simpleMode, timelineMap, zoom]);
 
   // Simple mode: drag an edge handle of the active clip to trim it (no modifier key needed).
   const onTrimHandleMouseDown = useCallback((edge: 'start' | 'end') => (e: ReactMouseEvent<HTMLElement>) => {

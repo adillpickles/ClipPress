@@ -178,16 +178,8 @@ export default function useUserSettingsRoot() {
   useEffect(() => safeSetConfig({ projectFileLocation }), [projectFileLocation]);
   const [enableOverwriteOutput, setEnableOverwriteOutput] = useState(safeGetConfigInitial('enableOverwriteOutput'));
   useEffect(() => safeSetConfig({ enableOverwriteOutput }), [enableOverwriteOutput]);
-  const [mouseWheelZoomModifierKey, setMouseWheelZoomModifierKey] = useState(safeGetConfigInitial('mouseWheelZoomModifierKey'));
-  useEffect(() => safeSetConfig({ mouseWheelZoomModifierKey }), [mouseWheelZoomModifierKey]);
-  const [mouseWheelFrameSeekModifierKey, setMouseWheelFrameSeekModifierKey] = useState(safeGetConfigInitial('mouseWheelFrameSeekModifierKey'));
-  useEffect(() => safeSetConfig({ mouseWheelFrameSeekModifierKey }), [mouseWheelFrameSeekModifierKey]);
-  const [mouseWheelKeyframeSeekModifierKey, setMouseWheelKeyframeSeekModifierKey] = useState(safeGetConfigInitial('mouseWheelKeyframeSeekModifierKey'));
-  useEffect(() => safeSetConfig({ mouseWheelKeyframeSeekModifierKey }), [mouseWheelKeyframeSeekModifierKey]);
-  const [segmentMouseModifierKey, setSegmentMouseModifierKey] = useState(safeGetConfigInitial('segmentMouseModifierKey'));
-  useEffect(() => safeSetConfig({ segmentMouseModifierKey }), [segmentMouseModifierKey]);
-  const [extraMouseModifierKeys, setExtraMouseModifierKeys] = useState(safeGetConfigInitial('extraMouseModifierKeys'));
-  useEffect(() => safeSetConfig({ extraMouseModifierKeys }), [extraMouseModifierKeys]);
+  const [mouseBindings, setMouseBindings] = useState(safeGetConfigInitial('mouseBindings'));
+  useEffect(() => safeSetConfig({ mouseBindings }), [mouseBindings]);
   const [captureFrameMethod, setCaptureFrameMethod] = useState(safeGetConfigInitial('captureFrameMethod'));
   useEffect(() => safeSetConfig({ captureFrameMethod }), [captureFrameMethod]);
   const [captureFrameQuality, setCaptureFrameQuality] = useState(safeGetConfigInitial('captureFrameQuality'));
@@ -280,9 +272,12 @@ export default function useUserSettingsRoot() {
   useEffect(() => safeSetConfig({ quickExportPresets }), [quickExportPresets]);
 
 
-  const resetKeyBindings = useCallback(() => {
-    configStore.reset('keyBindings');
-    setKeyBindings((JSON.parse(configStore.getSnapshotJson()) as Config).keyBindings);
+  // Every shortcut, the mouse's too, in one write.
+  const resetShortcuts = useCallback(() => {
+    configStore.resetMany(['keyBindings', 'mouseBindings']);
+    const fresh = JSON.parse(configStore.getSnapshotJson()) as Config;
+    setKeyBindings(fresh.keyBindings);
+    setMouseBindings(fresh.mouseBindings);
   }, []);
 
   /**
@@ -345,11 +340,7 @@ export default function useUserSettingsRoot() {
       keyboardSeekSpeed2: setKeyboardSeekSpeed2,
       keyboardSeekSpeed3: setKeyboardSeekSpeed3,
       keyboardSeekAccFactor: setKeyboardSeekAccFactor,
-      mouseWheelZoomModifierKey: setMouseWheelZoomModifierKey,
-      mouseWheelFrameSeekModifierKey: setMouseWheelFrameSeekModifierKey,
-      mouseWheelKeyframeSeekModifierKey: setMouseWheelKeyframeSeekModifierKey,
-      segmentMouseModifierKey: setSegmentMouseModifierKey,
-      extraMouseModifierKeys: setExtraMouseModifierKeys,
+      mouseBindings: setMouseBindings,
       // The export window's remembered choices, and advanced mode's own options.
       exportEncodeMode: setExportEncodeMode,
       sizeLimitMb: setSizeLimitMb,
@@ -499,11 +490,7 @@ export default function useUserSettingsRoot() {
     clipsFolderOfferDismissed,
     projectFileLocation,
     enableOverwriteOutput,
-    mouseWheelZoomModifierKey,
-    mouseWheelFrameSeekModifierKey,
-    mouseWheelKeyframeSeekModifierKey,
-    segmentMouseModifierKey,
-    extraMouseModifierKeys,
+    mouseBindings,
     captureFrameMethod,
     captureFrameQuality,
     captureFrameFileNameFormat,
@@ -606,11 +593,7 @@ export default function useUserSettingsRoot() {
     clipsFolderOfferDismissed,
     projectFileLocation,
     enableOverwriteOutput,
-    mouseWheelZoomModifierKey,
-    mouseWheelFrameSeekModifierKey,
-    mouseWheelKeyframeSeekModifierKey,
-    segmentMouseModifierKey,
-    extraMouseModifierKeys,
+    mouseBindings,
     captureFrameMethod,
     captureFrameQuality,
     captureFrameFileNameFormat,
@@ -726,7 +709,7 @@ export default function useUserSettingsRoot() {
     setEnableAutoHtml5ify,
     setSegmentsToChaptersOnly,
     setKeyBindings,
-    resetKeyBindings,
+    resetShortcuts,
     resetAllSettings,
     setEnableSmartCut,
     setCustomFfPath,
@@ -734,11 +717,7 @@ export default function useUserSettingsRoot() {
     setClipsFolderOfferDismissed,
     setProjectFileLocation,
     setEnableOverwriteOutput,
-    setMouseWheelZoomModifierKey,
-    setMouseWheelFrameSeekModifierKey,
-    setMouseWheelKeyframeSeekModifierKey,
-    setSegmentMouseModifierKey,
-    setExtraMouseModifierKeys,
+    setMouseBindings,
     setCaptureFrameMethod,
     setCaptureFrameQuality,
     setCaptureFrameFileNameFormat,
@@ -785,7 +764,7 @@ export default function useUserSettingsRoot() {
     setSizeLimitCutFileTemplate,
     setSizeLimitCutMergedFileTemplate,
     setQuickExportPresets,
-  }), [settings, springAnimation, customOutDir, setCustomOutDir, resetKeyBindings, resetAllSettings, toggleDarkMode, prefersReducedMotion, recentFiles, shelfExports, shelfOrder, clipsFolder]);
+  }), [settings, springAnimation, customOutDir, setCustomOutDir, resetShortcuts, resetAllSettings, toggleDarkMode, prefersReducedMotion, recentFiles, shelfExports, shelfOrder, clipsFolder]);
 
   // The preview volume beside the rest, not in `settings`: dragging its slider changes it at every step, and every
   // component that reads the settings would draw again with it. Only the player and the volume control need it.

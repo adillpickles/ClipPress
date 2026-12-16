@@ -637,10 +637,7 @@ function App() {
     customFfPath,
     projectFileLocation,
     enableOverwriteOutput,
-    mouseWheelZoomModifierKey,
-    mouseWheelFrameSeekModifierKey,
-    mouseWheelKeyframeSeekModifierKey,
-    extraMouseModifierKeys,
+    mouseBindings,
     captureFrameMethod,
     captureFrameQuality,
     captureFrameFileNameFormat,
@@ -692,7 +689,7 @@ function App() {
     setOutFormatLocked,
     setSafeOutputFileName,
     setKeyBindings,
-    resetKeyBindings,
+    resetShortcuts,
     setProjectFileLocation,
     setCleanupChoices,
     setTrashSourceAfterExport,
@@ -6340,10 +6337,7 @@ function App() {
 
   const onTimelineWheel = useTimelineScroll({
     wheelSensitivity,
-    mouseWheelZoomModifierKey,
-    mouseWheelFrameSeekModifierKey,
-    mouseWheelKeyframeSeekModifierKey,
-    extraMouseModifierKeys,
+    mouseBindings,
     invertTimelineScroll,
     zoomRel,
     seekRel,
@@ -9256,7 +9250,7 @@ function App() {
                     keyBindings={keyBindings}
                     setKeyBindings={setKeyBindings}
                     currentCutSeg={currentCutSeg}
-                    resetKeyBindings={resetKeyBindings}
+                    resetShortcuts={resetShortcuts}
                     getKeyboardAction={getKeyboardAction}
                     initialView={keyboardShortcutsView}
                     onChangeShortcutsRequested={openShortcutSettings}

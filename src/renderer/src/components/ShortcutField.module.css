@@ -61,6 +61,21 @@
   transform: translateY(1px);
 }
 
+/* Recording the clip drag: the field itself is what's clicked. */
+.recordingSlot.clickSlot {
+  cursor: pointer;
+}
+
+/* The wheel or the click still to come while keys are held: a faint dashed cap, not pressed yet. */
+.recordingSlot .pendingCap kbd {
+  color: var(--cp-text-muted);
+  background: none;
+  border-style: dashed;
+  border-color: var(--cp-line-strong);
+  box-shadow: none;
+  transform: none;
+}
+
 @keyframes shortcut-listening {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-9) 0%, transparent); }
   50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-9) 22%, transparent); }
@@ -206,86 +221,4 @@
 .fixedSlot:hover {
   border-color: transparent;
   background: none;
-}
-
-.gestureSlot {
-  cursor: default;
-  gap: 0;
-}
-
-/* A modifier of a mouse gesture: a key cap that opens a list (the shared dropdown), its options key caps too. Scoped
-   to its slot so these outweigh the dropdown's own rules whatever the CSS order (sharedComponentOverrides.test.ts). */
-.gestureSlot .capSelect {
-  min-height: 0;
-  padding: 3px 16px 3px 6px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 12px;
-  color: var(--gray-12);
-  background-color: var(--gray-3);
-  border: 1px solid var(--gray-7);
-  border-radius: 5px;
-  box-shadow: inset 0 -1px 0 var(--gray-7);
-  background-position-x: calc(100% - 2px);
-  background-size: .8rem;
-}
-
-/* Keyboard focus: the dropdown's ring, around the cap's own edge. */
-.gestureSlot .capSelect:focus-visible {
-  box-shadow: inset 0 -1px 0 var(--gray-7), var(--cp-focus-ring);
-}
-
-.gestureSlot .capSelect:hover {
-  background-color: var(--gray-4);
-  border-color: var(--accent-8);
-}
-
-@supports (appearance: base-select) {
-  .gestureSlot .capSelect::picker(select) {
-    min-inline-size: anchor-size(width);
-    padding: .25rem;
-  }
-
-  .gestureSlot .capSelect option {
-    justify-content: center;
-    margin: .15rem;
-    padding: 3px 6px;
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 12px;
-    text-align: center;
-    color: var(--gray-12);
-    background: var(--gray-3);
-    border: 1px solid var(--gray-7);
-    border-radius: 5px;
-    box-shadow: inset 0 -1px 0 var(--gray-7);
-  }
-
-  .gestureSlot .capSelect option:hover,
-  .gestureSlot .capSelect option:focus-visible {
-    background: var(--gray-4);
-    border-color: var(--accent-8);
-  }
-
-  .gestureSlot .capSelect option:checked {
-    color: var(--cp-accent-text);
-    background: color-mix(in srgb, var(--accent-9) 18%, var(--gray-3));
-    border-color: var(--accent-8);
-  }
-}
-
-/* The gesture itself: a quiet cap, since it isn't a key. */
-.gestureCap {
-  display: inline-flex;
-  align-items: center;
-  gap: .25rem;
-  color: var(--cp-text-muted);
-  background: none;
-  border-style: dashed;
-  box-shadow: none;
-  font-weight: 500;
-}
-
-.gestureCap svg {
-  font-size: .65rem;
 }

@@ -1,3 +1,6 @@
+import { t } from 'i18next';
+
+import type { MouseInput } from '../../../common/mouseBindings';
 import { getMetaKeyName } from '../util';
 
 const keyNames: Record<string, string> = {
@@ -91,8 +94,17 @@ const keyNames: Record<string, string> = {
   MetaRight: getMetaKeyName(),
 };
 
-/** A key code (`KeyI`, `ShiftLeft`…) as printed on the user's keyboard. */
+/** The mouse's part of a mouse shortcut (`ControlLeft+Wheel`), in the words of the language in use. */
+const mouseInputNames: Record<MouseInput, () => string> = {
+  Wheel: () => t('Scroll'),
+  Drag: () => t('Drag'),
+};
+
+export const isMouseInput = (code: string): code is MouseInput => Object.hasOwn(mouseInputNames, code);
+
+/** A key code (`KeyI`, `ShiftLeft`…) as printed on the user's keyboard, or the mouse's part of a mouse shortcut. */
 export function getKeyDisplayName(code: string, keyboardLayoutMap: Map<string, string> | undefined) {
+  if (isMouseInput(code)) return mouseInputNames[code]();
   return keyboardLayoutMap?.get(code) ?? keyNames[code] ?? code;
 }
 

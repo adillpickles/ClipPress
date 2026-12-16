@@ -26,8 +26,7 @@ describe('Reset all settings', () => {
   it('brings back the clips folder offer and the mouse and keyboard values', () => {
     expect(reset).toEqual(expect.arrayContaining([
       'clipsFolder', 'clipsFolderOfferDismissed', 'wheelSensitivity', 'invertTimelineScroll', 'keyboardNormalSeekSpeed',
-      'keyboardSeekSpeed2', 'keyboardSeekSpeed3', 'keyboardSeekAccFactor', 'mouseWheelZoomModifierKey',
-      'mouseWheelFrameSeekModifierKey', 'mouseWheelKeyframeSeekModifierKey', 'segmentMouseModifierKey', 'extraMouseModifierKeys',
+      'keyboardSeekSpeed2', 'keyboardSeekSpeed3', 'keyboardSeekAccFactor', 'keyBindings', 'mouseBindings',
     ]));
   });
 

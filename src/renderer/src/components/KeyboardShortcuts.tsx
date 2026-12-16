@@ -1,18 +1,17 @@
 import type { ReactNode, SetStateAction, Dispatch } from 'react';
 import { memo, Fragment, useEffect, useMemo, useCallback, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FaMouse, FaPlus, FaStepForward, FaStepBackward, FaUndo, FaTrash, FaSave, FaHammer } from 'react-icons/fa';
+import { FaPlus, FaStepForward, FaStepBackward, FaUndo, FaTrash, FaSave, FaHammer } from 'react-icons/fa';
 import groupBy from 'lodash/groupBy';
 import { AnimatePresence, motion } from 'motion/react';
 
 import useUserSettings from '../hooks/useUserSettings';
 import SetCutpointButton from './SetCutpointButton';
 import SegmentCutpointButton from './SegmentCutpointButton';
-import { getModifier } from '../hooks/useTimelineScroll';
-import type { KeyBinding, KeyboardAction, ModifierKey } from '../../../common/types';
+import type { KeyBinding, KeyboardAction, MouseGesture } from '../../../common/types';
 import type { StateSegment } from '../types';
 import { splitKeyboardKeys } from '../util';
-import { fixKeys, getShownBindings, normalizeBindingKeys } from '../shortcutKeys';
+import { fixKeys, getActiveMouseBindings, getShownBindings, normalizeBindingKeys } from '../shortcutKeys';
 import * as Dialog from './Dialog';
 import Warning from './Warning';
 import Button, { DialogButton } from './Button';
@@ -137,32 +136,38 @@ function useQuickExportLabels() {
   return useMemo(() => normalizeQuickExportPresets(quickExportPresets).map((preset) => getQuickExportPresetLabel(preset, (key, options) => t(key, options))), [quickExportPresets, t]);
 }
 
-function WheelModifier({ text, wheelText, modifier }: { text: string, wheelText: string, modifier: ModifierKey }) {
+/** A mouse gesture's shortcuts as set in Settings (those that work in the editor in use), or none. */
+function useGestureKeys(gesture: MouseGesture) {
+  const { mouseBindings, simpleMode } = useUserSettings();
+  return getActiveMouseBindings(mouseBindings.filter((binding) => binding.gesture === gesture), simpleMode).map((binding) => binding.keys);
+}
+
+function GestureLine({ text, gesture }: { text: string, gesture: MouseGesture }) {
+  const { t } = useTranslation();
+  const keys = useGestureKeys(gesture);
   return (
     <div style={{ ...rowStyle, alignItems: 'center' }}>
       <span>{text}</span>
       <div style={{ flexGrow: 1 }} />
-      <kbd style={{ marginRight: '.7em' }}>{getModifier(modifier)}</kbd>
-      <FaMouse style={{ marginRight: '.3em' }} />
-      <span>{wheelText}</span>
+      {keys.length > 0 ? keys.map((one) => <span key={one} style={{ marginLeft: '.7em' }}>{renderKeys(splitKeyboardKeys(one))}</span>) : <span className={styles['noBinding']}>{t('None')}</span>}
     </div>
   );
 }
 
 // eslint-disable-next-line react/display-name
 const KeyboardShortcuts = memo(({
-  keyBindings, setKeyBindings, resetKeyBindings, currentCutSeg, onTriggerActionClick,
+  keyBindings, setKeyBindings, resetShortcuts, currentCutSeg, onTriggerActionClick,
 }: {
   keyBindings: KeyBinding[],
   setKeyBindings: Dispatch<SetStateAction<KeyBinding[]>>,
-  resetKeyBindings: () => void,
+  resetShortcuts: () => void,
   currentCutSeg: StateSegment | undefined,
   onTriggerActionClick: (action: KeyboardAction) => void,
 }) => {
   const { t } = useTranslation();
   const { updateKeyboardLayout, confirmDialog } = useAppContext();
 
-  const { mouseWheelZoomModifierKey, mouseWheelFrameSeekModifierKey, mouseWheelKeyframeSeekModifierKey, segmentMouseModifierKey, simpleMode } = useUserSettings();
+  const { simpleMode } = useUserSettings();
   const quickExportLabels = useQuickExportLabels();
 
   const { actionsMap, extraLinesPerCategory } = useMemo(() => {
@@ -795,30 +800,17 @@ const KeyboardShortcuts = memo(({
       },
     };
 
+    // The mouse's shortcuts, as set in Settings > Shortcuts (they're changed there).
     // eslint-disable-next-line no-shadow
     const extraLinesPerCategory: Record<Category, ReactNode> = {
       [zoomOperationsCategory]: [
-        <div key="1" style={{ ...rowStyle, alignItems: 'center' }}>
-          <span>{t('Pan timeline')}</span>
-          <div style={{ flexGrow: 1 }} />
-          <FaMouse style={{ marginRight: '.3em' }} />
-          <span>{t('Mouse scroll/wheel up/down')}</span>
-        </div>,
-
-        <WheelModifier key="2" text={t('Seek one frame')} wheelText={t('Mouse scroll/wheel up/down')} modifier={mouseWheelFrameSeekModifierKey} />,
-
-        <WheelModifier key="3" text={t('Seek one key frame')} wheelText={t('Mouse scroll/wheel up/down')} modifier={mouseWheelKeyframeSeekModifierKey} />,
-
-        <WheelModifier key="4" text={t('Zoom in/out timeline')} wheelText={t('Mouse scroll/wheel up/down')} modifier={mouseWheelZoomModifierKey} />,
+        <GestureLine key="seek" text={t('Pan timeline')} gesture="seek" />,
+        <GestureLine key="frameSeek" text={t('Seek one frame')} gesture="frameSeek" />,
+        <GestureLine key="keyframeSeek" text={t('Seek one key frame')} gesture="keyframeSeek" />,
+        <GestureLine key="zoom" text={t('Zoom in/out timeline')} gesture="zoom" />,
       ],
       [segmentsAndCutpointsCategory]: [
-        <div key="1" style={{ ...rowStyle, alignItems: 'center' }}>
-          <span>{t('Manipulate segments on timeline')}</span>
-          <div style={{ flexGrow: 1 }} />
-          <kbd style={{ marginRight: '.7em' }}>{getModifier(segmentMouseModifierKey)}</kbd>
-          <FaMouse style={{ marginRight: '.3em' }} />
-          <span>{t('Mouse click and drag')}</span>
-        </div>,
+        <GestureLine key="segment" text={t('Manipulate segments on timeline')} gesture="segment" />,
       ],
     };
 
@@ -826,7 +818,7 @@ const KeyboardShortcuts = memo(({
       extraLinesPerCategory,
       actionsMap,
     };
-  }, [currentCutSeg, mouseWheelFrameSeekModifierKey, mouseWheelKeyframeSeekModifierKey, mouseWheelZoomModifierKey, quickExportLabels, segmentMouseModifierKey, simpleMode, t]);
+  }, [currentCutSeg, quickExportLabels, simpleMode, t]);
 
   useEffect(() => {
     updateKeyboardLayout();
@@ -957,7 +949,7 @@ const KeyboardShortcuts = memo(({
 
       {!isSearching && (
         <div style={{ marginBottom: '1em' }}>
-          <ConfirmButton question={t('Reset every shortcut?')} confirmLabel={t('Reset')} onConfirm={resetKeyBindings}><FaUndo aria-hidden />{t('Reset all shortcuts')}</ConfirmButton>
+          <ConfirmButton question={t('Reset every shortcut?')} confirmLabel={t('Reset')} onConfirm={resetShortcuts}><FaUndo aria-hidden />{t('Reset all shortcuts')}</ConfirmButton>
         </div>
       )}
 
@@ -969,8 +961,9 @@ const KeyboardShortcuts = memo(({
 /** The clip workflow's shortcuts at a glance (#20), read from the current bindings. */
 function Essentials({ keyBindings }: { keyBindings: KeyBinding[] }) {
   const { t } = useTranslation();
-  const { segmentMouseModifierKey, simpleMode } = useUserSettings();
+  const { simpleMode } = useUserSettings();
   const quickExportLabels = useQuickExportLabels();
+  const clipDragKeys = useGestureKeys('segment')[0];
 
   const groups = useMemo(() => [
     {
@@ -1072,10 +1065,7 @@ function Essentials({ keyBindings }: { keyBindings: KeyBinding[] }) {
                 <div className={styles['essentialsRow']}>
                   <span>{t('Move or resize a clip')}</span>
                   <span className={styles['essentialsKeys']}>
-                    <kbd>{getModifier(segmentMouseModifierKey)}</kbd>
-                    <span className={styles['slash']}>+</span>
-                    <FaMouse aria-hidden />
-                    <span className={styles['noBinding']} style={{ marginLeft: '.3em' }}>{t('drag')}</span>
+                    {clipDragKeys != null ? renderKeys(splitKeyboardKeys(clipDragKeys)) : <span className={styles['noBinding']}>–</span>}
                   </span>
                 </div>
               )}
@@ -1088,13 +1078,13 @@ function Essentials({ keyBindings }: { keyBindings: KeyBinding[] }) {
 }
 
 function KeyboardShortcutsDialog({
-  isShown, onHide, keyBindings, setKeyBindings, resetKeyBindings, currentCutSeg, getKeyboardAction, onChangeShortcutsRequested, initialView,
+  isShown, onHide, keyBindings, setKeyBindings, resetShortcuts, currentCutSeg, getKeyboardAction, onChangeShortcutsRequested, initialView,
 }: {
   isShown: boolean,
   onHide: () => void,
   keyBindings: KeyBinding[],
   setKeyBindings: Dispatch<SetStateAction<KeyBinding[]>>,
-  resetKeyBindings: () => void,
+  resetShortcuts: () => void,
   currentCutSeg: StateSegment | undefined,
   getKeyboardAction: (action: KeyboardAction) => () => void,
   /** Settings > Shortcuts, where they're changed: this dialog is the quick reference. */
@@ -1158,7 +1148,7 @@ function KeyboardShortcutsDialog({
             {effectiveView === 'essentials' ? (
               <Essentials keyBindings={keyBindings} />
             ) : (
-              <KeyboardShortcuts keyBindings={keyBindings} setKeyBindings={setKeyBindings} currentCutSeg={currentCutSeg} resetKeyBindings={resetKeyBindings} onTriggerActionClick={handleTriggerActionClick} />
+              <KeyboardShortcuts keyBindings={keyBindings} setKeyBindings={setKeyBindings} currentCutSeg={currentCutSeg} resetShortcuts={resetShortcuts} onTriggerActionClick={handleTriggerActionClick} />
             )}
           </div>
 

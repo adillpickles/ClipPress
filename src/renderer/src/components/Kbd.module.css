@@ -1,0 +1,7 @@
+/* The mouse on a mouse shortcut's own cap ([🖱 Scroll]), small and a little quieter than its name. */
+.mouse {
+  margin-right: .3em;
+  font-size: .85em;
+  vertical-align: -1px;
+  opacity: .75;
+}

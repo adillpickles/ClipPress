@@ -15,10 +15,14 @@ export type TimecodeFormat = 'timecodeWithDecimalFraction' | 'frameCount' | 'sec
 
 export type AvoidNegativeTs = 'make_zero' | 'auto' | 'make_non_negative' | 'disabled';
 
-export type ModifierKey = 'ctrl' | 'shift' | 'alt' | 'meta';
+/** What the mouse does on the timeline: wheel gestures (move along it, zoom, step frames, jump keyframes) and a clip drag. */
+export type MouseGesture = 'seek' | 'zoom' | 'frameSeek' | 'keyframeSeek' | 'segment';
 
-export type MouseGesture = 'zoom' | 'frameSeek' | 'keyframeSeek' | 'segment';
-export type ExtraMouseModifierKeys = Partial<Record<MouseGesture, ModifierKey[]>>;
+/** A mouse shortcut, written like a key binding's keys with the wheel or the drag last: `ControlLeft+Wheel`, `ShiftLeft+Drag`. */
+export interface MouseBinding {
+  keys: string,
+  gesture: MouseGesture,
+}
 
 export type PreserveMetadata = 'default' | 'nonglobal' | 'none'
 
@@ -169,12 +173,8 @@ export interface Config {
   clipsFolderOfferDismissed: boolean,
   projectFileLocation: ProjectFileLocation,
   enableOverwriteOutput: boolean,
-  mouseWheelZoomModifierKey: ModifierKey,
-  mouseWheelFrameSeekModifierKey: ModifierKey,
-  mouseWheelKeyframeSeekModifierKey: ModifierKey,
-  segmentMouseModifierKey: ModifierKey,
-  /** More modifiers for the same mouse gestures, added in Settings > Shortcuts (the ones above can't be removed). */
-  extraMouseModifierKeys: ExtraMouseModifierKeys,
+  /** The mouse's shortcuts (Settings > Shortcuts), recorded like the keyboard's. */
+  mouseBindings: MouseBinding[],
   captureFrameMethod: 'videotag' | 'ffmpeg',
   captureFrameQuality: number,
   captureFrameFileNameFormat: 'timestamp' | 'index',
