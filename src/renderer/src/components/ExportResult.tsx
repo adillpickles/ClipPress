@@ -197,17 +197,29 @@ function FileName({ path }: { path: string }) {
   );
 }
 
-/** How long a copy's outcome shows. */
+/**
+ * A copy's outcome: its files (as one key); whether it was the copy after exporting (`auto`), which only shows in a
+ * few words, or a click (or Ctrl+C), which ticks the pictures it took; and for one sent to Discord, what to say then.
+ */
+interface Outcome {
+  key: string,
+  auto: boolean,
+  ok: boolean,
+  /** "Press Ctrl+V in a chat" once Discord has come, or only "Copied to clipboard" when it didn't. */
+  words?: 'paste' | 'copied' | undefined,
+}
+
+/** How long a copy's outcome shows: its words, and a click's tick (always the time of a plain copy). */
 const copiedShowMs = 1600;
 const autoCopiedShowMs = 2200;
 const copyFailedShowMs = 3500;
 // Long enough to read while a Discord that wasn't running starts up.
-const discordShowMs = 6000;
+const pasteShowMs = 6000;
 
-function getShowMs({ auto, ok, discord = false }: { auto: boolean, ok: boolean, discord?: boolean | undefined }) {
+function getShowMs({ auto, ok, words }: Outcome) {
   if (!ok) return copyFailedShowMs;
-  if (discord) return discordShowMs;
-  return auto ? autoCopiedShowMs : copiedShowMs;
+  if (words === 'paste') return pasteShowMs;
+  return auto || words === 'copied' ? autoCopiedShowMs : copiedShowMs;
 }
 
 /** Whether the Discord app is installed, asked once a session (main looks up what opens discord:// links). */
@@ -261,24 +273,36 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
   const { cutRecyclesOriginal } = useUserSettings();
   const facts = useFileFacts(files);
   const [canCopy, setCanCopy] = useState(false);
-  // The last copy's outcome, for a moment: its files (as one key), and whether it was a click (or Ctrl+C), which
-  // shows on the pictures it took, or the copy after exporting, which only shows in a few words. A copy for Discord
-  // also says what's left to do there.
-  const [outcome, setOutcome] = useState<{ key: string, auto: boolean, ok: boolean, discord?: boolean, id: number }>();
+  // The last copy's outcome, for a moment, and the pictures a click's copy ticked (the files, as one key), each for its
+  // own time: Discord's words stay longer than a tick.
+  const [outcome, setOutcome] = useState<Outcome & { id: number }>();
   const outcomeTimer = useRef<ReturnType<typeof setTimeout>>();
+  const [ticked, setTicked] = useState<string>();
+  const tickTimer = useRef<ReturnType<typeof setTimeout>>();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const hasDiscord = useHasDiscordApp();
 
   useEffect(() => {
     mainApi.canCopyFiles().then(setCanCopy, () => setCanCopy(false));
   }, []);
-  useEffect(() => () => clearTimeout(outcomeTimer.current), []);
+  useEffect(() => () => {
+    clearTimeout(outcomeTimer.current);
+    clearTimeout(tickTimer.current);
+  }, []);
 
-  const setOutcomeFor = useCallback((next: { key: string, auto: boolean, ok: boolean, discord?: boolean }) => {
+  // Only the words: the tick stays as it is.
+  const sayOutcome = useCallback((next: Outcome) => {
     setOutcome({ ...next, id: Date.now() });
     clearTimeout(outcomeTimer.current);
     outcomeTimer.current = setTimeout(() => setOutcome(undefined), getShowMs(next));
   }, []);
+
+  const setOutcomeFor = useCallback((next: Outcome) => {
+    sayOutcome(next);
+    setTicked(next.ok && !next.auto ? next.key : undefined);
+    clearTimeout(tickTimer.current);
+    tickTimer.current = setTimeout(() => setTicked(undefined), copiedShowMs);
+  }, [sayOutcome]);
 
   const showOutcome = useCallback((key: string, auto: boolean, copying: Promise<boolean>) => {
     copying.then((ok) => setOutcomeFor({ key, auto, ok }));
@@ -312,8 +336,9 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
     });
   }, [cutRecyclesOriginal, originalPath, setOutcomeFor]);
 
-  // Discord: copied as Ctrl+C, then main brings Discord forward to paste it in (src/main/discord.ts). One at a time: a
-  // double click, or clicks while Discord is still coming, don't send it again.
+  // Discord: copied as Ctrl+C (its tick at once), then main brings Discord forward to paste it in
+  // (src/main/discord.ts); the words follow once main says whether Discord came. A second click is ignored until that
+  // call returns, and the second click of a double click always is.
   const sharingRef = useRef(false);
   const copyForDiscord = useCallback((e: MouseEvent) => {
     if (e.detail > 1 || sharingRef.current) return;
@@ -321,12 +346,14 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
     const key = copyFiles.join('\n');
     lastCopyRef.current += 1;
     const copy = lastCopyRef.current;
-    setOutcomeFor({ key, auto: false, ok: true, discord: true });
-    mainApi.copyFilesForDiscord(copyFiles).catch((err: unknown) => {
+    setOutcomeFor({ key, auto: false, ok: true });
+    mainApi.copyFilesForDiscord(copyFiles).then((started) => {
+      if (copy === lastCopyRef.current) sayOutcome({ key, auto: false, ok: true, words: started ? 'paste' : 'copied' });
+    }, (err: unknown) => {
       console.warn('Unable to copy the exported file for Discord', err);
       if (copy === lastCopyRef.current) setOutcomeFor({ key, auto: false, ok: false });
     }).finally(() => { sharingRef.current = false; });
-  }, [copyFiles, setOutcomeFor]);
+  }, [copyFiles, sayOutcome, setOutcomeFor]);
 
   // The copy helper stays ready while the result is up (an export started it).
   useEffect(() => {
@@ -354,13 +381,13 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
 
   const single = files.length === 1 ? files[0] : undefined;
   // A click or Ctrl+C ticks every picture it took.
-  const isCopied = (path: string) => outcome != null && outcome.ok && !outcome.auto && outcome.key.split('\n').includes(path);
+  const isCopied = (path: string) => ticked != null && ticked.split('\n').includes(path);
   // Words only for a copy the user didn't just click: the one after exporting, or one that failed; and for Discord,
-  // the one thing left to do.
+  // the one thing left to do (or, when Discord didn't come, only that it was copied).
   let statusText: ReactNode;
   if (outcome != null && !outcome.ok) statusText = t('Couldn\'t copy');
-  else if (outcome?.discord) statusText = <Trans>Press <PasteKeys /> in a chat</Trans>;
-  else if (outcome?.auto) statusText = t('Copied to clipboard');
+  else if (outcome?.words === 'paste') statusText = <Trans>Press <PasteKeys /> in a chat</Trans>;
+  else if (outcome?.auto || outcome?.words === 'copied') statusText = t('Copied to clipboard');
 
   return (
     <div className={styles['result']}>
