@@ -749,17 +749,17 @@ export async function init({ customConfigDir }: { customConfigDir: string | unde
   }
 
   // The mouse's shortcuts are recorded like keys (Beta 7): made once from each gesture's modifier and those added in
-  // Settings, which the settings file then no longer keeps.
-  const storedLegacyMouseSettings = legacyMouseSettings.filter((key) => store.has(key));
-  if (!storedKeys.has('mouseBindings')) {
-    if (storedLegacyMouseSettings.length > 0) logger.info('Migrating the mouse gestures\' modifiers to mouse shortcuts');
-    set('mouseBindings', migrateLegacyMouseSettings(Object.fromEntries(legacyMouseSettings.map((key) => [key, store.get(key)]))));
-  }
-  storedLegacyMouseSettings.forEach((key) => deleteStored(key));
-  const storedMouseBindings: unknown = store.get('mouseBindings');
-  const validMouseBindings = sanitizeMouseBindings(storedMouseBindings);
-  if (validMouseBindings !== storedMouseBindings) {
-    logger.warn('Dropped malformed mouse shortcuts from the settings file');
-    set('mouseBindings', validMouseBindings);
+  // Settings, which the settings file then no longer keeps. One write for it all, and none once done.
+  const current: Record<string, unknown> = store.store;
+  const legacyStored = new Set<string>(legacyMouseSettings.filter((key) => key in current));
+  const migrating = !storedKeys.has('mouseBindings');
+  if (migrating && legacyStored.size > 0) logger.info('Migrating the mouse gestures\' modifiers to mouse shortcuts');
+  const mouseBindings = migrating ? migrateLegacyMouseSettings(Object.fromEntries(legacyMouseSettings.map((key) => [key, current[key]]))) : sanitizeMouseBindings(current['mouseBindings']);
+  if (!migrating && mouseBindings !== current['mouseBindings']) logger.warn('Dropped malformed mouse shortcuts from the settings file');
+  if (migrating || legacyStored.size > 0 || mouseBindings !== current['mouseBindings']) {
+    const next = { ...Object.fromEntries(Object.entries(current).filter(([key]) => !legacyStored.has(key))), mouseBindings };
+    retrySettingsWrite(() => {
+      store.store = next;
+    });
   }
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { defaultMouseBindings } from '../../common/defaultKeyBindings';
-import { findBindingClash, fixKeys, getActiveMouseBindings, getHiddenTwinKeys, getReservedDrags, makeMouseGestureFinder, normalizeBindingKeys } from './shortcutKeys';
+import type { MouseBinding } from '../../common/types';
+import { findBindingClash, fixKeys, getActiveMouseBindings, getHiddenTwinKeys, getReservedDrags, isMouseGestureChanged, makeMouseGestureFinder, normalizeBindingKeys, revertMouseGesture } from './shortcutKeys';
 
 // util.ts needs Electron's window; only its modifier key sets are used here.
 vi.mock('./util', () => {
@@ -88,6 +89,63 @@ describe('makeMouseGestureFinder', () => {
     expect(makeMouseGestureFinder(bindings, false)('Drag', { ...noKeys, ctrlKey: true })).toBe('segment');
     expect(makeMouseGestureFinder(bindings, true)('Drag', { ...noKeys, ctrlKey: true })).toBeUndefined();
     expect(makeMouseGestureFinder(bindings, true)('Drag', { ...noKeys, altKey: true })).toBe('segment');
+  });
+});
+
+describe('makeMouseGestureFinder lookups', () => {
+  it('gives the first gesture bound to the same keys, and ignores keys a mouse shortcut cannot have', () => {
+    const find = makeMouseGestureFinder([
+      { keys: 'AltRight+Wheel', gesture: 'zoom' },
+      { keys: 'AltLeft+Wheel', gesture: 'frameSeek' },
+      { keys: 'KeyA+Wheel', gesture: 'seek' },
+      { keys: 'AltLeft+Scroll', gesture: 'seek' },
+    ], false);
+    expect(find('Wheel', { ...noKeys, altKey: true })).toBe('zoom');
+    expect(find('Wheel', noKeys)).toBeUndefined();
+    expect(find('Drag', { ...noKeys, altKey: true })).toBeUndefined();
+  });
+});
+
+describe('revertMouseGesture', () => {
+  const withCtrlDrag: MouseBinding[] = [
+    { keys: 'Wheel', gesture: 'seek' },
+    { keys: 'AltLeft+Drag', gesture: 'segment' },
+    { keys: 'ControlLeft+Drag', gesture: 'segment' },
+    { keys: 'ShiftLeft+Wheel', gesture: 'zoom' },
+  ];
+
+  it('keeps a drag the simple editor does itself, set for the advanced editor', () => {
+    expect(revertMouseGesture(withCtrlDrag, 'segment', true).filter((binding) => binding.gesture === 'segment').map((binding) => binding.keys)).toEqual(['ControlLeft+Drag', 'ShiftLeft+Drag']);
+  });
+
+  it('reverts everything the advanced editor shows', () => {
+    expect(revertMouseGesture(withCtrlDrag, 'segment', false).filter((binding) => binding.gesture === 'segment').map((binding) => binding.keys)).toEqual(['ShiftLeft+Drag']);
+  });
+
+  it('takes a default back from the gesture that took it', () => {
+    const reverted = revertMouseGesture(withCtrlDrag, 'keyframeSeek', true);
+    expect(reverted.filter((binding) => binding.gesture === 'zoom')).toEqual([]);
+    expect(reverted.filter((binding) => binding.gesture === 'keyframeSeek')).toEqual([{ keys: 'ShiftLeft+Wheel', gesture: 'keyframeSeek' }]);
+    expect(reverted.filter((binding) => binding.gesture === 'seek')).toEqual([{ keys: 'Wheel', gesture: 'seek' }]);
+  });
+});
+
+describe('isMouseGestureChanged', () => {
+  it('is false for the defaults, in both editors', () => {
+    expect(isMouseGestureChanged(defaultMouseBindings, 'keyframeSeek', true)).toBe(false);
+    expect(isMouseGestureChanged(defaultMouseBindings, 'segment', false)).toBe(false);
+  });
+
+  it('shows the keyframe row once another row took its Shift+Scroll', () => {
+    const taken = [...defaultMouseBindings.filter((binding) => binding.gesture !== 'keyframeSeek'), { keys: 'ShiftLeft+Wheel', gesture: 'zoom' as const }];
+    expect(isMouseGestureChanged(taken, 'keyframeSeek', true)).toBe(true);
+    expect(isMouseGestureChanged(taken, 'keyframeSeek', false)).toBe(true);
+  });
+
+  it("doesn't count a drag this editor does itself", () => {
+    const withCtrlDrag = [...defaultMouseBindings, { keys: 'ControlLeft+Drag', gesture: 'segment' as const }];
+    expect(isMouseGestureChanged(withCtrlDrag, 'segment', true)).toBe(false);
+    expect(isMouseGestureChanged(withCtrlDrag, 'segment', false)).toBe(true);
   });
 });
 

@@ -1,6 +1,7 @@
 import orderBy from 'lodash/orderBy';
 import uniq from 'lodash/uniq';
 
+import { defaultMouseBindings } from '../../common/defaultKeyBindings';
 import type { MouseInput } from '../../common/mouseBindings';
 import type { KeyBinding, MouseBinding, MouseGesture } from '../../common/types';
 import { allModifiers, altModifiers, controlModifiers, isMac, metaModifiers, shiftModifiers } from './util';
@@ -37,6 +38,13 @@ export function getShownBindings(bindings: readonly KeyBinding[]) {
   return bindings.filter((binding) => !(binding.keys.includes(isMac ? 'Control' : 'Meta') && bindings.some((other) => other !== binding && other.keys === twinOf(binding.keys))));
 }
 
+/** The same shortcuts, whatever the order of their keys or the side of a modifier. */
+export function sameBindingKeys(a: readonly { keys: string }[], b: readonly { keys: string }[]) {
+  const keysOf = (bindings: readonly { keys: string }[]) => new Set(bindings.map((binding) => normalizeBindingKeys(binding.keys)));
+  const [setA, setB] = [keysOf(a), keysOf(b)];
+  return setA.size === setB.size && [...setA].every((keys) => setB.has(keys));
+}
+
 export type BindingClash<B> = { kind: 'own' } | { kind: 'reserved', name: string } | { kind: 'taken', other: B };
 
 /**
@@ -67,16 +75,43 @@ export function getActiveMouseBindings<T extends MouseBinding>(bindings: readonl
   return bindings.filter((binding) => !reserved.has(normalizeBindingKeys(binding.keys)));
 }
 
+/** A gesture's shortcuts as this editor shows them differ from its defaults (its row has a ↺). */
+export const isMouseGestureChanged = (bindings: readonly MouseBinding[], gesture: MouseGesture, simpleMode: boolean) => !sameBindingKeys(
+  getActiveMouseBindings(bindings.filter((binding) => binding.gesture === gesture), simpleMode),
+  defaultMouseBindings.filter((binding) => binding.gesture === gesture),
+);
+
+/**
+ * A gesture back to its defaults, as a key row goes back: a default another gesture took meanwhile comes back. Only
+ * what this editor shows: a drag it does itself, kept for the other editor, stays there.
+ */
+export function revertMouseGesture(bindings: readonly MouseBinding[], gesture: MouseGesture, simpleMode: boolean) {
+  const defaults = defaultMouseBindings.filter((binding) => binding.gesture === gesture);
+  const taken = new Set(defaults.map((binding) => normalizeBindingKeys(binding.keys)));
+  const shown = new Set(getActiveMouseBindings(bindings, simpleMode));
+  return [...bindings.filter((binding) => !(binding.gesture === gesture && shown.has(binding)) && !taken.has(normalizeBindingKeys(binding.keys))), ...defaults];
+}
+
+const modifierNames = new Set(['Control', 'Shift', 'Alt', 'Meta']);
+// Which of the 16 sets of modifiers is held.
+const getModifierIndex = (e: ModifierFlags) => (e.ctrlKey ? 1 : 0) + (e.shiftKey ? 2 : 0) + (e.altKey ? 4 : 0) + (e.metaKey ? 8 : 0);
+
 /**
  * The gesture a wheel or a press does with the keys held: only one whose keys are exactly those (as with key
- * shortcuts), so Ctrl+Alt+scroll is neither Ctrl's nor Alt's. Made once per change of the bindings, for every wheel event.
+ * shortcuts), so Ctrl+Alt+scroll is neither Ctrl's nor Alt's. Worked out once per change of the bindings, by the set of
+ * modifiers held, so that each wheel event is a single lookup.
  */
 export function makeMouseGestureFinder(bindings: readonly MouseBinding[], simpleMode: boolean) {
-  const byKeys = new Map<string, MouseGesture>();
+  const byInput: Record<MouseInput, (MouseGesture | undefined)[]> = { Wheel: [], Drag: [] };
   for (const { keys, gesture } of getActiveMouseBindings(bindings, simpleMode)) {
-    const normalized = normalizeBindingKeys(keys);
-    if (!byKeys.has(normalized)) byKeys.set(normalized, gesture);
+    const parts = keys.split('+');
+    const input = parts.pop();
+    const modifiers = parts.map((key) => key.replace(/(Left|Right)$/, ''));
+    if ((input === 'Wheel' || input === 'Drag') && modifiers.every((modifier) => modifierNames.has(modifier))) {
+      const index = getModifierIndex({ ctrlKey: modifiers.includes('Control'), shiftKey: modifiers.includes('Shift'), altKey: modifiers.includes('Alt'), metaKey: modifiers.includes('Meta') });
+      // The first binding with these keys wins.
+      byInput[input][index] ??= gesture;
+    }
   }
-  // The event's own flags: an event's properties don't spread.
-  return (input: MouseInput, e: ModifierFlags) => byKeys.get(normalizeBindingKeys(getEventBindingKeys({ code: input, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey })));
+  return (input: MouseInput, e: ModifierFlags) => byInput[input][getModifierIndex(e)];
 }

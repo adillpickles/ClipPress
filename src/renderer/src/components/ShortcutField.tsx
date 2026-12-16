@@ -7,6 +7,7 @@ import { mouseGestureInputs } from '../../../common/mouseBindings';
 import type { KeyBinding, KeyboardAction, MouseBinding, MouseGesture } from '../../../common/types';
 import Kbd from './Kbd';
 import { findBindingClash, fixKeys, getHiddenTwinKeys } from '../shortcutKeys';
+import { makeRecordingSession, recordOnRelease, swallowWheelUntilStill } from '../shortcutRecording';
 import { allModifiers, splitKeyboardKeys } from '../util';
 import styles from './ShortcutField.module.css';
 
@@ -42,24 +43,6 @@ function getHeldModifiers(e: ModifierFlags, sides: Map<string, string>) {
 
 /** How long "another app may be using that shortcut" shows once ClipPress has the focus again. */
 const missedHintMs = 6000;
-
-/** How long the wheel has to rest before a scroll that recorded a shortcut is over. */
-const wheelRestMs = 300;
-
-/**
- * After a scroll records a shortcut, the rest of it is swallowed too (one notch can be several events, and a trackpad
- * keeps going), until the wheel rests: it would scroll the list under the pointer.
- */
-function swallowWheelUntilStill() {
-  const listening = new AbortController();
-  let timer = setTimeout(() => listening.abort(), wheelRestMs);
-  window.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    clearTimeout(timer);
-    timer = setTimeout(() => listening.abort(), wheelRestMs);
-  }, { capture: true, passive: false, signal: listening.signal });
-}
 
 /**
  * A row's shortcuts as key caps that can be changed: click one, the empty one or the "+" and record new ones. Held
@@ -106,8 +89,9 @@ function BindingField<B extends { keys: string }, O extends string>({ input, own
   const sawKeyRef = useRef(false);
   const sidesRef = useRef(new Map<string, string>());
   const conflictRef = useRef<HTMLDivElement>(null);
-  // The listening field, which a click records the clip drag on.
+  // The listening field, which a click records the clip drag on, and a press on it waiting for the button to come up.
   const slotRef = useRef<HTMLSpanElement>(null);
+  const pressRef = useRef<AbortController>();
 
   // The question can open below the visible part of a long list.
   useEffect(() => {
@@ -165,10 +149,15 @@ function BindingField<B extends { keys: string }, O extends string>({ input, own
 
   useEffect(() => {
     if (recording == null) return undefined;
-    // With whatever modifiers the event says are held.
+    const session = makeRecordingSession(window);
+    const end = () => {
+      session.end();
+      stop();
+    };
+    // With whatever modifiers the event says are held. Only the first event that records does: recording ends at once.
     const record = (e: ModifierFlags, code: string) => {
       const keys = fixKeys([...getHeldModifiers(e, sidesRef.current), code]);
-      if (keys.length > 0) commit(keys.join('+'), recording);
+      if (keys.length > 0 && session.end()) commit(keys.join('+'), recording);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       // The keys are this field's while it records: nothing else in the app reacts to them.
@@ -184,7 +173,7 @@ function BindingField<B extends { keys: string }, O extends string>({ input, own
       sawKeyRef.current = true;
       // A mouse shortcut has no other key, so Escape cancels it with keys held too.
       if (e.code === 'Escape' && (input !== 'key' || getHeldModifiers(e, sidesRef.current).length === 0)) {
-        stop();
+        end();
         return;
       }
       // Set the moment the key that isn't a modifier goes down; a mouse shortcut's other keys do nothing.
@@ -207,7 +196,7 @@ function BindingField<B extends { keys: string }, O extends string>({ input, own
     const onBlur = () => {
       const keys = heldRef.current;
       if (input === 'key' && keys.length > 0 && !(keys.length === 1 && keys[0]!.startsWith('Alt'))) setMissed(true);
-      stop();
+      end();
     };
     // A click anywhere ends recording, when the button comes up: ending it on the way down would remove the element
     // under the pointer mid-press, and the dialog would take that for a click outside it and close. A press on the
@@ -217,41 +206,31 @@ function BindingField<B extends { keys: string }, O extends string>({ input, own
         e.preventDefault();
         e.stopPropagation();
         const pressed: ModifierFlags = { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey };
-        // The click that follows would land on the caps shown in the field's place, and record again.
-        const swallowClick = (click: MouseEvent) => {
-          click.preventDefault();
-          click.stopPropagation();
-        };
-        window.addEventListener('click', swallowClick, { capture: true, once: true });
-        window.addEventListener('pointerup', () => {
-          setTimeout(() => window.removeEventListener('click', swallowClick, true));
-          // Unless Escape or leaving the window called it off meanwhile.
-          if (slotRef.current != null) record(pressed, 'Drag');
-        }, { capture: true, once: true });
+        pressRef.current?.abort();
+        pressRef.current = recordOnRelease(window, () => record(pressed, 'Drag'));
         return;
       }
-      window.addEventListener('pointerup', stop, { capture: true, once: true });
+      session.listen('pointerup', end, { capture: true, once: true });
     };
     // The wheel is this field's while it records a wheel shortcut: the list doesn't scroll, nor the timeline move.
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      swallowWheelUntilStill(window);
       record(e, 'Wheel');
-      swallowWheelUntilStill();
     };
-    window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('keyup', onKeyUp, true);
-    window.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('blur', onBlur);
-    if (input === 'Wheel') window.addEventListener('wheel', onWheel, { capture: true, passive: false });
+    session.listen('keydown', onKeyDown, { capture: true });
+    session.listen('keyup', onKeyUp, { capture: true });
+    session.listen('pointerdown', onPointerDown, { capture: true });
+    session.listen('blur', onBlur);
+    if (input === 'Wheel') session.listen('wheel', onWheel, { capture: true, passive: false });
     return () => {
-      window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('keyup', onKeyUp, true);
-      window.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('blur', onBlur);
-      window.removeEventListener('wheel', onWheel, true);
+      session.end();
     };
   }, [commit, input, recording, stop, updateHeld]);
+
+  // A press waiting for its button when the field goes: the click after it isn't this field's any more.
+  useEffect(() => () => pressRef.current?.abort(), []);
 
   const start = (keys: string) => {
     setConflict(undefined);

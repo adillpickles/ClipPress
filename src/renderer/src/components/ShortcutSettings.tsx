@@ -11,7 +11,7 @@ import useUserSettings from '../hooks/useUserSettings';
 import { useAppContext } from '../contexts';
 import { getKeyDisplayName } from '../util/keyNames';
 import { getQuickExportPresetLabel } from '../quickExport';
-import { getActiveMouseBindings, getEventBindingKeys, getReservedDrags, getShownBindings, normalizeBindingKeys } from '../shortcutKeys';
+import { getActiveMouseBindings, getEventBindingKeys, getReservedDrags, getShownBindings, isMouseGestureChanged, normalizeBindingKeys, revertMouseGesture, sameBindingKeys } from '../shortcutKeys';
 import { isMac } from '../util';
 import Button from './Button';
 import NumberSettingRow from './NumberSettingRow';
@@ -24,13 +24,6 @@ import Switch from './Switch';
 import TextInput from './TextInput';
 import { SettingsSearchContext, matchesSearch, useSettingsSearch } from './settingsSearch';
 import styles from './Settings.module.css';
-
-/** The same shortcuts, whatever the order of their keys or the side of a modifier. */
-const sameKeys = (a: readonly { keys: string }[], b: readonly { keys: string }[]) => {
-  const keysOf = (bindings: readonly { keys: string }[]) => new Set(bindings.map((binding) => normalizeBindingKeys(binding.keys)));
-  const [setA, setB] = [keysOf(a), keysOf(b)];
-  return setA.size === setB.size && [...setA].every((keys) => setB.has(keys));
-};
 
 interface ShortcutItem { action: KeyboardAction, label: string }
 
@@ -248,18 +241,12 @@ export default function ShortcutSettings({ onAllShortcutsRequested, showAdvanced
     return t('Copy a clip to another place');
   }, [simpleMode, t]);
 
-  // Back to its defaults, as a key row: one of them another gesture took meanwhile comes back.
-  const revertGesture = (gesture: MouseGesture) => {
-    const defaults = defaultMouseBindings.filter((binding) => binding.gesture === gesture);
-    const taken = new Set(defaults.map((binding) => normalizeBindingKeys(binding.keys)));
-    changeMouseBindings((bindings) => [...bindings.filter((binding) => binding.gesture !== gesture && !taken.has(normalizeBindingKeys(binding.keys))), ...defaults]);
-  };
   const renderGesture = (gesture: MouseGesture) => {
     const label = gestureLabels[gesture];
     const input = mouseGestureInputs[gesture];
     // A drag the editor in use does itself does nothing as this gesture here, so isn't shown.
     const shown = getActiveMouseBindings(mouseBindings.filter((binding) => binding.gesture === gesture), simpleMode);
-    const defaults = defaultMouseBindings.filter((binding) => binding.gesture === gesture);
+    const defaultKeys = defaultMouseBindings.find((binding) => binding.gesture === gesture)?.keys;
     if (!matchesSearch(query, label, `${shown.map((binding) => keysInWords(binding.keys)).join(' ')} ${input === 'Wheel' ? 'mouse wheel scroll' : 'mouse drag click'}`)) return null;
     return (
       <div key={gesture} className={styles['row']} data-setting-row="">
@@ -270,7 +257,7 @@ export default function ShortcutSettings({ onAllShortcutsRequested, showAdvanced
         </div>
         {/* Mouse caps are wider than keys: two of them need more than half the row. */}
         <div className={[styles['rowControl'], styles['rowControlWide']].join(' ')}>
-          {!sameKeys(shown, defaults) && <RevertButton title={t('Back to {{value}}', { value: keysInWords(defaults[0]?.keys) })} onClick={() => revertGesture(gesture)} />}
+          {isMouseGestureChanged(mouseBindings, gesture, simpleMode) && <RevertButton title={t('Back to {{value}}', { value: keysInWords(defaultKeys) })} onClick={() => changeMouseBindings((bindings) => revertMouseGesture(bindings, gesture, simpleMode))} />}
           <GestureField
             gesture={gesture}
             label={label}
@@ -303,7 +290,7 @@ export default function ShortcutSettings({ onAllShortcutsRequested, showAdvanced
                 </div>
               </div>
               <div className={styles['rowControl']}>
-                {!sameKeys(getShownBindings(keyBindings.filter((binding) => binding.action === action)), getShownBindings(defaultKeyBindings.filter((binding) => binding.action === action))) && (
+                {!sameBindingKeys(getShownBindings(keyBindings.filter((binding) => binding.action === action)), getShownBindings(defaultKeyBindings.filter((binding) => binding.action === action))) && (
                   <RevertButton title={t('Back to {{value}}', { value: keysInWords(getShownBindings(defaultKeyBindings.filter((binding) => binding.action === action))[0]?.keys) })} onClick={() => revertAction(action)} />
                 )}
                 <ShortcutField
@@ -331,9 +318,10 @@ export default function ShortcutSettings({ onAllShortcutsRequested, showAdvanced
               {/* Defaults as in configStore.ts. */}
               <NumberSettingRow label={t('Wheel and trackpad sensitivity')} value={wheelSensitivity} setValue={setWheelSensitivity} defaultValue={0.2} min={0.01} max={4} step={0.05} fineStep={0.01} decimals={2} />
               <NumberSettingRow label={t('Arrow key seek step')} description={t('How far the arrow keys move.')} value={keyboardNormalSeekSpeed} setValue={setKeyboardNormalSeekSpeed} defaultValue={1} min={0.1} max={120} step={0.5} fineStep={0.1} decimals={1} unit="s" />
+              {/* Shown once changed too, with its ↺: another row may have taken its Shift+Scroll. */}
+              {(showAdvancedSettings || isMouseGestureChanged(mouseBindings, 'keyframeSeek', simpleMode)) && renderGesture('keyframeSeek')}
               {showAdvancedSettings && (
                 <>
-                  {renderGesture('keyframeSeek')}
                   <NumberSettingRow label={t('Longer seek step')} value={keyboardSeekSpeed2} setValue={setKeyboardSeekSpeed2} defaultValue={10} min={0.1} max={600} step={1} fineStep={0.1} decimals={1} unit="s" />
                   <NumberSettingRow label={t('Longest seek step')} value={keyboardSeekSpeed3} setValue={setKeyboardSeekSpeed3} defaultValue={60} min={1} max={3600} step={5} fineStep={1} decimals={0} unit="s" />
                   <NumberSettingRow label={t('Seek acceleration')} description={t('How quickly holding a seek key speeds up.')} value={keyboardSeekAccFactor} setValue={setKeyboardSeekAccFactor} defaultValue={1.03} min={1} max={2} step={0.01} fineStep={0.01} decimals={2} unit="×" />
