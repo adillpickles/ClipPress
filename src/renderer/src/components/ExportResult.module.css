@@ -303,6 +303,18 @@
   color: var(--red-11);
 }
 
+/* Ctrl+V in the words for Discord. */
+.statusKeys {
+  margin: 0 .15em;
+  white-space: nowrap;
+}
+
+/* Discord's mark is wider than tall: a touch bigger, so it sits at the size of the card's other icons. */
+.discordIcon {
+  flex-shrink: 0;
+  font-size: 1.1em;
+}
+
 @keyframes status-life {
   0% { opacity: 0; }
   8% { opacity: 1; }

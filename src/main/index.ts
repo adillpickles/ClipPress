@@ -37,6 +37,7 @@ import * as ffmpeg from './ffmpeg.js';
 import * as compatPlayer from './compatPlayer.js';
 import { canCopyFiles, startFileDrag, warmCopyHelper } from './fileClipboard.js';
 import { copyFilesKeepingThem, cutFilesToClipboard, finishEarlierCuts, setOpenRecording } from './cutFiles.js';
+import { copyFilesForDiscord, hasDiscordApp } from './discord.js';
 import { forgetEncoderCheck, getGpuAdapterVendors, readSavedEncoderCheck, saveEncoderCheck } from './encoderCheck.js';
 import { downloadMediaUrl } from './ffmpeg.js';
 import type UpdateController from './updateController.js';
@@ -827,6 +828,9 @@ const remoteApi = {
   // A file copied again after it was cut is kept.
   copyFilesToClipboard: copyFilesKeepingThem,
   cutFilesToClipboard,
+  // The Exported card's Discord button: one fixed action, nothing the page sends is opened.
+  hasDiscordApp,
+  copyFilesForDiscord,
   setOpenRecording,
   // Text on the clipboard: the page can't reach it itself since Electron 44.
   writeClipboardText: (text: string) => clipboard.writeText(text),

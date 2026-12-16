@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DragEvent, ReactNode, SyntheticEvent } from 'react';
-import { useTranslation } from 'react-i18next';
+import type { DragEvent, MouseEvent, ReactNode, SyntheticEvent } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
+import { FaDiscord } from 'react-icons/fa';
 import { FiAlertTriangle, FiCheck, FiChevronDown, FiChevronRight, FiCopy, FiFilm, FiFolder } from 'react-icons/fi';
 
 import mainApi from '../mainApi';
@@ -10,6 +11,7 @@ import { runSelfFileDrag } from '../selfFileDrag';
 import { formatClipLength } from '../util/clockTime';
 import { bytesPerMb } from '../sizeLimitedPlanner';
 import useUserSettings from '../hooks/useUserSettings';
+import { DialogButton } from './Button';
 import renderKeys from './renderKeys';
 import styles from './ExportResult.module.css';
 
@@ -199,10 +201,40 @@ function FileName({ path }: { path: string }) {
 const copiedShowMs = 1600;
 const autoCopiedShowMs = 2200;
 const copyFailedShowMs = 3500;
+// Long enough to read while a Discord that wasn't running starts up.
+const discordShowMs = 6000;
 
-function getShowMs({ auto, ok }: { auto: boolean, ok: boolean }) {
+function getShowMs({ auto, ok, discord = false }: { auto: boolean, ok: boolean, discord?: boolean | undefined }) {
   if (!ok) return copyFailedShowMs;
+  if (discord) return discordShowMs;
   return auto ? autoCopiedShowMs : copiedShowMs;
+}
+
+/** Whether the Discord app is installed, asked once a session (main looks up what opens discord:// links). */
+let hasDiscordApp: boolean | undefined;
+let askingDiscordApp: Promise<boolean> | undefined;
+
+function useHasDiscordApp() {
+  const [has, setHas] = useState(hasDiscordApp ?? false);
+  useEffect(() => {
+    if (hasDiscordApp != null) return undefined;
+    let mounted = true;
+    askingDiscordApp ??= mainApi.hasDiscordApp().then((answer) => {
+      hasDiscordApp = answer;
+      return answer;
+    }, () => {
+      askingDiscordApp = undefined;
+      return false;
+    });
+    askingDiscordApp.then((answer) => { if (mounted) setHas(answer); });
+    return () => { mounted = false; };
+  }, []);
+  return has;
+}
+
+/** Ctrl+V as key caps, for a sentence. */
+function PasteKeys() {
+  return <span className={styles['statusKeys']}>{renderKeys(['ControlLeft', 'KeyV'])}</span>;
 }
 
 /**
@@ -230,17 +262,19 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
   const facts = useFileFacts(files);
   const [canCopy, setCanCopy] = useState(false);
   // The last copy's outcome, for a moment: its files (as one key), and whether it was a click (or Ctrl+C), which
-  // shows on the pictures it took, or the copy after exporting, which only shows in a few words.
-  const [outcome, setOutcome] = useState<{ key: string, auto: boolean, ok: boolean, id: number }>();
+  // shows on the pictures it took, or the copy after exporting, which only shows in a few words. A copy for Discord
+  // also says what's left to do there.
+  const [outcome, setOutcome] = useState<{ key: string, auto: boolean, ok: boolean, discord?: boolean, id: number }>();
   const outcomeTimer = useRef<ReturnType<typeof setTimeout>>();
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const hasDiscord = useHasDiscordApp();
 
   useEffect(() => {
     mainApi.canCopyFiles().then(setCanCopy, () => setCanCopy(false));
   }, []);
   useEffect(() => () => clearTimeout(outcomeTimer.current), []);
 
-  const setOutcomeFor = useCallback((next: { key: string, auto: boolean, ok: boolean }) => {
+  const setOutcomeFor = useCallback((next: { key: string, auto: boolean, ok: boolean, discord?: boolean }) => {
     setOutcome({ ...next, id: Date.now() });
     clearTimeout(outcomeTimer.current);
     outcomeTimer.current = setTimeout(() => setOutcome(undefined), getShowMs(next));
@@ -278,6 +312,22 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
     });
   }, [cutRecyclesOriginal, originalPath, setOutcomeFor]);
 
+  // Discord: copied as Ctrl+C, then main brings Discord forward to paste it in (src/main/discord.ts). One at a time: a
+  // double click, or clicks while Discord is still coming, don't send it again.
+  const sharingRef = useRef(false);
+  const copyForDiscord = useCallback((e: MouseEvent) => {
+    if (e.detail > 1 || sharingRef.current) return;
+    sharingRef.current = true;
+    const key = copyFiles.join('\n');
+    lastCopyRef.current += 1;
+    const copy = lastCopyRef.current;
+    setOutcomeFor({ key, auto: false, ok: true, discord: true });
+    mainApi.copyFilesForDiscord(copyFiles).catch((err: unknown) => {
+      console.warn('Unable to copy the exported file for Discord', err);
+      if (copy === lastCopyRef.current) setOutcomeFor({ key, auto: false, ok: false });
+    }).finally(() => { sharingRef.current = false; });
+  }, [copyFiles, setOutcomeFor]);
+
   // The copy helper stays ready while the result is up (an export started it).
   useEffect(() => {
     if (canCopy) mainApi.warmCopyHelper().catch((err: unknown) => console.warn('Unable to start the copy helper', err));
@@ -305,9 +355,11 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
   const single = files.length === 1 ? files[0] : undefined;
   // A click or Ctrl+C ticks every picture it took.
   const isCopied = (path: string) => outcome != null && outcome.ok && !outcome.auto && outcome.key.split('\n').includes(path);
-  // Words only for a copy the user didn't just click: the one after exporting, or one that failed.
-  let statusText: string | undefined;
+  // Words only for a copy the user didn't just click: the one after exporting, or one that failed; and for Discord,
+  // the one thing left to do.
+  let statusText: ReactNode;
   if (outcome != null && !outcome.ok) statusText = t('Couldn\'t copy');
+  else if (outcome?.discord) statusText = <Trans>Press <PasteKeys /> in a chat</Trans>;
   else if (outcome?.auto) statusText = t('Copied to clipboard');
 
   return (
@@ -367,7 +419,15 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
             </span>
           )}
         </span>
-        <div className={styles['actions']}>{actions}</div>
+        <div className={styles['actions']}>
+          {canCopy && hasDiscord && copyFiles.length > 0 && (
+            <DialogButton onClick={copyForDiscord} title={copyFiles.length > 1 ? t('Open Discord with the videos ready to paste') : t('Open Discord with the video ready to paste')}>
+              <FaDiscord aria-hidden className={styles['discordIcon']} />
+              {t('Discord')}
+            </DialogButton>
+          )}
+          {actions}
+        </div>
       </div>
       {details != null && detailsOpen && <div className={styles['detailsBody']}>{details}</div>}
     </div>
