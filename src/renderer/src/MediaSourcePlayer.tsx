@@ -5,6 +5,7 @@ import debounce from 'lodash/debounce.js';
 import { FaVideo } from 'react-icons/fa';
 
 import isDev from './isDev';
+import lazyRemote from './lazyRemote';
 import type { ChromiumHTMLVideoElement } from './types';
 import type { FFprobeStream } from '../../common/ffprobe';
 import { getFrameDuration } from './util';
@@ -13,7 +14,7 @@ import type { FfmpegHwAccel } from '../../common/types';
 import usePreviewAudioGain from './hooks/usePreviewAudioGain';
 import type { PreviewClipVolume } from './hooks/usePreviewAudioGain';
 
-const { compatPlayer: { createMediaSourceStream } } = window.require('@electron/remote').require('./index.js');
+const { createMediaSourceStream } = lazyRemote(() => window.require('@electron/remote').require('./index.js').compatPlayer);
 
 
 async function startPlayback({ path, slaveVideo, masterVideo, videoStreamIndex, audioStreamIndexes, audioGainByStreamId, seekTo, signal, size, fps, rotate, onCanPlay, onResetNeeded, onWaiting, ffmpegHwaccel }: {

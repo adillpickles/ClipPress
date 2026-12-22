@@ -48,6 +48,7 @@ import { UserSettingsContext, SegColorsContext, AppContext } from './contexts';
 import NoFileLoaded from './NoFileLoaded';
 import RecentFiles from './components/RecentFiles';
 import AppChrome from './AppChrome';
+import startupInfo from './startupInfo';
 import MediaSourcePlayer from './MediaSourcePlayer';
 import PreviewFailedCard from './components/PreviewFailedCard';
 import TopMenu from './TopMenu';
@@ -394,9 +395,7 @@ const {
   dirname,
 } = window.require('path');
 
-const { lossyMode, isLinux } = window
-  .require('@electron/remote')
-  .require('./index.js');
+const { lossyMode, isLinux } = startupInfo;
 // The page's own (not main's through remote, two blocking round trips each time the video's address is made).
 const { pathToFileURL } = window.require('url');
 

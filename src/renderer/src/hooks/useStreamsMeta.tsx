@@ -13,9 +13,10 @@ import Action from '../components/Action';
 import ExpressionDialog from '../components/ExpressionDialog';
 import type { ShowGenericDialog } from '../components/GenericDialog';
 import { changeEnabledStreamsExpressionHelpUrl } from '../../../common/constants';
+import lazyRemote from '../lazyRemote';
 
 const remote = window.require('@electron/remote');
-const { shell } = remote;
+const shell = lazyRemote(() => remote.shell);
 
 
 export default function useStreamsMeta({ mainStreams, externalFilesMeta, filePath, autoExportExtraStreams, showGenericDialog }: {

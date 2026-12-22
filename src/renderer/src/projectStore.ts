@@ -169,13 +169,12 @@ export function getProjectStoreEnv(): ProjectStoreEnv {
   if (renderEnv == null) {
     const path = window.require('path');
     const { mkdirSync } = window.require('fs');
-    const remote = window.require('@electron/remote');
-    const { configStore, isWindows, isMac } = remote.require('./index.js');
+    const { dataDir, isWindows, isMac } = window.startupInfo;
     renderEnv = {
       join: path.join,
       dirname: path.dirname,
       parseName: (p: string) => path.parse(p).name,
-      dataDir: configStore.getDataDir(),
+      dataDir,
       caseInsensitive: isWindows || isMac,
     };
     // Made once, up front: saving checks the folder's real path synchronously.

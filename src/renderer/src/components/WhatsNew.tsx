@@ -14,6 +14,7 @@ import Button, { DialogButton } from './Button';
 import styles from './WhatsNew.module.css';
 import { compareReleasesUrl, getReleaseUrl } from '../../../common/constants';
 import formatVersion from '../../../common/formatVersion';
+import lazyRemote from '../lazyRemote';
 
 
 // Loaded only when there are notes to show: the Markdown parser isn't needed at every start.
@@ -23,7 +24,7 @@ const WhatsNewMarkdown = lazy(() => import('./WhatsNewMarkdown'));
 const versions: { version: string, highlightsMd?: string | undefined }[] = versionsJson;
 
 const remote = window.require('@electron/remote');
-const { shell } = remote;
+const shell = lazyRemote(() => remote.shell);
 
 export default function WhatsNew() {
   const { t } = useTranslation();

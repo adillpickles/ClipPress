@@ -13,17 +13,14 @@ import { UserFacingError } from '../errors';
 import type { FFprobeFormat } from '../../common/ffprobe';
 import fsOperationWithRetry from './util/fsRetry';
 import publishFile from './util/publishFile';
+import startupInfo from './startupInfo';
 
 export { default as fsOperationWithRetry } from './util/fsRetry';
 
 const { dirname, parse: parsePath, join, extname, isAbsolute, resolve, basename } = window.require('path');
 const { stat, lstat, readdir, utimes, unlink, rename, link, copyFile, open, access, constants: { R_OK, W_OK, COPYFILE_EXCL } } = window.require('fs/promises');
 const { ipcRenderer } = window.require('electron');
-const remote = window.require('@electron/remote');
-const { isWindows, isMac } = remote.require('./index.js');
-
-const appVersion = remote.app.getVersion();
-const appPath = remote.app.getAppPath();
+const { isWindows, isMac, appVersion, appPath } = startupInfo;
 
 export { isWindows, isMac, appVersion, appPath };
 

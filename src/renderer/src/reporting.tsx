@@ -4,13 +4,12 @@ import { Trans } from 'react-i18next';
 import CopyClipboardButton from './components/CopyClipboardButton';
 import { isStoreBuild, isMasBuild, isWindowsStoreBuild, isExecaError, appVersion, appPath } from './util';
 import getSwal from './swal';
+import startupInfo from './startupInfo';
 import { publicBugReportUrl, troubleshootingUrl } from '../../common/constants';
 
 const electron = window.require('electron');
 
-const remote = window.require('@electron/remote');
-
-const { platform, arch } = remote.require('./index.js');
+const { platform, arch } = startupInfo;
 
 
 // This cannot be a radix dialog, because it needs to be called even if the React tree is broken.

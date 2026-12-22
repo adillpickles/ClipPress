@@ -8,14 +8,16 @@ import type { ResetByResetAllSettings } from '../../../common/resetAllSettings.j
 
 import { errorToast } from '../swal';
 import isDev from '../isDev';
+import lazyRemote from '../lazyRemote';
 import mainApi from '../mainApi';
+import { startSettings } from '../startSettings';
 import { mySpring, emitter as animationsEmitter } from '../animations';
 
-const { configStore } = window.require('@electron/remote').require('./index.js');
+const configStore = lazyRemote(() => window.require('@electron/remote').require('./index.js').configStore);
 
 export default function useUserSettingsRoot() {
   const firstUpdateRef = useRef(true);
-  const [initialSettings] = useState<Config>(() => JSON.parse(configStore.getSnapshotJson()));
+  const initialSettings = startSettings;
 
   function safeSetConfig<T extends keyof Config>(keyValue: Record<T, Config[T]>) {
     const entry = Object.entries(keyValue)[0]!;

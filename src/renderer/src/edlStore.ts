@@ -12,12 +12,14 @@ import { llcProjectV1Schema, llcProjectV2Schema, llcProjectV3Schema } from './ty
 import { buildLlcProjectData as buildProjectData, getProjectSegmentsToLoad } from './llcProject';
 import type { ProjectSounds } from './llcProject';
 import isDev from './isDev';
+import lazyRemote from './lazyRemote';
 import { createWriteFileAtomically } from './util/atomicWrite';
 
 const { readFile, writeFile, rename, unlink } = window.require('fs/promises');
 const { basename, dirname, join } = window.require('path');
 
-const { dialog, getCurrentWindow } = window.require('@electron/remote');
+const remote = window.require('@electron/remote');
+const dialog = lazyRemote(() => remote.dialog);
 
 const writeFileAtomically = createWriteFileAtomically({ writeFile, rename, unlink, dirname, basename, join });
 
@@ -237,7 +239,7 @@ export async function exportEdlFile({ type, cutSegments, customOutDir, filePath,
 
   const defaultPath = getOutPath({ filePath, customOutDir, fileName: `${basename(filePath)}.${ext}` });
 
-  const { canceled, filePath: savePath } = await dialog.showSaveDialog(getCurrentWindow(), { defaultPath, title: i18n.t('Export project'), ...(filters != null ? { filters } : {}) });
+  const { canceled, filePath: savePath } = await dialog.showSaveDialog(remote.getCurrentWindow(), { defaultPath, title: i18n.t('Export project'), ...(filters != null ? { filters } : {}) });
   if (canceled || !savePath) return;
   console.log('Saving', type, savePath);
   // eslint-disable-next-line unicorn/prefer-switch

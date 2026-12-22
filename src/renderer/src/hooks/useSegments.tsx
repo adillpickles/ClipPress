@@ -37,10 +37,11 @@ import type { Segment as ScopeSegment } from '../../../common/userTypes';
 import type { FfmpegHwAccel } from '../../../common/types';
 import useUndoableState from './useUndoableState';
 import type { EditTracker } from '../editHistoryOrder';
+import lazyRemote from '../lazyRemote';
 
 const remote = window.require('@electron/remote');
-const { shell } = remote;
-const { ffmpeg: { blackDetect, silenceDetect } } = remote.require('./index.js');
+const shell = lazyRemote(() => remote.shell);
+const { blackDetect, silenceDetect } = lazyRemote(() => remote.require('./index.js').ffmpeg);
 
 
 type ParameterDialogParameters = Record<string, string>;
