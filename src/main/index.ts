@@ -7,7 +7,6 @@ import electron, { BrowserWindow, type BrowserWindowConstructorOptions, nativeTh
 import i18n from 'i18next';
 import debounce from 'lodash.debounce/index.js';
 import yargsParser from 'yargs-parser';
-import JSON5 from 'json5';
 import remote from '@electron/remote/main/index.js';
 import { stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
@@ -521,8 +520,10 @@ function parseLossyMode(value: unknown): LossyMode {
   if (!lossyVideoEncoders.includes(videoEncoder as LossyMode['videoEncoder'])) throw new Error(`--lossy-mode needs videoEncoder: ${lossyVideoEncoders.join(', ')}`);
   return { videoEncoder: videoEncoder as LossyMode['videoEncoder'] };
 }
-// eslint-disable-next-line prefer-destructuring
-const lossyMode = argv['lossyMode'] ? parseLossyMode(JSON5.parse(argv['lossyMode'])) : undefined;
+let lossyMode: LossyMode | undefined;
+
+/** Loaded only for the two command-line options that need it, which a normal start doesn't have. */
+const loadJson5 = async () => (await import('json5')).default;
 
 
 if (argv['localesPath'] != null) i18nCommon.setCustomLocalesPath(argv['localesPath']);
@@ -712,13 +713,15 @@ async function init() {
 
     if (settingsJson != null) {
       logger.info('initializing settings', settingsJson);
-      const parsedSettings = JSON5.parse(settingsJson, (key, value) => (isSafeKey(key) ? value : undefined)) as Record<string, unknown>;
+      const parsedSettings = (await loadJson5()).parse(settingsJson, (key, value) => (isSafeKey(key) ? value : undefined)) as Record<string, unknown>;
       Object.entries(parsedSettings).forEach(([key, value]) => {
         if (!isSafeKey(key)) return;
         // @ts-expect-error todo use zod?
         configStore.set(key, value);
       });
     }
+
+    if (argv['lossyMode']) lossyMode = parseLossyMode((await loadJson5()).parse(argv['lossyMode']));
 
     const { httpApi } = argv;
 
@@ -972,7 +975,8 @@ const remoteApiLegacy = {
   platform,
   arch,
   isDev,
-  lossyMode,
+  // Only known once the start has read it.
+  get lossyMode() { return lossyMode; },
   pathToFileURL,
 };
 

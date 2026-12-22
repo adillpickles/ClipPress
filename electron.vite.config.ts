@@ -25,10 +25,23 @@ function listBundledPackages(target: 'main' | 'preload' | 'renderer'): Plugin {
   };
 }
 
+/**
+ * Leaves ajv, a JSON schema checker, out of the main process: electron-store's `conf` loads it at every start, but only
+ * uses it for a `schema`, which configStore.ts doesn't give. Giving one fails at once, with the reason.
+ */
+function leaveOutConfSchemas(): Plugin {
+  const standIn = '\0clippress-no-ajv';
+  return {
+    name: 'clippress-leave-out-conf-schemas',
+    enforce: 'pre',
+    resolveId: (source, importer) => (source === 'ajv' && importer != null && /[/\\]node_modules[/\\]conf[/\\]/.test(importer) ? standIn : undefined),
+    load: (id) => (id === standIn ? "export default function Ajv() { throw new Error('ajv is left out of the build (electron.vite.config.ts)'); }" : undefined),
+  };
+}
 
 export default defineConfig({
   main: {
-    plugins: [listBundledPackages('main')],
+    plugins: [leaveOutConfSchemas(), listBundledPackages('main')],
     build: {
       // Everything in package.json's devDependencies is bundled in; `dependencies` stay in node_modules, for what the
       // renderer loads with window.require. One file instead of hundreds is a smaller package and a quicker start.
