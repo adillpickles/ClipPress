@@ -3,7 +3,7 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { getConfigFileState, getCorruptConfigBackupPath, preserveUnreadableConfig, readStoredConfigKeys } from './configFileRecovery.ts';
+import { getConfigFileState, getCorruptConfigBackupPath, preserveUnreadableConfig } from './configFileRecovery.ts';
 
 describe('getConfigFileState', () => {
   it('accepts a settings object', () => {
@@ -53,18 +53,6 @@ it.each(['{"truncated":', 'null', '[1,2,3]', '42'])('preserves %s verbatim and a
     await expect(readFile(result!.backupPath, 'utf8')).resolves.toBe(content);
     await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(preserveUnreadableConfig(path)).resolves.toBeUndefined();
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-it('distinguishes persisted naming choices from missing settings before defaults are applied', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'clippress-config-keys-'));
-  try {
-    const path = join(dir, 'config.json');
-    await expect(readStoredConfigKeys(path)).resolves.toEqual(new Set());
-    await writeFile(path, JSON.stringify({ outSegTemplate: 'my-clip.mp4', sizeLimitSeparateNamingMode: 'auto' }));
-    await expect(readStoredConfigKeys(path)).resolves.toEqual(new Set(['outSegTemplate', 'sizeLimitSeparateNamingMode']));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

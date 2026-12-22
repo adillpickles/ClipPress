@@ -3,11 +3,13 @@ import Store from 'electron-store';
 import electron from 'electron';
 import { join, dirname } from 'node:path';
 import assert from 'node:assert';
+import { isDeepStrictEqual } from 'node:util';
 import { access, copyFile } from 'node:fs/promises';
 
 import type { KeyBinding, Config } from '../common/types.js';
 import logger from './logger.js';
-import { preserveUnreadableConfig, readStoredConfigKeys } from './configFileRecovery.js';
+import { preserveUnreadableConfig } from './configFileRecovery.js';
+import SettingsDraft from './settingsDraft.js';
 import { moveSettingsOutOfInstallFolder, noteSettingsFoldersForInstaller } from './installFolderConfig.js';
 import { getInstallationDir, isWindowsFolderInside } from './installation.js';
 import { isWindows, pathExists } from './util.js';
@@ -163,22 +165,30 @@ let store: Store;
 const updateSettingsEvents = new EventTarget();
 export const onUpdateSettingsChange = (listener: () => void) => updateSettingsEvents.addEventListener('change', listener);
 
+/**
+ * The settings as `init` left them, so that starting doesn't read the file again for each one. Only until the page has
+ * got them or anything is changed: from then on the file is read each time, as another ClipPress window may write it.
+ */
+let startSettings: Record<string, unknown> | undefined;
+function endStart() {
+  startSettings = undefined;
+}
+
 export function get<T extends keyof Config>(key: T): Config[T] {
-  return store.get(key);
+  return startSettings != null ? startSettings[key] as Config[T] : store.get(key);
 }
 
-/** One disk read and one bridge response, with no remote object proxies in the renderer. */
-export const getSnapshotJson = () => JSON.stringify(store.store);
-
-// Migration markers and retired settings: written straight to the store, with the same retries.
-function setStored(key: string, val: unknown) {
-  retrySettingsWrite(() => store.set(key, val));
-}
-function deleteStored(key: string) {
-  retrySettingsWrite(() => store.delete(key));
+/** At most one disk read and one bridge response, with no remote object proxies in the renderer. */
+export function getSnapshotJson() {
+  const json = JSON.stringify(startSettings ?? store.store);
+  // The page has them now.
+  endStart();
+  return json;
 }
 
 export function set<T extends keyof Config>(key: T, val: Config[T]) {
+  endStart();
+  // Reads the file just before writing it, so what another window changed since is kept.
   retrySettingsWrite(() => {
     if (val === undefined) store.delete(key);
     else store.set(key, val);
@@ -192,39 +202,45 @@ export function reset<T extends keyof Config>(key: T) {
 
 /** Several settings in one write: each set() rewrites the whole file, and "Reset all settings" names nearly all of them. */
 export function resetMany(keys: (keyof Config)[]) {
+  endStart();
   const resetKeys = new Set<string>(keys);
-  const next = Object.fromEntries([
-    ...Object.entries(store.store).filter(([key]) => !resetKeys.has(key)),
-    ...keys.filter((key) => defaults[key] !== undefined).map((key) => [key, defaults[key]]),
-  ]);
   retrySettingsWrite(() => {
-    store.store = next;
+    // Read again for each try, like set().
+    store.store = Object.fromEntries([
+      ...Object.entries(store.store).filter(([key]) => !resetKeys.has(key)),
+      ...keys.filter((key) => defaults[key] !== undefined).map((key) => [key, defaults[key]]),
+    ]);
   });
   if (keys.some((key) => key === 'enableUpdateCheck' || key === 'updateMode' || key === 'allowMultipleInstances')) updateSettingsEvents.dispatchEvent(new Event('change'));
 }
 
-async function tryCreateStore({ customStoragePath }: { customStoragePath: string | undefined }) {
-  for (let i = 0; i < 5; i += 1) {
-    try {
-      store = new Store({
-        // Without the unset ones: a file can't hold `undefined`, so electron-store would find the file missing them
-        // and write it again at every start.
-        defaults: Object.fromEntries(Object.entries(defaults).filter(([, value]) => value !== undefined)),
-        clearInvalidConfig: false,
-        ...(customStoragePath != null ? { cwd: customStoragePath } : {}),
-      });
-      return;
-    } catch (err) {
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise((r) => setTimeout(r, 2000));
-      logger.error('Failed to create config store, retrying', err);
-    }
-  }
+let customStoragePath: string | undefined;
 
-  throw new Error('Timed out while creating config store');
+/** Opens the settings file, and returns what it holds (nothing if there is none). Writes nothing. */
+function createStore() {
+  let stored: Record<string, unknown> = {};
+  store = new Store({
+    clearInvalidConfig: false,
+    // The constructor reads the file, so what it read is taken here instead of reading it again.
+    deserialize: (text: string) => {
+      stored = JSON.parse(text);
+      return stored;
+    },
+    ...(customStoragePath != null ? { cwd: customStoragePath } : {}),
+  });
+  return stored;
 }
 
-let customStoragePath: string | undefined;
+/** Writes `next`, unless the file no longer holds `expected`. The check and the write are one synchronous step. */
+function saveUnlessChanged(expected: Record<string, unknown>, next: Record<string, unknown>) {
+  let saved = false;
+  retrySettingsWrite(() => {
+    if (!isDeepStrictEqual({ ...store.store }, expected)) return;
+    store.store = next;
+    saved = true;
+  });
+  return saved;
+}
 
 /**
  * The config file itself, in whichever directory electron-store was pointed at.
@@ -357,63 +373,57 @@ async function keepSettingsOutOfInstallationFolder(installDir: string, customCon
   return settingsLeft;
 }
 
-export async function init({ customConfigDir }: { customConfigDir: string | undefined }) {
-  const installDir = getInstallationDir();
-  if (installDir != null) settingsInInstallationFolder = await keepSettingsOutOfInstallationFolder(installDir, customConfigDir);
-  customStoragePath = customConfigDir ?? (installDir == null ? await lookForNeighbourConfigFile() : undefined);
-  if (customStoragePath) logger.info('customStoragePath', customStoragePath);
-
-  await preserveUnreadableConfigFile();
-  const storedKeys = await readStoredConfigKeys(getConfigPath());
-
-  await tryCreateStore({ customStoragePath });
-
-  if (!['automatic', 'ask'].includes(store.get('updateMode'))) set('updateMode', defaults.updateMode);
+/**
+ * Everything ClipPress changes in a settings file from an earlier version (or none), in the order the versions came.
+ * `storedKeys` are those the file had, before the defaults were filled in.
+ */
+function migrateSettings(draft: SettingsDraft, storedKeys: ReadonlySet<string>) {
+  if (!['automatic', 'ask'].includes(draft.get('updateMode'))) draft.set('updateMode', defaults.updateMode);
   // 'date' and 'name' from before the shelf could be turned round still mean oldest first and A to Z.
-  if (!['date', 'date-desc', 'name', 'name-desc'].includes(store.get('shelfOrder'))) set('shelfOrder', defaults.shelfOrder);
+  if (!['date', 'date-desc', 'name', 'name-desc'].includes(draft.get('shelfOrder'))) draft.set('shelfOrder', defaults.shelfOrder);
 
   // migrate old configs:
-  const enableTransferTimestamps = store.get('enableTransferTimestamps'); // todo remove after a while
+  const enableTransferTimestamps = draft.get('enableTransferTimestamps'); // todo remove after a while
   if (enableTransferTimestamps != null) {
     logger.info('Migrating enableTransferTimestamps');
-    deleteStored('enableTransferTimestamps');
-    set('treatOutputFileModifiedTimeAsStart', enableTransferTimestamps ? true : undefined);
+    draft.delete('enableTransferTimestamps');
+    draft.set('treatOutputFileModifiedTimeAsStart', enableTransferTimestamps ? true : undefined);
   }
 
-  const cleanupChoices = store.get('cleanupChoices'); // todo remove after a while
+  const cleanupChoices = draft.get('cleanupChoices'); // todo remove after a while
   if (cleanupChoices != null && cleanupChoices.closeFile == null) {
     logger.info('Migrating cleanupChoices.closeFile');
-    set('cleanupChoices', { ...cleanupChoices, closeFile: true });
+    draft.set('cleanupChoices', { ...cleanupChoices, closeFile: true });
   }
 
   // "Move the original to the trash" + "Do this automatically after each export" in the clean-up dialog is now the
   // Export setting "Move the original to the Recycle Bin" (under After exporting), which never deletes permanently.
   // Only an unattended setup (no "Ask me each time") becomes the switch, and the old automatic trigger is
   // retired so that turning the switch off really stops it. Asked-each-time setups keep asking.
-  const legacyCleanupChoices = store.get('cleanupChoices') as (Config['cleanupChoices'] & { trashSourceFile?: boolean }) | undefined;
+  const legacyCleanupChoices = draft.get('cleanupChoices') as (Config['cleanupChoices'] & { trashSourceFile?: boolean }) | undefined;
   if (!storedKeys.has('trashSourceAfterExport') && legacyCleanupChoices?.cleanupAfterExport && legacyCleanupChoices.trashSourceFile && !legacyCleanupChoices.askForCleanup) {
     logger.info('Migrating cleanupChoices.trashSourceFile to trashSourceAfterExport');
-    set('trashSourceAfterExport', true);
-    set('cleanupChoices', { ...legacyCleanupChoices, trashSourceFile: false } as Config['cleanupChoices']);
+    draft.set('trashSourceAfterExport', true);
+    draft.set('cleanupChoices', { ...legacyCleanupChoices, trashSourceFile: false } as Config['cleanupChoices']);
   }
 
   // Beta 5's "Store next to media file" (storeProjectInWorkingDir false) was a deliberate choice, as conf stored the
   // default true for everyone else: keep those edits beside the recordings rather than moving them into ClipPress's folder.
-  const storeProjectInWorkingDir = store.get('storeProjectInWorkingDir') as boolean | undefined; // todo remove after a while
+  const storeProjectInWorkingDir = draft.get('storeProjectInWorkingDir') as boolean | undefined; // todo remove after a while
   if (storeProjectInWorkingDir != null) {
     if (storeProjectInWorkingDir === false && !storedKeys.has('projectFileLocation')) {
       logger.info('Migrating storeProjectInWorkingDir to projectFileLocation');
-      set('projectFileLocation', 'recording');
+      draft.set('projectFileLocation', 'recording');
     }
-    deleteStored('storeProjectInWorkingDir');
+    draft.delete('storeProjectInWorkingDir');
   }
 
-  const customOutDir = store.get('customOutDir'); // todo remove after a while
+  const customOutDir = draft.get('customOutDir'); // todo remove after a while
   if (customOutDir != null) {
     logger.info('Migrating customOutDir to recentCustomOutDirs');
-    deleteStored('customOutDir');
-    set('recentCustomOutDirs', [customOutDir]);
-    set('enableCustomOutDir', customOutDir != null);
+    draft.delete('customOutDir');
+    draft.set('recentCustomOutDirs', [customOutDir]);
+    draft.set('enableCustomOutDir', customOutDir != null);
   }
 
   const hasSizeLimitControlMode = storedKeys.has('sizeLimitControlMode');
@@ -425,45 +435,45 @@ export async function init({ customConfigDir }: { customConfigDir: string | unde
   if (hasLegacySizeLimitSettings && (!hasSizeLimitControlMode || !hasSizeLimitPreset || !hasSizeLimitAdvancedEncoder || !hasSizeLimitAdvancedTwoPass)) {
     logger.info('Migrating size-limited export mode settings');
 
-    const sizeLimitCodec = store.get('sizeLimitCodec');
-    const sizeLimitQuality = store.get('sizeLimitQuality');
+    const sizeLimitCodec = draft.get('sizeLimitCodec');
+    const sizeLimitQuality = draft.get('sizeLimitQuality');
 
     if (sizeLimitQuality === 'fast') {
-      if (!hasSizeLimitControlMode) set('sizeLimitControlMode', 'simple');
-      if (!hasSizeLimitPreset) set('sizeLimitPreset', 'fast');
-      if (!hasSizeLimitAdvancedEncoder) set('sizeLimitAdvancedEncoder', 'h264_nvenc');
-      if (!hasSizeLimitAdvancedTwoPass) set('sizeLimitAdvancedTwoPass', false);
+      if (!hasSizeLimitControlMode) draft.set('sizeLimitControlMode', 'simple');
+      if (!hasSizeLimitPreset) draft.set('sizeLimitPreset', 'fast');
+      if (!hasSizeLimitAdvancedEncoder) draft.set('sizeLimitAdvancedEncoder', 'h264_nvenc');
+      if (!hasSizeLimitAdvancedTwoPass) draft.set('sizeLimitAdvancedTwoPass', false);
     } else if (sizeLimitCodec === 'av1') {
-      if (!hasSizeLimitControlMode) set('sizeLimitControlMode', 'simple');
-      if (!hasSizeLimitPreset) set('sizeLimitPreset', 'max_quality');
-      if (!hasSizeLimitAdvancedEncoder) set('sizeLimitAdvancedEncoder', 'av1_cpu');
-      if (!hasSizeLimitAdvancedTwoPass) set('sizeLimitAdvancedTwoPass', false);
+      if (!hasSizeLimitControlMode) draft.set('sizeLimitControlMode', 'simple');
+      if (!hasSizeLimitPreset) draft.set('sizeLimitPreset', 'max_quality');
+      if (!hasSizeLimitAdvancedEncoder) draft.set('sizeLimitAdvancedEncoder', 'av1_cpu');
+      if (!hasSizeLimitAdvancedTwoPass) draft.set('sizeLimitAdvancedTwoPass', false);
     } else {
-      if (!hasSizeLimitControlMode) set('sizeLimitControlMode', 'advanced');
-      if (!hasSizeLimitPreset) set('sizeLimitPreset', 'max_quality');
-      if (!hasSizeLimitAdvancedEncoder) set('sizeLimitAdvancedEncoder', 'h264_cpu');
-      if (!hasSizeLimitAdvancedTwoPass) set('sizeLimitAdvancedTwoPass', true);
+      if (!hasSizeLimitControlMode) draft.set('sizeLimitControlMode', 'advanced');
+      if (!hasSizeLimitPreset) draft.set('sizeLimitPreset', 'max_quality');
+      if (!hasSizeLimitAdvancedEncoder) draft.set('sizeLimitAdvancedEncoder', 'h264_cpu');
+      if (!hasSizeLimitAdvancedTwoPass) draft.set('sizeLimitAdvancedTwoPass', true);
     }
   }
 
-  const storedSizeLimitPreset = store.get('sizeLimitPreset') as string | undefined;
+  const storedSizeLimitPreset = draft.get('sizeLimitPreset') as string | undefined;
   if (storedSizeLimitPreset === 'ultra_fast') {
     logger.info('Migrating ultra_fast size-limited preset to fast');
-    set('sizeLimitPreset', 'fast');
+    draft.set('sizeLimitPreset', 'fast');
   }
 
-  if (!store.has('sizeLimitSimpleResolution')) set('sizeLimitSimpleResolution', defaults.sizeLimitSimpleResolution);
-  if (!store.has('sizeLimitSimpleResolutionTouched')) set('sizeLimitSimpleResolutionTouched', defaults.sizeLimitSimpleResolutionTouched);
-  if (!store.has('sizeLimitSimpleFps')) set('sizeLimitSimpleFps', defaults.sizeLimitSimpleFps);
-  if (!store.has('sizeLimitSimpleFpsTouched')) set('sizeLimitSimpleFpsTouched', defaults.sizeLimitSimpleFpsTouched);
-  if (!store.has('sizeLimitAdvancedResolution')) set('sizeLimitAdvancedResolution', defaults.sizeLimitAdvancedResolution);
-  if (!store.has('sizeLimitAdvancedFps')) set('sizeLimitAdvancedFps', defaults.sizeLimitAdvancedFps);
-  if (!store.has('sizeLimitAdvancedAv1CpuPreset')) set('sizeLimitAdvancedAv1CpuPreset', defaults.sizeLimitAdvancedAv1CpuPreset);
-  if (!store.has('sizeLimitAdvancedAv1NvencPreset')) set('sizeLimitAdvancedAv1NvencPreset', defaults.sizeLimitAdvancedAv1NvencPreset);
-  if (!store.has('sizeLimitAdvancedH264CpuPreset')) set('sizeLimitAdvancedH264CpuPreset', defaults.sizeLimitAdvancedH264CpuPreset);
-  if (!store.has('sizeLimitAdvancedH264NvencPreset')) set('sizeLimitAdvancedH264NvencPreset', defaults.sizeLimitAdvancedH264NvencPreset);
-  if (!store.has('sizeLimitAdvancedHevcCpuPreset')) set('sizeLimitAdvancedHevcCpuPreset', defaults.sizeLimitAdvancedHevcCpuPreset);
-  if (!store.has('sizeLimitAdvancedHevcNvencPreset')) set('sizeLimitAdvancedHevcNvencPreset', defaults.sizeLimitAdvancedHevcNvencPreset);
+  if (!draft.has('sizeLimitSimpleResolution')) draft.set('sizeLimitSimpleResolution', defaults.sizeLimitSimpleResolution);
+  if (!draft.has('sizeLimitSimpleResolutionTouched')) draft.set('sizeLimitSimpleResolutionTouched', defaults.sizeLimitSimpleResolutionTouched);
+  if (!draft.has('sizeLimitSimpleFps')) draft.set('sizeLimitSimpleFps', defaults.sizeLimitSimpleFps);
+  if (!draft.has('sizeLimitSimpleFpsTouched')) draft.set('sizeLimitSimpleFpsTouched', defaults.sizeLimitSimpleFpsTouched);
+  if (!draft.has('sizeLimitAdvancedResolution')) draft.set('sizeLimitAdvancedResolution', defaults.sizeLimitAdvancedResolution);
+  if (!draft.has('sizeLimitAdvancedFps')) draft.set('sizeLimitAdvancedFps', defaults.sizeLimitAdvancedFps);
+  if (!draft.has('sizeLimitAdvancedAv1CpuPreset')) draft.set('sizeLimitAdvancedAv1CpuPreset', defaults.sizeLimitAdvancedAv1CpuPreset);
+  if (!draft.has('sizeLimitAdvancedAv1NvencPreset')) draft.set('sizeLimitAdvancedAv1NvencPreset', defaults.sizeLimitAdvancedAv1NvencPreset);
+  if (!draft.has('sizeLimitAdvancedH264CpuPreset')) draft.set('sizeLimitAdvancedH264CpuPreset', defaults.sizeLimitAdvancedH264CpuPreset);
+  if (!draft.has('sizeLimitAdvancedH264NvencPreset')) draft.set('sizeLimitAdvancedH264NvencPreset', defaults.sizeLimitAdvancedH264NvencPreset);
+  if (!draft.has('sizeLimitAdvancedHevcCpuPreset')) draft.set('sizeLimitAdvancedHevcCpuPreset', defaults.sizeLimitAdvancedHevcCpuPreset);
+  if (!draft.has('sizeLimitAdvancedHevcNvencPreset')) draft.set('sizeLimitAdvancedHevcNvencPreset', defaults.sizeLimitAdvancedHevcNvencPreset);
 
   const hasSizeLimitSeparateNamingMode = storedKeys.has('sizeLimitSeparateNamingMode');
   const hasSizeLimitMergedNamingMode = storedKeys.has('sizeLimitMergedNamingMode');
@@ -471,8 +481,8 @@ export async function init({ customConfigDir }: { customConfigDir: string | unde
   if (!hasSizeLimitSeparateNamingMode || !hasSizeLimitMergedNamingMode) {
     logger.info('Migrating size-limited export naming mode settings');
 
-    const legacySeparateTemplate = store.get('outSegTemplate');
-    const legacyMergedTemplate = store.get('mergedFileTemplate');
+    const legacySeparateTemplate = draft.get('outSegTemplate');
+    const legacyMergedTemplate = draft.get('mergedFileTemplate');
 
     // eslint-disable-next-line no-template-curly-in-string
     const legacyDefaultCutFileTemplate = '${FILENAME}-${CUT_FROM}-${CUT_TO}${SEG_SUFFIX}${EXT}';
@@ -480,41 +490,41 @@ export async function init({ customConfigDir }: { customConfigDir: string | unde
     const legacyDefaultCutMergedFileTemplate = '${FILENAME}-cut-merged-${EPOCH_MS}${EXT}';
 
     if (!hasSizeLimitSeparateNamingMode) {
-      set('sizeLimitSeparateNamingMode', legacySeparateTemplate != null && legacySeparateTemplate !== legacyDefaultCutFileTemplate ? 'custom_template' : 'auto');
+      draft.set('sizeLimitSeparateNamingMode', legacySeparateTemplate != null && legacySeparateTemplate !== legacyDefaultCutFileTemplate ? 'custom_template' : 'auto');
     }
 
     if (!hasSizeLimitMergedNamingMode) {
-      set('sizeLimitMergedNamingMode', legacyMergedTemplate != null && legacyMergedTemplate !== legacyDefaultCutMergedFileTemplate ? 'custom_template' : 'auto');
+      draft.set('sizeLimitMergedNamingMode', legacyMergedTemplate != null && legacyMergedTemplate !== legacyDefaultCutMergedFileTemplate ? 'custom_template' : 'auto');
     }
   }
 
   // Preserve templates saved before size-limited and lossless naming were separated.
-  if (store.get('sizeLimitCutFileTemplate') == null && store.get('sizeLimitSeparateNamingMode') === 'custom_template') {
-    set('sizeLimitCutFileTemplate', store.get('outSegTemplate'));
+  if (draft.get('sizeLimitCutFileTemplate') == null && draft.get('sizeLimitSeparateNamingMode') === 'custom_template') {
+    draft.set('sizeLimitCutFileTemplate', draft.get('outSegTemplate'));
   }
-  if (store.get('sizeLimitCutMergedFileTemplate') == null && store.get('sizeLimitMergedNamingMode') === 'custom_template') {
-    set('sizeLimitCutMergedFileTemplate', store.get('mergedFileTemplate'));
+  if (draft.get('sizeLimitCutMergedFileTemplate') == null && draft.get('sizeLimitMergedNamingMode') === 'custom_template') {
+    draft.set('sizeLimitCutMergedFileTemplate', draft.get('mergedFileTemplate'));
   }
 
-  // const configVersion: number = store.get('version');
+  // const configVersion: number = draft.get('version');
 
   // A hand-edited settings file (Help > Configuration file) mustn't stop ClipPress from starting: only well-formed
   // shortcuts are kept, and the default ones if the list itself is broken.
-  const storedBindings: unknown = store.get('keyBindings');
+  const storedBindings: unknown = draft.get('keyBindings');
   const validBindings = Array.isArray(storedBindings)
     ? storedBindings.filter((binding: unknown): binding is KeyBinding => binding != null && typeof binding === 'object' && typeof (binding as KeyBinding).keys === 'string' && (binding as KeyBinding).keys.length > 0 && typeof (binding as KeyBinding).action === 'string')
     : defaultKeyBindings;
   if (!Array.isArray(storedBindings) || validBindings.length !== storedBindings.length) {
     logger.warn('Dropped malformed keyboard shortcuts from the settings file');
-    set('keyBindings', validBindings);
+    draft.set('keyBindings', validBindings);
   }
 
-  const keyBindings = (store.get('keyBindings') as KeyBinding[]).map(({ keys, action }) => ({ keysStr: keys, keys: keys.split('+'), action }));
+  const keyBindings = (draft.get('keyBindings') as KeyBinding[]).map(({ keys, action }) => ({ keysStr: keys, keys: keys.split('+'), action }));
 
   // assume that if there is one binding with ctrl, then it's the old format where keys were stored as strings like "Ctrl+Shift+S". We want to migrate to the new format where keys are stored as "ControlLeft+ShiftLeft+KeyS"
   // todo remove after a while
   if (keyBindings.some(({ keys }) => keys.some((k) => k.toLowerCase() === 'ctrl'))) {
-    await tryBackupConfigFile(1, app.getVersion());
+    draft.requestBackup();
 
     const newBindings = keyBindings.map(({ keys: keysOrig, keysStr, action }) => {
       try {
@@ -643,124 +653,183 @@ export async function init({ customConfigDir }: { customConfigDir: string | unde
         return { keys: keysStr, action };
       }
     });
-    set('keyBindings', newBindings);
+    draft.set('keyBindings', newBindings);
 
     logger.info('Migrated config to version 2');
-    set('version', 2);
+    draft.set('version', 2);
   }
 
-  if (store.get('segmentSpeedShortcutsMigrated') !== true) {
-    const existingBindings = store.get('keyBindings') as KeyBinding[];
+  if (draft.get('segmentSpeedShortcutsMigrated') !== true) {
+    const existingBindings = draft.get('keyBindings') as KeyBinding[];
     const addedBindings = defaultKeyBindings.filter((binding) => binding.action === 'toggleSegmentSpeedControls'
       && !existingBindings.some((existing) => existing.keys === binding.keys || existing.action === binding.action));
-    if (addedBindings.length > 0) set('keyBindings', [...existingBindings, ...addedBindings]);
-    setStored('segmentSpeedShortcutsMigrated', true);
+    if (addedBindings.length > 0) draft.set('keyBindings', [...existingBindings, ...addedBindings]);
+    draft.set('segmentSpeedShortcutsMigrated', true);
   }
 
   // T used to toggle "strip all tracks", which silently left every track out of the next export
   // when pressed by accident. It now adds text. Settings still holding that old default get the new
   // one; a T the user bound to something else is left alone, and strip-all stays bindable.
-  if (store.get('textShortcutMigrated') !== true) {
-    const existingBindings = store.get('keyBindings') as KeyBinding[];
+  if (draft.get('textShortcutMigrated') !== true) {
+    const existingBindings = draft.get('keyBindings') as KeyBinding[];
     const withoutOldDefault = existingBindings.filter((existing) => !(existing.keys === 'KeyT' && existing.action === 'toggleStripAll'));
     const tIsFree = !withoutOldDefault.some((existing) => existing.keys === 'KeyT');
     const hasTextBinding = withoutOldDefault.some((existing) => existing.action === 'addTextOverlay');
     const migrated = tIsFree && !hasTextBinding ? [...withoutOldDefault, { keys: 'KeyT', action: 'addTextOverlay' as const }] : withoutOldDefault;
-    if (migrated.length !== existingBindings.length || migrated.some((binding, i) => binding !== existingBindings[i])) set('keyBindings', migrated);
-    setStored('textShortcutMigrated', true);
+    if (migrated.length !== existingBindings.length || migrated.some((binding, i) => binding !== existingBindings[i])) draft.set('keyBindings', migrated);
+    draft.set('textShortcutMigrated', true);
   }
 
   // The clips folder offer once more (Beta 7): "Show them" also marks it answered, and Reset all settings before 6.8
   // cleared the folder but not that mark, so neither the list nor the offer could come back. Asked once more; a
   // second "no" sticks.
-  if (store.get('clipsFolderOfferReaskMigrated') !== true) {
-    if (store.get('clipsFolder') == null && store.get('clipsFolderOfferDismissed') === true) {
+  if (draft.get('clipsFolderOfferReaskMigrated') !== true) {
+    if (draft.get('clipsFolder') == null && draft.get('clipsFolderOfferDismissed') === true) {
       logger.info('Offering the clips folder once more');
-      set('clipsFolderOfferDismissed', false);
+      draft.set('clipsFolderOfferDismissed', false);
     }
-    setStored('clipsFolderOfferReaskMigrated', true);
+    draft.set('clipsFolderOfferReaskMigrated', true);
   }
 
   // Ctrl+Y redo for existing settings too, unless Ctrl+Y (either Ctrl key) already does something.
-  if (store.get('redoCtrlYShortcutMigrated') !== true) {
-    const existingBindings = store.get('keyBindings') as KeyBinding[];
+  if (draft.get('redoCtrlYShortcutMigrated') !== true) {
+    const existingBindings = draft.get('keyBindings') as KeyBinding[];
     const isCtrlY = (keys: string) => { const parts = keys.split('+'); return parts.length === 2 && parts.includes('KeyY') && (parts.includes('ControlLeft') || parts.includes('ControlRight')); };
-    if (!existingBindings.some((existing) => isCtrlY(existing.keys))) set('keyBindings', [...existingBindings, { keys: 'ControlLeft+KeyY', action: 'redo' }]);
-    setStored('redoCtrlYShortcutMigrated', true);
+    if (!existingBindings.some((existing) => isCtrlY(existing.keys))) draft.set('keyBindings', [...existingBindings, { keys: 'ControlLeft+KeyY', action: 'redo' }]);
+    draft.set('redoCtrlYShortcutMigrated', true);
   }
 
   // Quick export presets still at their first defaults: Discord 20 MB, Email 17 MB, and a real name for the first.
-  if (store.get('quickExportPresetsMigrated') !== true) {
-    const existingPresets = normalizeQuickExportPresets(store.get('quickExportPresets'));
+  if (draft.get('quickExportPresetsMigrated') !== true) {
+    const existingPresets = normalizeQuickExportPresets(draft.get('quickExportPresets'));
     const migratedPresets = migrateQuickExportPresets(existingPresets);
-    if (migratedPresets.some((preset, i) => preset !== existingPresets[i])) set('quickExportPresets', migratedPresets);
-    setStored('quickExportPresetsMigrated', true);
+    if (migratedPresets.some((preset, i) => preset !== existingPresets[i])) draft.set('quickExportPresets', migratedPresets);
+    draft.set('quickExportPresetsMigrated', true);
   }
 
   // Single keys that did something hard to notice by accident: D opened the clean-up dialog, R rotated the export.
   // Settings still holding those defaults lose D, and R zooms / crops instead (if that has no key of its own).
-  if (store.get('riskyLetterShortcutsMigrated') !== true) {
-    const existingBindings = store.get('keyBindings') as KeyBinding[];
+  if (draft.get('riskyLetterShortcutsMigrated') !== true) {
+    const existingBindings = draft.get('keyBindings') as KeyBinding[];
     const cropBound = existingBindings.some((existing) => existing.action === 'editCurrentSegmentCrop');
     const migrated = existingBindings.flatMap((existing): KeyBinding[] => {
       if (existing.keys === 'KeyD' && existing.action === 'cleanupFilesDialog') return [];
       if (existing.keys === 'KeyR' && existing.action === 'increaseRotation') return cropBound ? [] : [{ keys: 'KeyR', action: 'editCurrentSegmentCrop' }];
       return [existing];
     });
-    if (migrated.length !== existingBindings.length || migrated.some((binding, i) => binding !== existingBindings[i])) set('keyBindings', migrated);
-    setStored('riskyLetterShortcutsMigrated', true);
+    if (migrated.length !== existingBindings.length || migrated.some((binding, i) => binding !== existingBindings[i])) draft.set('keyBindings', migrated);
+    draft.set('riskyLetterShortcutsMigrated', true);
   }
 
   // Delete removes the selected clips, for existing settings too, unless Delete already does something.
-  if (store.get('deleteClipsShortcutMigrated') !== true) {
-    const existingBindings = store.get('keyBindings') as KeyBinding[];
-    if (!existingBindings.some((existing) => existing.keys === 'Delete' || existing.action === 'removeSelectedClips')) set('keyBindings', [...existingBindings, { keys: 'Delete', action: 'removeSelectedClips' as const }]);
-    setStored('deleteClipsShortcutMigrated', true);
+  if (draft.get('deleteClipsShortcutMigrated') !== true) {
+    const existingBindings = draft.get('keyBindings') as KeyBinding[];
+    if (!existingBindings.some((existing) => existing.keys === 'Delete' || existing.action === 'removeSelectedClips')) draft.set('keyBindings', [...existingBindings, { keys: 'Delete', action: 'removeSelectedClips' as const }]);
+    draft.set('deleteClipsShortcutMigrated', true);
   }
 
   // Ctrl+E and Ctrl+1/2/3 (quick exports) for existing settings too, where those keys are still free.
-  if (store.get('quickExportShortcutsMigrated') !== true) {
-    const existingBindings = store.get('keyBindings') as KeyBinding[];
+  if (draft.get('quickExportShortcutsMigrated') !== true) {
+    const existingBindings = draft.get('keyBindings') as KeyBinding[];
     const withQuickExports = addQuickExportKeyBindings(existingBindings);
-    if (withQuickExports !== existingBindings) set('keyBindings', withQuickExports);
-    setStored('quickExportShortcutsMigrated', true);
+    if (withQuickExports !== existingBindings) draft.set('keyBindings', withQuickExports);
+    draft.set('quickExportShortcutsMigrated', true);
   }
 
   // Alt+P shows and hides the Clips panel, Ctrl+D duplicates a clip: for existing settings too, where the key is still
   // free and the action has none.
-  if (store.get('panelDuplicateShortcutsMigrated') !== true) {
-    const existingBindings = store.get('keyBindings') as KeyBinding[];
+  if (draft.get('panelDuplicateShortcutsMigrated') !== true) {
+    const existingBindings = draft.get('keyBindings') as KeyBinding[];
     // Either Alt (Ctrl…) does the same, in any order: AltRight+KeyP already in use counts.
     const normalize = (keys: string) => keys.split('+').map((key) => key.replace(/^(Control|Shift|Alt|Meta)Right$/, '$1Left')).sort().join('+');
     const added = defaultKeyBindings.filter((binding) => (binding.action === 'toggleSegmentsList' || binding.action === 'duplicateCurrentSegment')
       && !existingBindings.some((existing) => normalize(existing.keys) === normalize(binding.keys) || existing.action === binding.action));
-    if (added.length > 0) set('keyBindings', [...existingBindings, ...added]);
-    setStored('panelDuplicateShortcutsMigrated', true);
+    if (added.length > 0) draft.set('keyBindings', [...existingBindings, ...added]);
+    draft.set('panelDuplicateShortcutsMigrated', true);
   }
 
   // Ctrl+Shift+R opens the clip's speed window, for existing settings too, where the key is still free and the action
   // has none.
-  if (store.get('changeSpeedShortcutMigrated') !== true) {
-    const existingBindings = store.get('keyBindings') as KeyBinding[];
+  if (draft.get('changeSpeedShortcutMigrated') !== true) {
+    const existingBindings = draft.get('keyBindings') as KeyBinding[];
     const normalize = (keys: string) => keys.split('+').map((key) => key.replace(/^(Control|Shift|Alt|Meta)Right$/, '$1Left')).sort().join('+');
     const added = defaultKeyBindings.filter((binding) => binding.action === 'changeCurrentSegmentSpeed'
       && !existingBindings.some((existing) => normalize(existing.keys) === normalize(binding.keys) || existing.action === binding.action));
-    if (added.length > 0) set('keyBindings', [...existingBindings, ...added]);
-    setStored('changeSpeedShortcutMigrated', true);
+    if (added.length > 0) draft.set('keyBindings', [...existingBindings, ...added]);
+    draft.set('changeSpeedShortcutMigrated', true);
   }
 
   // The mouse's shortcuts are recorded like keys (Beta 7): made once from each gesture's modifier and those added in
   // Settings, which the settings file then no longer keeps. One write for it all, and none once done.
-  const current: Record<string, unknown> = store.store;
+  const current: Record<string, unknown> = draft.toObject();
   const legacyStored = new Set<string>(legacyMouseSettings.filter((key) => key in current));
   const migrating = !storedKeys.has('mouseBindings');
   if (migrating && legacyStored.size > 0) logger.info('Migrating the mouse gestures\' modifiers to mouse shortcuts');
   const mouseBindings = migrating ? migrateLegacyMouseSettings(Object.fromEntries(legacyMouseSettings.map((key) => [key, current[key]]))) : sanitizeMouseBindings(current['mouseBindings']);
   if (!migrating && mouseBindings !== current['mouseBindings']) logger.warn('Dropped malformed mouse shortcuts from the settings file');
   if (migrating || legacyStored.size > 0 || mouseBindings !== current['mouseBindings']) {
-    const next = { ...Object.fromEntries(Object.entries(current).filter(([key]) => !legacyStored.has(key))), mouseBindings };
-    retrySettingsWrite(() => {
-      store.store = next;
-    });
+    for (const key of legacyStored) draft.delete(key);
+    draft.set('mouseBindings', mouseBindings);
   }
+}
+
+/** The defaults a file can hold: it can't hold `undefined`. */
+const storableDefaults = Object.fromEntries(Object.entries(defaults).filter(([, value]) => value !== undefined));
+
+/**
+ * Opens the settings file and brings it up to date: read once, changed in memory, and written once if anything changed
+ * (each setting used to be its own read and write of the whole file). As the write comes later than the read, the file is
+ * read again just before it: if another ClipPress window saved something meanwhile, the newer file is brought up to date
+ * instead, so its change isn't undone.
+ */
+async function openSettings() {
+  let failures = 0;
+  let backedUp = false;
+  const waitAfterFailure = async (err: unknown) => {
+    failures += 1;
+    if (failures >= 5) throw new Error('Timed out while creating config store', { cause: err });
+    await new Promise((r) => setTimeout(r, 2000));
+    logger.error('Failed to create config store, retrying', err);
+  };
+
+  for (;;) {
+    let stored: Record<string, unknown> | undefined;
+    try {
+      stored = createStore();
+    } catch (err) {
+      // eslint-disable-next-line no-await-in-loop
+      await waitAfterFailure(err);
+    }
+    if (stored != null) {
+      const draft = new SettingsDraft({ ...storableDefaults, ...stored });
+      // Not retried: it can only fail the same way again.
+      migrateSettings(draft, new Set(Object.keys(stored)));
+      if (draft.needsBackup && !backedUp) {
+        backedUp = true;
+        // eslint-disable-next-line no-await-in-loop
+        await tryBackupConfigFile(1, app.getVersion());
+      }
+      const settings = draft.toObject();
+      try {
+        if (isDeepStrictEqual(settings, stored) || saveUnlessChanged(stored, settings)) {
+          startSettings = settings;
+          return;
+        }
+        logger.info('The settings were changed meanwhile, starting over with the newer ones');
+      } catch (err) {
+        // eslint-disable-next-line no-await-in-loop
+        await waitAfterFailure(err);
+      }
+    }
+  }
+}
+
+export async function init({ customConfigDir }: { customConfigDir: string | undefined }) {
+  const installDir = getInstallationDir();
+  if (installDir != null) settingsInInstallationFolder = await keepSettingsOutOfInstallationFolder(installDir, customConfigDir);
+  customStoragePath = customConfigDir ?? (installDir == null ? await lookForNeighbourConfigFile() : undefined);
+  if (customStoragePath) logger.info('customStoragePath', customStoragePath);
+
+  await preserveUnreadableConfigFile();
+  await openSettings();
 }
