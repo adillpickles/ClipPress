@@ -211,6 +211,19 @@ export default function ShortcutSettings({ onAllShortcutsRequested, showAdvanced
   };
 
   const { groups, getActionName } = useShortcutGroups();
+  // As in the settings search: Escape clears a search first, and only one with nothing to clear closes Settings (the
+  // dialog closes from a listener on the document, so this one listens on the window, before it).
+  useEffect(() => {
+    if (ownQuery === '') return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !(e.target instanceof HTMLElement) || e.target.id !== searchId) return;
+      e.preventDefault();
+      setOwnQuery('');
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [ownQuery, searchId]);
+
   const query = [outerQuery, ownQuery].filter(Boolean).join(' ');
   const keysText = (action: KeyboardAction) => keyBindings.filter((b) => b.action === action).map((b) => b.keys.replaceAll(/Left|Right|Key|Digit/g, '').replaceAll('Control', 'Ctrl')).join(' ');
 
