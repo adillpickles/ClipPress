@@ -7,7 +7,6 @@ import i18n from 'i18next';
 
 import { extractSrtGpsTrack } from '../ffmpeg';
 import { parseDjiGps1, parseDjiGps2 } from '../edlFormats';
-import * as Dialog from './Dialog';
 import { useAppContext } from '../contexts';
 import { UserFacingError } from '../../errors';
 
@@ -71,7 +70,7 @@ export default function GpsMap({ filePath, streamIndex }: {
   }
 
   return (
-    <div style={{ width: '80vw', height: '60vh' }}>
+    <div style={{ width: '80vw', height: '60vh', marginTop: '.5rem', borderRadius: 'var(--cp-radius-lg)', overflow: 'hidden' }}>
       <MapContainer center={[firstPoint.lat, firstPoint.lng]} zoom={16} style={{ width: '100%', height: '100%' }}>
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -87,8 +86,6 @@ export default function GpsMap({ filePath, streamIndex }: {
           </Marker>
         ))}
       </MapContainer>
-
-      <Dialog.CloseButton />
     </div>
   );
 }

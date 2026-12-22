@@ -1,0 +1,76 @@
+/* Tags as a list of names and values: an edited or added one in the full text colour, with its value in blue. */
+.tags {
+  margin: .25rem 0 .75rem;
+}
+
+.tag {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 2.6rem;
+  padding: .3rem 0;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--cp-line);
+  font-size: .875rem;
+}
+
+.name {
+  flex: 0 1 auto;
+  max-width: 40%;
+  color: var(--cp-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.value {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: right;
+  color: var(--cp-text);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.valueCustom {
+  color: var(--cp-accent-text);
+  font-weight: 600;
+}
+
+.valueEmpty {
+  color: var(--cp-text-subtle);
+}
+
+.edit {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+}
+
+.edit input {
+  width: 100%;
+  min-width: 0;
+}
+
+.buttons {
+  flex-shrink: 0;
+  display: flex;
+  gap: .25rem;
+  margin-left: -.5rem;
+}
+
+.add {
+  display: flex;
+  gap: .5rem;
+}
+
+.problem {
+  margin-top: .4rem;
+  color: var(--cp-warning);
+  font-size: .8125rem;
+}
+
+.clipboard {
+  display: flex;
+  gap: .4rem;
+  margin-top: .75rem;
+}
