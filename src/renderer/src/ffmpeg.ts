@@ -26,7 +26,7 @@ import { loadProbeFromDisk, saveProbe } from './timelineCacheIo';
 const { ffmpeg } = window.require('@electron/remote').require('./index.js');
 const { stat } = window.require('fs/promises');
 
-const { mapTimesToSegments, detectSceneChanges, captureFrames, captureFrameToFile, captureFrameToClipboard, getFfCommandLine, runFfmpegConcat, runFfmpegWithProgress, getDuration, abortFfmpegs, getFfmpegPath, checkFfExists } = ffmpeg;
+const { mapTimesToSegments, detectSceneChanges, captureFrames, captureFrameToFile, captureFrameToClipboard, getFfCommandLine, getDuration, abortFfmpegs, getFfmpegPath, checkFfExists } = ffmpeg;
 
 // ffprobe's path changes only with Settings' FFmpeg folder (setCustomFfPath): asked of main once, not on every open
 // (a blocking call, which waits for main, and main is busiest just as a recording opens).
@@ -53,12 +53,21 @@ function viaCallbacks<K extends RunnerName>(name: K, ...args: Parameters<MainRun
 const runFfprobe = (...args: Parameters<typeof ffmpeg.runFfprobe>) => viaCallbacks('runFfprobe', ...args);
 
 
-export { mapTimesToSegments, detectSceneChanges, captureFrames, captureFrameToFile, captureFrameToClipboard, getFfCommandLine, runFfmpegConcat, runFfmpegWithProgress, getDuration, abortFfmpegs, getFfmpegPath, setCustomFfPath };
+export { mapTimesToSegments, detectSceneChanges, captureFrames, captureFrameToFile, captureFrameToClipboard, getFfCommandLine, getDuration, abortFfmpegs, getFfmpegPath, setCustomFfPath };
 
 // The ones below stop when their signal aborts (runCancellable: a signal can't cross to the main process).
 
 export function runFfmpeg(args: readonly string[], { cancelSignal, ...options }: NonNullable<Parameters<typeof ffmpeg.runFfmpeg>[1]> = {}, additionalOptions: { logCli?: boolean } = {}) {
   return runCancellable(cancelSignal, ffmpeg.abortFfmpeg, (cancelId) => viaCallbacks('runFfmpeg', args, options, { ...additionalOptions, cancelId }));
+}
+
+/** An encode or a copy, with its progress. Without a `signal`, only Cancel's {@link abortFfmpegs} stops it. */
+export function runFfmpegWithProgress({ signal, ...options }: Omit<Parameters<typeof ffmpeg.runFfmpegWithProgress>[0], 'cancelId'> & { signal?: AbortSignal | undefined }) {
+  return runCancellable(signal, ffmpeg.abortFfmpeg, (cancelId) => ffmpeg.runFfmpegWithProgress({ ...options, cancelId }));
+}
+
+export function runFfmpegConcat({ signal, ...options }: Omit<Parameters<typeof ffmpeg.runFfmpegConcat>[0], 'cancelId'> & { signal?: AbortSignal | undefined }) {
+  return runCancellable(signal, ffmpeg.abortFfmpeg, (cancelId) => ffmpeg.runFfmpegConcat({ ...options, cancelId }));
 }
 
 export function renderWaveformPng({ signal, ...options }: Omit<Parameters<typeof ffmpeg.renderWaveformPng>[0], 'cancelId'> & { signal?: AbortSignal }) {

@@ -24,3 +24,21 @@ export default async function runCancellable<T>(
     signal.removeEventListener('abort', onAbort);
   }
 }
+
+/**
+ * Waits for work that others share or will want later (the check of the encoders), but no longer than until `signal`
+ * aborts: the work itself goes on.
+ */
+export async function waitUntilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal == null) return promise;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }), promise]);
+  } finally {
+    if (onAbort != null) signal.removeEventListener('abort', onAbort);
+  }
+}

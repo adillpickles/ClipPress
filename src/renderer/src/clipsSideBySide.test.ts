@@ -90,6 +90,31 @@ describe('makeClipsAFewAtATime', () => {
     expect(results[2]).toBeUndefined();
   });
 
+  it('stops the clips being made beside one that really failed', async () => {
+    const boom = new Error('cannot be made that small');
+    const stopped: number[] = [];
+    const makeClip = async (index: number, _sideBySide: boolean, signal: AbortSignal): Promise<Made> => {
+      if (index === 1) {
+        await new Promise((resolve) => { setTimeout(resolve, 5); });
+        throw boom;
+      }
+      // An encode that only ends when it's stopped.
+      if (index > 1) {
+        await new Promise((_resolve, reject) => {
+          const onAbort = () => { stopped.push(index); reject(signal.reason); };
+          if (signal.aborted) onAbort();
+          else signal.addEventListener('abort', onAbort);
+        });
+      }
+      return { index, onGpu: true };
+    };
+    const { signal } = new AbortController();
+    await expect(makeClipsAFewAtATime({ count: 4, atOnce: 3, signal, makeClip, isProof: () => true, results: [] })).rejects.toBe(boom);
+    expect(stopped.sort()).toEqual([2, 3]);
+    // The export's own Cancel wasn't pressed.
+    expect(signal.aborted).toBe(false);
+  });
+
   it('a failure on its own retry is thrown', async () => {
     const boom = new Error('still failing');
     const test = setup({ fail: (index, sideBySide) => (index === 3 ? (sideBySide ? new SideBySideEncodeFailedError(boom) : boom) : undefined) });

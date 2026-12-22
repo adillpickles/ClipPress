@@ -5032,6 +5032,7 @@ function App() {
             await extractStreams({
               customOutDir,
               streams: nonCopiedExtraStreams,
+              signal: exportAbort.signal,
             });
             notices.add(
               i18n.t('Unprocessable streams were exported as separate files.'),
@@ -5300,6 +5301,7 @@ function App() {
           await extractStreams({
             customOutDir,
             streams: nonCopiedExtraStreams,
+            signal: exportAbort.signal,
           });
           notices.add(
             i18n.t('Unprocessable streams were exported as separate files.'),

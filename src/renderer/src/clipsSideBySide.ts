@@ -19,9 +19,8 @@ export class SideBySideEncodeFailedError extends Error {
 /**
  * Makes `count` clips. One at a time until one of them shows the fast way works (`isProof`: made on the GPU, with
  * every fallback, so it's settled what works on this PC); the rest then `atOnce` at a time. A clip that throws
- * {@link SideBySideEncodeFailedError} is made again on its own afterwards. After any other failure no clip is started
- * or tried again, and the failure is thrown once the clips being made have ended (the encode a clip is in the middle
- * of runs to its end: only the export's Cancel stops FFmpeg itself, and it stops everything).
+ * {@link SideBySideEncodeFailedError} is made again on its own afterwards. After any other failure the clips being made
+ * are stopped (`clipSignal`), none is started or tried again, and the failure is thrown once they have ended.
  *
  * `results` is filled as clips finish, so what was made before a failure is still known.
  */

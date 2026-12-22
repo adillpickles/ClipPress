@@ -30,6 +30,7 @@ import { UserFacingError } from '../../errors';
 import mainApi from '../mainApi';
 import { formatFfmpegNumber, getHwaccelArgs } from '../../../common/util';
 import { getTempWorkDir } from '../util/tempFiles';
+import { waitUntilAborted } from '../util/ffmpegCancel';
 
 const { join, resolve, dirname, extname, parse } = window.require('path');
 const { writeFile, mkdir, access, rm, constants: { W_OK } } = window.require('fs/promises');
@@ -185,18 +186,18 @@ async function prepareTextOverlayAssets({
   return { assets, rotatedVideoDimensions, magnifyAssets: getMagnifyAssets(overlayClips, rotatedVideoDimensions) };
 }
 
-async function pickRegularExportH264() {
-  const capabilities = await getSizeLimitedEncoderCapabilities();
+async function pickRegularExportH264(signal: AbortSignal | undefined) {
+  const capabilities = await waitUntilAborted(getSizeLimitedEncoderCapabilities(), signal);
   const gpu = pickGpuEncoder(capabilities, 'h264');
   return gpu == null ? undefined : { ...gpu, basic: capabilities.basicSettingsOnly?.includes(gpu.capability) === true };
 }
 
 /** After a failed encode: the same encoder's basic settings first (an older card or driver may need them), then the next one. */
-async function getNextRegularExportH264(failed: NonNullable<Awaited<ReturnType<typeof pickRegularExportH264>>>, error: unknown) {
+async function getNextRegularExportH264(failed: NonNullable<Awaited<ReturnType<typeof pickRegularExportH264>>>, error: unknown, signal: AbortSignal | undefined) {
   console.warn(`${failed.encoder} failed; continuing on the next encoder`, error);
   if (failed.basic) markGpuEncoderFailed(failed.encoder);
   else markGpuEncoderBasicOnly(failed.encoder);
-  return pickRegularExportH264();
+  return pickRegularExportH264(signal);
 }
 
 function buildTextOverlayFilterGraph({
@@ -314,7 +315,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     chapters: Chapter[] | undefined,
     preserveMetadataOnMerge: boolean,
     videoTimebase?: number | undefined,
-    /** Cancel: checked right before FFmpeg starts (the probes before it can't be stopped). */
+    /** Cancel: stops the join (the probes before it can't be stopped). */
     signal?: AbortSignal | undefined,
   }) => {
     // Innermost guard for every merge: batch concat, auto-concat of exported segments and
@@ -423,8 +424,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
       console.log(fullCommandLine);
       appendLastCommandsLog(fullCommandLine);
 
-      signal?.throwIfAborted();
-      const result = await runFfmpegConcat({ ffmpegArgs, concatTxt, totalDuration, onProgress });
+      const result = await runFfmpegConcat({ ffmpegArgs, concatTxt, totalDuration, onProgress, signal });
       logStdoutStderr(result);
       await moveExportWithRetry(partialPath, outPath, enableOverwriteOutput);
 
@@ -440,7 +440,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
   const losslessCutSingle = useCallback(async ({
     keyframeCut: ssBeforeInput, avoidNegativeTs, copyFileStreams, cutFrom, cutTo, chaptersPath, onProgress, outPath,
-    fileDuration, rotation, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMovData, preserveChapters, movFastStart, customTagsByFile, paramsByStreamId, videoTimebase, detectedFps, clipVolume, forceAudioEncode,
+    fileDuration, rotation, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMovData, preserveChapters, movFastStart, customTagsByFile, paramsByStreamId, videoTimebase, detectedFps, clipVolume, forceAudioEncode, signal,
   }: {
     keyframeCut: boolean,
     avoidNegativeTs: AvoidNegativeTs | undefined,
@@ -466,6 +466,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     detectedFps?: number,
     clipVolume?: ClipVolume | undefined,
     forceAudioEncode?: boolean | undefined,
+    signal: AbortSignal | undefined,
   }) => {
     const frameDuration = getFrameDuration(detectedFps);
     await assertOutPathIsNotSource(outPath, copyFileStreams.map((source) => source.path));
@@ -654,7 +655,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
     appendFfmpegCommandLog(ffmpegArgs);
     try {
-      const result = await runFfmpegWithProgress({ ffmpegArgs, duration: cutDuration, onProgress });
+      const result = await runFfmpegWithProgress({ ffmpegArgs, duration: cutDuration, onProgress, signal });
       logStdoutStderr(result);
       await moveExportWithRetry(partialPath, outPath, enableOverwriteOutput);
     } finally {
@@ -719,7 +720,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     /** For merges: encode every clip's sound, so the pieces match and none brings cut-off sound along (#53). */
     encodeAllAudio: boolean,
     onProgress: (progress: number) => void,
-    /** Cancel: checked before each clip starts. */
+    /** Cancel: stops the clip being made, and none starts after it. */
     signal?: AbortSignal | undefined,
     /** Each clip file this call wrote, as it's put in place (not one it skipped). */
     onClipWritten?: ((path: string) => void) | undefined,
@@ -812,7 +813,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         // Re-encode on the GPU's H.264 encoder when there is one; see runWithGpuFallbacks for recovery.
         // Not above 4096 on a side, which no GPU's H.264 encoder takes (the CPU's does).
         const fitsGpuH264 = (videoWidth ?? 0) <= maxGpuH264Side && (videoHeight ?? 0) <= maxGpuH264Side;
-        let gpuH264 = exportGpuAcceleration && fitsGpuH264 ? await pickRegularExportH264() : undefined;
+        let gpuH264 = exportGpuAcceleration && fitsGpuH264 ? await pickRegularExportH264(signal) : undefined;
         const hardwareDecode = canUseHardwareDecode({ videoStream: videoFormat, enabled: exportGpuAcceleration, inputCount: 1, width: videoWidth, height: videoHeight });
         // MP4 and MOV play at a constant frame rate, so a sped-up clip keeps only one frame in `rate`: those are picked
         // right after its speed (on the GPU when they can stay there, as Fit a file size does), and the crop, text and
@@ -928,13 +929,14 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
                     ffmpegArgs,
                     duration: segmentDuration,
                     onProgress: (progress) => onSingleProgress(index, progress),
+                    signal,
                   });
                   logStdoutStderr(result);
                 },
               }),
               onGpuEncoderFailed: async (error) => {
                 if (gpuH264 == null) return false;
-                gpuH264 = await getNextRegularExportH264(gpuH264, error);
+                gpuH264 = await getNextRegularExportH264(gpuH264, error, signal);
                 return true;
               },
             });
@@ -1016,7 +1018,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
       const constantFrameRate = outFormat === 'mp4' || outFormat === 'mov';
       const dimensions = getRotatedVideoDimensions({ width, height, rotation });
       const trackGainDb = audioStream != null ? paramsByStreamId.get(filePath)?.get(audioStream.index)?.audioGainDb : undefined;
-      let gpuH264 = exportGpuAcceleration && width <= maxGpuH264Side && height <= maxGpuH264Side ? await pickRegularExportH264() : undefined;
+      let gpuH264 = exportGpuAcceleration && width <= maxGpuH264Side && height <= maxGpuH264Side ? await pickRegularExportH264(signal) : undefined;
 
       await runWithGpuFallbacks({
         videoStream,
@@ -1025,7 +1027,6 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
           videoStream,
           gpuFramesFormat: useHardwareDecode && constantFrameRate ? getKeptGpuFramesFormat({ videoStream, clips, rotation, lowestFps: sourceFps }) : undefined,
           run: async (gpuFramesFormat) => {
-            signal?.throwIfAborted();
             const ffmpegArgs = [
               '-hide_banner',
               ...getMergeInputArgs({ filePath, segments, rotation, hardwareDecode: useHardwareDecode, keepFramesOnGpu: gpuFramesFormat != null }),
@@ -1063,13 +1064,13 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
               '-y', partialPath,
             ];
             appendFfmpegCommandLog(ffmpegArgs);
-            const result = await runFfmpegWithProgress({ ffmpegArgs, duration: joinedDuration, onProgress });
+            const result = await runFfmpegWithProgress({ ffmpegArgs, duration: joinedDuration, onProgress, signal });
             logStdoutStderr(result);
           },
         }),
         onGpuEncoderFailed: async (error) => {
           if (gpuH264 == null) return false;
-          gpuH264 = await getNextRegularExportH264(gpuH264, error);
+          gpuH264 = await getNextRegularExportH264(gpuH264, error, signal);
           return true;
         },
       });
@@ -1159,7 +1160,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
       ];
       try {
         appendFfmpegCommandLog(ffmpegArgs);
-        const result = await runFfmpegWithProgress({ ffmpegArgs, duration: outputDuration, onProgress: (progress) => onSingleProgress(index, progress) });
+        const result = await runFfmpegWithProgress({ ffmpegArgs, duration: outputDuration, onProgress: (progress) => onSingleProgress(index, progress), signal });
         logStdoutStderr(result);
         await moveExportWithRetry(partialPath, finalOutPath, enableOverwriteOutput);
         onClipWritten?.(finalOutPath);
@@ -1173,7 +1174,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
   }, [appendFfmpegCommandLog, assertOutPathIsNotSource, enableOverwriteOutput, filePath, outputPlaybackRate, shouldSkipExistingFile, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart]);
 
   // inspired by https://gist.github.com/fernandoherreradelasheras/5eca67f4200f1a7cc8281747da08496e
-  const cutEncodeSmartPart = useCallback(async ({ cutFrom, cutTo, outPath, outFormat, videoCodec, videoBitrate, videoTimebase, allFilesMeta, copyFileStreams, videoStreamIndex, paramsByStreamId, ffmpegExperimental, hasBFrames, clipVolume, forceAudioEncode }: {
+  const cutEncodeSmartPart = useCallback(async ({ cutFrom, cutTo, outPath, outFormat, videoCodec, videoBitrate, videoTimebase, allFilesMeta, copyFileStreams, videoStreamIndex, paramsByStreamId, ffmpegExperimental, hasBFrames, clipVolume, forceAudioEncode, signal }: {
     cutFrom: number,
     cutTo: number,
     outPath: string,
@@ -1189,6 +1190,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     hasBFrames: number | undefined,
     clipVolume: ClipVolume | undefined,
     forceAudioEncode: boolean,
+    signal: AbortSignal | undefined,
   }) => {
     invariant(filePath != null);
 
@@ -1244,7 +1246,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     ];
 
     appendFfmpegCommandLog(ffmpegArgs);
-    await runFfmpeg(ffmpegArgs);
+    await runFfmpeg(ffmpegArgs, { ...(signal != null && { cancelSignal: signal }) });
   }, [appendFfmpegCommandLog, assertOutPathIsNotSource, filePath]);
 
   const cutMultiple = useCallback(async ({
@@ -1275,7 +1277,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     chapters: Chapter[] | undefined,
     /** For merges where some clip's volume changed: encode every clip's sound, so the pieces have the same codec. */
     encodeAllAudio: boolean,
-    /** Cancel: checked before each clip starts. */
+    /** Cancel: stops the clip being made, and none starts after it. */
     signal?: AbortSignal | undefined,
     /** Each clip file this call wrote, as it's put in place (not one it skipped). */
     onClipWritten?: ((path: string) => void) | undefined,
@@ -1300,8 +1302,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     // or if enabled, will first cut&encode the part before the next keyframe, trying to match the input file's codec params
     // then it will cut the part *from* the keyframe to "end", and concat them together and return the concated file
     // so that for the calling code it looks as if it's just a normal segment
-    const cutSegment = async (segment: SegmentToExport, i: number) => {
-      signal?.throwIfAborted();
+    const cutSegment = async (segment: SegmentToExport, i: number, clipSignal: AbortSignal) => {
+      clipSignal.throwIfAborted();
       const { start: desiredCutFrom, end: cutTo } = segment;
       const clipVolume: ClipVolume = { audioGainDb: segment.audioGainDb, audioMuted: segment.audioMuted };
       const onProgress = (progress: number) => onSingleProgress(i, progress / 2);
@@ -1321,7 +1323,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         // simple lossless cut
         invariant(outFormat != null);
         await losslessCutSingle({
-          cutFrom: desiredCutFrom, cutTo, chaptersPath, outPath: finalOutPath, copyFileStreams, keyframeCut, avoidNegativeTs, fileDuration, rotation, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMovData, preserveChapters, movFastStart, customTagsByFile, paramsByStreamId, clipVolume, forceAudioEncode: encodeAllAudio, onProgress: (progress) => onSingleProgress(i, progress),
+          cutFrom: desiredCutFrom, cutTo, chaptersPath, outPath: finalOutPath, copyFileStreams, keyframeCut, avoidNegativeTs, fileDuration, rotation, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMovData, preserveChapters, movFastStart, customTagsByFile, paramsByStreamId, clipVolume, forceAudioEncode: encodeAllAudio, signal: clipSignal, onProgress: (progress) => onSingleProgress(i, progress),
         });
         onSingleProgress(i, 1);
         return { path: finalOutPath, created: true };
@@ -1356,7 +1358,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         invariant(sourceCodecParams.videoTimebase != null);
         invariant(filePath != null);
         invariant(outFormat != null);
-        await cutEncodeSmartPart({ cutFrom, cutTo, outPath, outFormat, videoCodec, videoBitrate: encCustomBitrate != null ? encCustomBitrate * 1000 : sourceCodecParams.videoBitrate, videoStreamIndex: videoStream.index, videoTimebase: sourceCodecParams.videoTimebase, allFilesMeta, copyFileStreams: copyFileStreamsFiltered, paramsByStreamId, ffmpegExperimental, hasBFrames: sourceCodecParams.videoStream.has_b_frames, clipVolume, forceAudioEncode: encodeAllAudio });
+        await cutEncodeSmartPart({ cutFrom, cutTo, outPath, outFormat, videoCodec, videoBitrate: encCustomBitrate != null ? encCustomBitrate * 1000 : sourceCodecParams.videoBitrate, videoStreamIndex: videoStream.index, videoTimebase: sourceCodecParams.videoTimebase, allFilesMeta, copyFileStreams: copyFileStreamsFiltered, paramsByStreamId, ffmpegExperimental, hasBFrames: sourceCodecParams.videoStream.has_b_frames, clipVolume, forceAudioEncode: encodeAllAudio, signal: clipSignal });
       }
 
       // used when the final output file was produced by encoding or concat, because they don't transfer the timestamps of the segment
@@ -1407,7 +1409,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
       // for smart cut we need to use keyframe cut here, and no avoid_negative_ts
       await losslessCutSingle({
         // The copied part of a smart cut is joined and deleted: no index move for it.
-        cutFrom: losslessCutFrom, cutTo, chaptersPath, outPath: losslessPartOutPath, copyFileStreams: copyFileStreamsFiltered, keyframeCut: true, avoidNegativeTs: undefined, fileDuration, rotation, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMovData, preserveChapters, movFastStart: movFastStart && !segmentNeedsSmartCut, customTagsByFile, paramsByStreamId, videoTimebase, clipVolume, forceAudioEncode: encodeAllAudio, onProgress,
+        cutFrom: losslessCutFrom, cutTo, chaptersPath, outPath: losslessPartOutPath, copyFileStreams: copyFileStreamsFiltered, keyframeCut: true, avoidNegativeTs: undefined, fileDuration, rotation, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMovData, preserveChapters, movFastStart: movFastStart && !segmentNeedsSmartCut, customTagsByFile, paramsByStreamId, videoTimebase, clipVolume, forceAudioEncode: encodeAllAudio, signal: clipSignal, onProgress,
       });
 
       // We don't need to concat, just return the single cut file (we may need smart cut in other segments though)
@@ -1432,7 +1434,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         // need to re-read streams because indexes may have changed. Using main file as source of streams and metadata
         const { streams: streamsAfterCut } = await readFileFfprobeMeta(losslessPartOutPath);
 
-        await concatFiles({ paths: smartCutSegmentsToConcat, outDir: outputDir, outPath: finalOutPath, metadataFromPath: losslessPartOutPath, outFormat, includeAllStreams: true, streams: streamsAfterCut, ffmpegExperimental, preserveMovData, movFastStart, chapters, preserveMetadataOnMerge, videoTimebase, onProgress: onConcatProgress, signal });
+        await concatFiles({ paths: smartCutSegmentsToConcat, outDir: outputDir, outPath: finalOutPath, metadataFromPath: losslessPartOutPath, outFormat, includeAllStreams: true, streams: streamsAfterCut, ffmpegExperimental, preserveMovData, movFastStart, chapters, preserveMetadataOnMerge, videoTimebase, onProgress: onConcatProgress, signal: clipSignal });
         // concatFiles copied the timestamps of the lossless part (which starts at the next keyframe, not at the segment start)
         await transferSegmentTimestamps();
         onSingleProgress(i, 1);
@@ -1445,23 +1447,25 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     try {
       // Plain lossless cuts are mostly FFmpeg starting up and seeking, so two at a time finish sooner; encoding (smart
       // cut, lossy) keeps one, as it's already busy on every core.
-      // When a cut fails, no new one starts, and the one still running is let finish before the error is reported:
-      // nothing may still be writing (or need the chapters file) once the user can export again.
-      let failed = false;
-      const outcomes = await pMap(segments, async (segment, i): Promise<{ result?: Awaited<ReturnType<typeof cutSegment>>, error?: unknown } | undefined> => {
-        if (failed) return undefined;
+      // When a cut fails, no new one starts and the one still running is stopped; the error is reported once it has
+      // ended: nothing may still be writing (or need the chapters file) once the user can export again.
+      const stopOthers = new AbortController();
+      const clipSignal = signal != null ? AbortSignal.any([signal, stopOthers.signal]) : stopOthers.signal;
+      let failure: { error: unknown } | undefined;
+      const results = await pMap(segments, async (segment, i) => {
+        if (failure != null) return undefined;
         try {
-          const result = await cutSegment(segment, i);
+          const result = await cutSegment(segment, i, clipSignal);
           if (result.created) onClipWritten?.(result.path);
-          return { result };
+          return result;
         } catch (error) {
-          failed = true;
-          return { error };
+          failure ??= { error };
+          stopOthers.abort();
+          return undefined;
         }
       }, { concurrency: isEncoding ? 1 : 2 });
-      const failure = outcomes.find((outcome) => outcome != null && 'error' in outcome);
       if (failure != null) throw failure.error;
-      return outcomes.map((outcome) => outcome!.result!);
+      return results.map((result) => result!);
     } finally {
       if (chaptersPath) await tryDeleteFiles([chaptersPath]);
     }
@@ -1728,8 +1732,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     return undefined;
   }
 
-  const extractNonAttachmentStreams = useCallback(async ({ customOutDir, streams }: {
-    customOutDir?: string | undefined, streams: FFprobeStream[],
+  const extractNonAttachmentStreams = useCallback(async ({ customOutDir, streams, signal }: {
+    customOutDir?: string | undefined, streams: FFprobeStream[], signal: AbortSignal | undefined,
   }) => {
     invariant(filePath != null);
     if (streams.length === 0) return [];
@@ -1772,14 +1776,14 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     ];
 
     appendFfmpegCommandLog(ffmpegArgs);
-    const { stdout } = await runFfmpeg(ffmpegArgs);
+    const { stdout } = await runFfmpeg(ffmpegArgs, { ...(signal != null && { cancelSignal: signal }) });
     console.log(decodeText(stdout));
 
     return outPaths;
   }, [appendFfmpegCommandLog, assertOutPathIsNotSource, enableOverwriteOutput, filePath]);
 
-  const extractAttachmentStreams = useCallback(async ({ customOutDir, streams }: {
-    customOutDir?: string | undefined, streams: FFprobeStream[],
+  const extractAttachmentStreams = useCallback(async ({ customOutDir, streams, signal }: {
+    customOutDir?: string | undefined, streams: FFprobeStream[], signal: AbortSignal | undefined,
   }) => {
     invariant(filePath != null);
     if (streams.length === 0) return [];
@@ -1814,7 +1818,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
     try {
       appendFfmpegCommandLog(ffmpegArgs);
-      const { stdout } = await runFfmpeg(ffmpegArgs);
+      const { stdout } = await runFfmpeg(ffmpegArgs, { ...(signal != null && { cancelSignal: signal }) });
       console.log(decodeText(stdout));
     } catch (err) {
       // Unfortunately ffmpeg will exit with code 1 even though it's a success
@@ -1827,8 +1831,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
   }, [appendFfmpegCommandLog, assertOutPathIsNotSource, enableOverwriteOutput, filePath]);
 
   // https://stackoverflow.com/questions/32922226/extract-every-audio-and-subtitles-from-a-video-with-ffmpeg
-  const extractStreams = useCallback(async ({ customOutDir, streams }: {
-    customOutDir: string | undefined, streams: FFprobeStream[],
+  const extractStreams = useCallback(async ({ customOutDir, streams, signal }: {
+    customOutDir: string | undefined, streams: FFprobeStream[], signal?: AbortSignal | undefined,
   }) => {
     invariant(filePath != null);
     await assertFileExists(filePath);
@@ -1840,8 +1844,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
     // Attachment streams are handled differently from normal streams
     return [
-      ...(await extractNonAttachmentStreams({ customOutDir, streams: nonAttachmentStreams })),
-      ...(await extractAttachmentStreams({ customOutDir, streams: attachmentStreams })),
+      ...(await extractNonAttachmentStreams({ customOutDir, streams: nonAttachmentStreams, signal })),
+      ...(await extractAttachmentStreams({ customOutDir, streams: attachmentStreams, signal })),
     ];
   }, [extractAttachmentStreams, extractNonAttachmentStreams, filePath]);
 

@@ -40,6 +40,7 @@ import { UserFacingError } from '../errors';
 import { assertOutPathsNotSource } from './util/sourceProtection';
 import { getOverlayFontSize, getRotatedVideoDimensions, renderTextOverlayPng } from './textOverlays';
 import createAsyncCache from './util/asyncCache';
+import { waitUntilAborted } from './util/ffmpegCancel';
 import { SideBySideEncodeFailedError } from './clipsSideBySide';
 import { getEncoderSizeRules, getSourceFormatKey, canDropFramesEarly, getFrameDropFilter, getGpuEncoderInfo, getGpuFramesDownloadFormat, getGpuFramesFilter, getHardwareDecodeArgs, gpuEncoderLabels, gpuEncoders, isGpuEncoderAvailable, runWithGpuFallbacksCore, shouldKeepFramesOnGpu, shouldUseHardwareDecode, withoutGpuEncoders } from './gpuEncoders';
 import type { GpuEncoderName } from './gpuEncoders';
@@ -835,13 +836,15 @@ async function runSinglePassEncode({
   duration,
   onProgress,
   progressMetadata,
+  signal,
 }: {
   ffmpegArgs: string[],
   duration: number,
   onProgress: (progress: number, metadata?: SizeLimitedProgressMetadata) => void,
   progressMetadata: SizeLimitedProgressMetadata,
+  signal: AbortSignal | undefined,
 }) {
-  const result = await runFfmpegWithProgress({ ffmpegArgs, duration, onProgress: (progress) => onProgress(progress, progressMetadata) });
+  const result = await runFfmpegWithProgress({ ffmpegArgs, duration, onProgress: (progress) => onProgress(progress, progressMetadata), signal });
   logStdoutStderr(result);
 }
 
@@ -870,21 +873,21 @@ async function runTwoPassEncode({
   onProgress: (progress: number, metadata?: SizeLimitedProgressMetadata) => void,
   pass1ProgressMetadata: SizeLimitedProgressMetadata,
   pass2ProgressMetadata: SizeLimitedProgressMetadata,
-  signal?: AbortSignal | undefined,
+  signal: AbortSignal | undefined,
 }) {
   const pass1Result = await runFfmpegWithProgress({
     ffmpegArgs: pass1Args,
     duration,
     onProgress: (progress) => onProgress(progress * firstPassShare, pass1ProgressMetadata),
+    signal,
   });
   logStdoutStderr(pass1Result);
 
-  // A Cancel that came as the first pass ended.
-  signal?.throwIfAborted();
   const pass2Result = await runFfmpegWithProgress({
     ffmpegArgs: pass2Args,
     duration,
     onProgress: (progress) => onProgress(firstPassShare + (progress * (1 - firstPassShare)), pass2ProgressMetadata),
+    signal,
   });
   logStdoutStderr(pass2Result);
 }
@@ -908,8 +911,8 @@ async function executeAttempts({
   strategy: SizeLimitedResolvedStrategy,
   buildAttempt: (attempt: SizeLimitedRetryStep, tempPath?: string) => Promise<AttemptFiles>,
   onProgress: (progress: number, metadata?: SizeLimitedProgressMetadata) => void,
-  /** Cancel: FFmpeg is stopped while it runs; this catches a Cancel between its runs. */
-  signal?: AbortSignal | undefined,
+  /** Stops the FFmpeg running then; none starts after it. */
+  signal: AbortSignal | undefined,
 }) {
   return runSizeLimitedAttempts({
     plan,
@@ -944,6 +947,7 @@ async function executeAttempts({
         });
       } else {
         await runSinglePassEncode({
+          signal,
           ffmpegArgs: attemptFiles.ffmpegArgs,
           duration: plan.duration,
           onProgress,
@@ -982,7 +986,7 @@ async function executeWithRetries(args: Parameters<typeof executeAttempts>[0] & 
  * Lossless when it fits: copies [start, end) as it is, from the keyframe before start, when its bytes already fit the
  * target. Undefined, with nothing left behind, when they don't (the export then encodes as usual).
  */
-async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, videoStream, audioStream, targetBytes, strategy, appendFfmpegCommandLog, onProgress }: {
+async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, videoStream, audioStream, targetBytes, strategy, appendFfmpegCommandLog, onProgress, signal }: {
   filePath: string,
   sourceDuration: number | undefined,
   start: number,
@@ -993,6 +997,7 @@ async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, vi
   strategy: SizeLimitedResolvedStrategy,
   appendFfmpegCommandLog: (args: string[]) => void,
   onProgress: (progress: number) => void,
+  signal: AbortSignal | undefined,
 }): Promise<SizeLimitedExecutionResult | undefined> {
   // Far too big at the recording's average rate: not worth reading its packets.
   if (sourceDuration != null && sourceDuration > 0) {
@@ -1017,7 +1022,7 @@ async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, vi
   const ffmpegArgs = getLosslessCopyArgs({ filePath, start, end, videoStream, audioStream, outPath: copyPath });
   appendFfmpegCommandLog(ffmpegArgs);
   try {
-    const result = await runFfmpegWithProgress({ ffmpegArgs, duration: end - estimate.copyStart, onProgress });
+    const result = await runFfmpegWithProgress({ ffmpegArgs, duration: end - estimate.copyStart, onProgress, signal });
     logStdoutStderr(result);
     const size = await readFileSize(copyPath);
     // The file itself decides: the estimate leaves room for MP4's index, and FFmpeg may have started on an earlier
@@ -1068,6 +1073,7 @@ async function resolveSizeLimitedPlan({
   duration,
   hasAudio,
   getOutputPixelRate,
+  signal,
 }: {
   /** "Use the GPU": off keeps the presets on the CPU (advanced mode's own encoder choice still wins). */
   gpuAcceleration: boolean,
@@ -1087,8 +1093,9 @@ async function resolveSizeLimitedPlan({
   hasAudio: boolean,
   /** The pixels the encode makes each second at a video bitrate (the size may follow it), when known. */
   getOutputPixelRate: (plannedVideoBitrate: number) => number | undefined,
+  signal: AbortSignal | undefined,
 }) {
-  const found = await getSizeLimitedEncoderCapabilities();
+  const found = await waitUntilAborted(getSizeLimitedEncoderCapabilities(), signal);
   const capabilities = !gpuAcceleration && controlMode === 'simple' ? withoutGpuEncoders(found) : found;
   const strategy = resolveSizeLimitedStrategy({
     controlMode,
@@ -1233,6 +1240,7 @@ export async function exportSizeLimitedSegment({
   const segmentRate = getSegmentPlaybackRate(segment, outputPlaybackRate);
   const plannedDuration = getSegmentOutputDuration(segment, outputPlaybackRate);
   const resolvePlan = () => resolveSizeLimitedPlan({
+    signal,
     gpuAcceleration,
     controlMode,
     preset,
@@ -1301,6 +1309,7 @@ export async function exportSizeLimitedSegment({
     strategy,
     appendFfmpegCommandLog,
     onProgress: (progress) => onProgress(progress),
+    signal,
   }) : undefined;
 
   const preparedOverlayAssets = copied == null
@@ -1605,6 +1614,7 @@ export async function exportSizeLimitedMerge({
   const addedFiles = mixing ? addedAudioFiles : [];
   const plannedDuration = segments.reduce((sum, segment) => sum + getSegmentOutputDuration(segment, outputPlaybackRate), 0);
   const resolvePlan = () => resolveSizeLimitedPlan({
+    signal,
     gpuAcceleration,
     controlMode,
     preset,
