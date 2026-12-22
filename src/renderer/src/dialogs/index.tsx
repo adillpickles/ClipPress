@@ -457,38 +457,14 @@ const HelpSuggestion = () => <li><Trans>See <b>Help</b></Trans> menu</li>;
 const ErrorReportSuggestion = () => <li><Trans>If nothing helps, you can send an <b>Error report</b></Trans></li>;
 
 /** The simple editor's: one plain line (the checklist names controls it doesn't have). */
-async function showSimpleExportFailedDialog({ title }: { title: string }) {
+async function showSimpleConcatFailedDialog({ title }: { title: string }) {
   const { value } = await getSwal().ReactSwal.fire({ title, html: <div>{i18n.t('Something went wrong while exporting. Try again, or send a report so it can be fixed.')}</div>, showConfirmButton: true, showCancelButton: true, cancelButtonText: i18n.t('OK'), confirmButtonText: i18n.t('Report'), reverseButtons: true, focusCancel: true });
   return value;
 }
 
 // todo Dialog component
-export async function showExportFailedDialog({ fileFormat, safeOutputFileName, simpleMode = false }: { fileFormat: string | undefined, safeOutputFileName: boolean, simpleMode?: boolean }) {
-  if (simpleMode) return showSimpleExportFailedDialog({ title: i18n.t('Could not export this clip') });
-  const html = (
-    <div style={{ textAlign: 'left' }}>
-      <Trans>Try one of the following before exporting again:</Trans>
-      <ol>
-        {!safeOutputFileName && <li><Trans>Output file names are not sanitized. Try to enable sanitazion or check your segment labels for invalid characters.</Trans></li>}
-        <MovSuggestion fileFormat={fileFormat} />
-        <OutputFormatSuggestion />
-        <li><Trans>Disable unnecessary <b>Tracks</b></Trans></li>
-        <li><Trans>Try both <b>Normal cut</b> and <b>Keyframe cut</b></Trans></li>
-        <WorkingDirectorySuggestion />
-        <DifferentFileSuggestion />
-        <HelpSuggestion />
-        <ErrorReportSuggestion />
-      </ol>
-    </div>
-  );
-
-  const { value } = await getSwal().ReactSwal.fire({ title: i18n.t('Unable to export this file'), html, showConfirmButton: true, showCancelButton: true, cancelButtonText: i18n.t('OK'), confirmButtonText: i18n.t('Report'), reverseButtons: true, focusCancel: true });
-  return value;
-}
-
-// todo Dialog component
 export async function showConcatFailedDialog({ fileFormat, simpleMode = false }: { fileFormat: string | undefined, simpleMode?: boolean }) {
-  if (simpleMode) return showSimpleExportFailedDialog({ title: i18n.t('Could not join these clips') });
+  if (simpleMode) return showSimpleConcatFailedDialog({ title: i18n.t('Could not join these clips') });
   const html = (
     <div style={{ textAlign: 'left' }}>
       <Trans>Try each of the following before merging again:</Trans>

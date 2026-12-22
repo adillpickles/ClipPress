@@ -201,7 +201,6 @@ import {
   askForImportChapters,
   askForFileOpenChoice,
   showDiskFull,
-  showExportFailedDialog,
   showConcatFailedDialog,
   openYouTubeChaptersDialog,
   showRefuseToOverwrite,
@@ -359,7 +358,7 @@ import { DirectoryAccessDeclinedError, EmptyExportError, UnsupportedFileError, U
 import SwalContainer from './components/SwalContainer';
 import ErrorDialog from './components/ErrorDialog';
 import useErrorHandling from './hooks/useErrorHandling';
-import GenericDialog, { useDialog } from './components/GenericDialog';
+import GenericDialog, { closeFadeMs, useDialog } from './components/GenericDialog';
 import useHtml5ify from './hooks/useHtml5ify';
 import WhatsNew from './components/WhatsNew';
 import UpdateNotice from './components/UpdateNotice';
@@ -2547,6 +2546,8 @@ function App() {
   const thumbnailStore = useThumbnailStore();
   const shelf = useShelf({ folder: shelfFolder, order: shelfOrder, exports: shelfExports, caseInsensitive: isWindows || isMac, currentPath: filePath ?? shelfAnchorPath, prefetch: shelfPrefetch, unopenable: unopenableShelfKeys, thumbnailStore });
   const { refresh: refreshShelf, nextClip } = shelf;
+  // In advanced mode a loaded batch list has its own next file, which the shortcut opens.
+  const offeredNextClip = simpleMode || batchFiles.length === 0 ? nextClip : undefined;
   // The start screen's newest clips from the clips folder, and the recorder folder to offer while none is linked.
   const onStartScreen = filePath == null && simpleMode;
   const clipsFolderClips = useClipsFolder({ folder: clipsFolder, exports: shelfExports, caseInsensitive: isWindows || isMac, active: onStartScreen });
@@ -3166,18 +3167,6 @@ function App() {
     [commonSettings],
   );
 
-  const handleExportFailed = useCallback(
-    async (err: unknown) => {
-      const sendErrorReport = await showExportFailedDialog({
-        fileFormat,
-        safeOutputFileName,
-        simpleMode,
-      });
-      if (sendErrorReport) openSendReportDialogWithState(err);
-    },
-    [fileFormat, safeOutputFileName, simpleMode, openSendReportDialogWithState],
-  );
-
   const handleConcatFailed = useCallback(
     async (err: unknown, reportState: object) => {
       const sendErrorReport = await showConcatFailedDialog({ fileFormat, simpleMode });
@@ -3679,7 +3668,7 @@ function App() {
         return false;
       })
       : undefined;
-    const next = simpleMode && exportedPaths.length > 0 ? nextClip : undefined;
+    const next = exportedPaths.length > 0 ? offeredNextClip : undefined;
     const result = hideAllNotifications ? undefined : showResult({ autoCopied, nextClipName: next?.name, mergedPath, originalPath: filePath });
     if (result == null || next == null) {
       if (closeAfter) closeCurrentFileAfterExport();
@@ -3689,7 +3678,7 @@ function App() {
       if (choice === 'next') openShelfClipRef.current?.(next.path);
       else if (closeAfter) closeCurrentFileAfterExport();
     });
-  }, [closeCurrentFileAfterExport, copyAfterExport, filePath, hideAllNotifications, nextClip, simpleMode]);
+  }, [closeCurrentFileAfterExport, copyAfterExport, filePath, hideAllNotifications, offeredNextClip]);
 
   /**
    * An export that came out empty (an MP4 header with no picture or sound: a few hundred bytes) is never shown as
@@ -3708,10 +3697,11 @@ function App() {
   }, [tryDeleteFiles]);
 
   /**
-   * The simple editor's "Export failed" card, for any export that didn't work: the clip, one plain line why, the full
-   * message behind Details. Try again runs the same export; Report copies the message and opens the bug report page.
+   * The "Export failed" card, for any export that didn't work: the clip, one plain line why, the full message behind
+   * Details. Try again runs the same export; Report copies the message and opens the bug report page (advanced mode's has
+   * LosslessCut's report, with the settings and tracks in it).
    */
-  const showSimpleExportFailed = useCallback((err: unknown, retry: () => void) => {
+  const showExportFailed = useCallback((err: unknown, retry: () => void) => {
     const first = segmentsToExport[0];
     const name = segmentsToExport.length === 1 && first != null
       ? (first.name || (filePath != null ? parsePath(filePath).name : ''))
@@ -3725,11 +3715,15 @@ function App() {
       if (err instanceof UserFacingError) return err.message;
       if (isExecaError(err)) {
         if (isOutOfSpaceError(err)) return t('The drive is full.');
-        if (isMuxNotSupported(err)) return t('This file type can\'t hold these tracks.');
+        if (isMuxNotSupported(err)) return simpleMode ? t('This file type can\'t hold these tracks.') : t('This format can\'t hold these tracks. Try another format, or fewer tracks.');
         // Ended by Windows rather than by FFmpeg itself (a crash, the card's driver).
-        if (err.signal != null || (err.exitCode != null && err.exitCode > 255)) return t('The encoder stopped unexpectedly.');
+        if (simpleMode && (err.signal != null || (err.exitCode != null && err.exitCode > 255))) return t('The encoder stopped unexpectedly.');
       }
-      return t('Something went wrong while exporting.');
+      if (simpleMode || !isExecaError(err)) return t('Something went wrong while exporting.');
+      // Advanced mode has the controls that often help.
+      return safeOutputFileName
+        ? t('Something went wrong while exporting. Another format, fewer tracks or the other cut mode may work.')
+        : t('Something went wrong while exporting. Another format, fewer tracks, the other cut mode or safe file names may work.');
     })();
     // What went wrong first (FFmpeg's last lines), then the command that ran.
     const details = [
@@ -3740,13 +3734,15 @@ function App() {
     ].join('\n').trim();
     openExportFailedDialog({ name, picture, reason, details }).then((choice) => {
       if (choice === 'retry') retry();
-      if (choice === 'report') {
+      // Once the card is gone: closing, it takes the focus back, and Escape wouldn't reach the report.
+      if (choice === 'report' && !simpleMode) setTimeout(() => openSendReportDialogWithState(err), closeFadeMs);
+      else if (choice === 'report') {
         mainApi.writeClipboardText(details).catch((copyErr: unknown) => console.error('Could not copy to the clipboard', copyErr));
         electron.shell.openExternal(publicBugReportUrl).catch((openErr: unknown) => console.error('Could not open the bug report page', openErr));
         showNotification({ icon: 'info', text: t('The details are copied: paste them into the report.') });
       }
     }, (dialogErr: unknown) => console.error('Could not show the failed export', dialogErr));
-  }, [filePath, filmstrip.frames, openExportFailedDialog, outputPlaybackRate, segmentsToExport, showNotification, t]);
+  }, [filePath, filmstrip.frames, openExportFailedDialog, openSendReportDialogWithState, outputPlaybackRate, safeOutputFileName, segmentsToExport, showNotification, simpleMode, t]);
 
   /**
    * Settings > Export > After exporting > "Move the original to the Recycle Bin". Only after every planned file was
@@ -5399,35 +5395,9 @@ function App() {
         console.error('stderr:', getStdioString(err.stderr));
       }
 
-      // The simple editor: one card for every failure, the "Exported" card's twin (opened, not waited for, so the
-      // progress card goes as it opens).
-      if (simpleMode) {
-        showSimpleExportFailed(err, () => { onExportConfirmRef.current?.(quickExport); });
-        return;
-      }
-
-      if (isExecaError(err)) {
-        if (isOutOfSpaceError(err)) {
-          showDiskFull();
-          return;
-        }
-        if (isMuxNotSupported(err)) {
-          showMuxNotSupported();
-          return;
-        }
-      }
-
-      if (err instanceof OutputNotWritableError) {
-        showOutputNotWritable();
-        return;
-      }
-
-      if (err instanceof UserFacingError) {
-        errorToast(err.message);
-        return;
-      }
-
-      handleExportFailed(err);
+      // One card for every failure, the "Exported" card's twin (opened, not waited for, so the progress card goes as it
+      // opens).
+      showExportFailed(err, () => { onExportConfirmRef.current?.(quickExport); });
     } finally {
       setWorking(undefined);
       setProgress(undefined);
@@ -5444,7 +5414,7 @@ function App() {
     mainCopiedStreams,
     soundOnlyExport,
     keepNonEmptyExports,
-    showSimpleExportFailed,
+    showExportFailed,
     cutFileTemplate,
     finishExport,
     getMixedAudioTracks,
@@ -5492,7 +5462,6 @@ function App() {
     generateSizeLimitedCustomCutFileNames,
     generateSizeLimitedCustomCutMergedFileNames,
     getSizeLimitedSeparateSuffixLabelForSegment,
-    handleExportFailed,
     hasAdditionalVideoStreamsForTextExport,
     hasOverlayClips,
     hasSegmentSpeedChanges,
@@ -7455,7 +7424,7 @@ function App() {
       batchNextFile: () => batchFileJump(1, false),
       batchOpenPreviousFile: () => batchFileJump(-1, true),
       // With no batch list (simple mode never shows one), the shelf's next clip, as the top bar's Next clip.
-      batchOpenNextFile: () => (batchFiles.length === 0 && simpleMode ? openNextClip() : batchFileJump(1, true)),
+      batchOpenNextFile: () => (batchFiles.length === 0 ? openNextClip() : batchFileJump(1, true)),
       batchOpenSelectedFile,
       closeBatch,
       removeCurrentSegment: () => removeSegment(currentSegIndexSafe, true),
@@ -8457,7 +8426,7 @@ function App() {
                   onOpenFiles={openFilesDialog}
                   onShelfShown={refreshShelf}
                   shelf={shelfProps}
-                  nextClipName={simpleMode ? nextClip?.name : undefined}
+                  nextClipName={offeredNextClip?.name}
                   onOpenNextClip={openNextClip}
                   nextClipKeys={keyBindingByAction['batchOpenNextFile']?.keys}
                   exportKeys={keyBindingByAction['export']?.keys}
