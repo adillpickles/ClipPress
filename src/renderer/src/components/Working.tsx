@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotionConfig } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import useInterval from 'react-use/lib/useInterval';
 
@@ -21,6 +21,7 @@ const quietCancelAfterMs = 4000;
  */
 function QuietWorking({ text, onAbortClick }: { text: string, onAbortClick: () => void }) {
   const { t } = useTranslation();
+  const isPresent = useIsPresent();
   const [stage, setStage] = useState<'hidden' | 'shown' | 'cancellable'>('hidden');
   useEffect(() => {
     const show = setTimeout(() => setStage('shown'), quietShowAfterMs);
@@ -32,14 +33,22 @@ function QuietWorking({ text, onAbortClick }: { text: string, onAbortClick: () =
   }, []);
 
   return (
-    <div className={styles['quietWrapper']}>
+    // The layer fades, never the card on its own: a card that came up just as the work ended would wait for a goodbye
+    // that never starts, and stay over the app.
+    <motion.div
+      className={styles['quietWrapper']}
+      style={{ pointerEvents: isPresent ? 'auto' : 'none' }}
+      initial={false}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+    >
       {stage !== 'hidden' && (
         <motion.div
           className={styles['quietCard']}
           role="status"
           initial={{ opacity: 0, y: -6 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
           transition={{ duration: 0.16 }}
         >
           <div className={styles['quietRow']}>
@@ -51,7 +60,7 @@ function QuietWorking({ text, onAbortClick }: { text: string, onAbortClick: () =
           <div className={styles['indeterminate']} aria-hidden />
         </motion.div>
       )}
-    </div>
+    </motion.div>
   );
 }
 
