@@ -3,7 +3,7 @@ process.traceProcessWarnings = true;
 
 /* eslint-disable import/first */
 // eslint-disable-next-line import/no-extraneous-dependencies
-import electron, { BrowserWindow, type BrowserWindowConstructorOptions, nativeTheme, shell, app, ipcMain, Notification, type NotificationConstructorOptions, clipboard } from 'electron';
+import electron, { BrowserWindow, type BrowserWindowConstructorOptions, nativeTheme, shell, app, ipcMain, protocol, Notification, type NotificationConstructorOptions, clipboard } from 'electron';
 import i18n from 'i18next';
 import debounce from 'lodash.debounce/index.js';
 import yargsParser from 'yargs-parser';
@@ -44,6 +44,7 @@ import type UpdateController from './updateController.js';
 import type { UpdateStatus } from '../common/updates.js';
 import getEffectiveSimpleMode from '../common/interfaceMode.js';
 import CloseGuard from './closeGuard.js';
+import codeCacheMode from './codeCache.js';
 import type { CloseDecision } from './closeGuard.js';
 
 
@@ -61,6 +62,13 @@ app.commandLine.appendSwitch('disable-features', [app.commandLine.getSwitchValue
 // open list of a dropdown, which can't be styled). Chromium 146 folded FluentOverlayScrollbar into OverlayScrollbar,
 // which also follows Windows' "Always show scrollbars". Merged with what's there, as appendSwitch replaces it.
 if (isWindows) app.commandLine.appendSwitch('enable-features', [app.commandLine.getSwitchValue('enable-features'), 'OverlayScrollbar'].filter(Boolean).join(','));
+
+// Without this, Chromium compiles the page's whole script again at every start: it keeps compiled code only for schemes
+// registered for it, which also have to be `standard`. That lets every page's process open file: addresses, which
+// ClipPress's own page can do anyway and no other page exists to do (no frames, web views or second windows; navigation
+// is refused below). Nothing more is asked for: not `secure`, `supportFetchAPI` or service workers. Only possible
+// before Electron is ready.
+if (codeCacheMode !== 'none' && !app.isReady()) protocol.registerSchemesAsPrivileged([{ scheme: 'file', privileges: { standard: true, codeCache: true } }]);
 
 remote.initialize();
 
@@ -275,6 +283,8 @@ function createWindow() {
       // https://github.com/electron/electron/issues/5107
       webSecurity: !isDev,
       preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)),
+      // Kept from the first start on, not only once a script has been used often.
+      ...(codeCacheMode !== 'none' && { v8CacheOptions: codeCacheMode }),
     },
     backgroundColor: getWindowBackground(darkMode),
     minWidth: 960,
