@@ -199,7 +199,6 @@ import type { CleanupChoicesType } from './dialogs';
 import {
   askForOutDir,
   askForImportChapters,
-  askForFileOpenAction,
   askForFileOpenChoice,
   showDiskFull,
   showExportFailedDialog,
@@ -304,6 +303,7 @@ import type { ProjectSounds } from './llcProject';
 import type { ProjectSession } from './projectAutoSave';
 import saveBeforeClose from './saveBeforeClose';
 import { setCloseRequestHandlers } from './closeRequests';
+import { getFileOpenExtras, getFilesOpenExtras } from './fileOpenChoices';
 import useSubtitles from './hooks/useSubtitles';
 import useStreamsMeta from './hooks/useStreamsMeta';
 import { bottomStyle, videoStyle } from './styles';
@@ -6798,19 +6798,18 @@ function App() {
   ]);
 
   const addStreamSourceFile = useCallback(
-    /** `only`: just the new file's audio (a separate mic or commentary recording) or video tracks kept; else all. */
-    async (path: string, only?: 'audio' | 'video') => {
+    async (path: string) => {
       const added = allFilesMeta[path];
       if (added != null && path === filePath) return undefined;
       if (added != null) {
-        // Added before (say, its audio): the tracks asked for now are kept too.
-        setCopyStreamIdsForPath(path, (old) => ({ ...old, ...fromPairs(added.streams.flatMap(({ index, codec_type: type }) => (only == null || type === only ? [[index, true]] : []))) }));
+        // Added before: all its tracks are kept again.
+        setCopyStreamIdsForPath(path, (old) => ({ ...old, ...fromPairs(added.streams.map(({ index }) => [index, true])) }));
         return undefined;
       }
       const fileMeta = await readFileFfprobeMeta(path);
       // console.log('streams', fileMeta.streams);
       setExternalFilesMeta((old) => ({ ...old, [path]: fileMeta }));
-      setCopyStreamIdsForPath(path, () => fromPairs(fileMeta.streams.map(({ index, codec_type: type }) => [index, only == null || type === only])));
+      setCopyStreamIdsForPath(path, () => fromPairs(fileMeta.streams.map(({ index }) => [index, true])));
       return fileMeta;
     },
     [allFilesMeta, filePath, setCopyStreamIdsForPath],
@@ -7104,79 +7103,43 @@ function App() {
           const filePathLowerCase = firstNewFilePath.toLowerCase();
           const isLlcProject = filePathLowerCase.endsWith('.llc');
 
-          // Need to ask the user what to do if more than one option
-          const inputOptions: {
-            open?: string;
-            project?: string;
-            tracks?: string;
-            subtitles?: string;
-            addToBatch?: string;
-            mergeWithCurrentFile?: string;
-          } = {};
-
-          if (newFilePaths.length === 1) {
-            inputOptions.open = isFileOpened
-              ? i18n.t('Open the file instead of the current one')
-              : i18n.t('Open the file');
-          }
-
-          if (isFileOpened && newFilePaths.length === 1) {
-            if (isLlcProject) {
-              inputOptions.project = i18n.t(
-                'Load segments from the new file, but keep the current media',
-              );
-            } else if (filePathLowerCase.endsWith('.srt')) {
-              inputOptions.subtitles = i18n.t(
-                'Convert subtitiles into segments',
-              );
-            }
-            inputOptions.tracks = i18n.t(
-              'Include all tracks from the new file',
-            );
-          }
-
-          if (isFileOpened) {
-            inputOptions.mergeWithCurrentFile = i18n.t(
-              'Merge/concatenate with current file',
-            );
-          }
-          if (batchFiles.length > 0 || newFilePaths.length > 1) inputOptions.addToBatch = i18n.t('Add the file to the batch list');
-
-          const inputOptionsKeys = Object.keys(inputOptions);
+          // A project's or subtitles' segments can go onto the open recording.
+          const kind = isLlcProject ? 'project' : (filePathLowerCase.endsWith('.srt') ? 'subtitles' : 'media');
+          const hasBatch = batchFiles.length > 0;
 
           let openFileResponse: string | undefined;
-          if (inputOptionsKeys.length === 1) [openFileResponse] = inputOptionsKeys;
-          // Without asking, several files go to the batch list, as they do when no file is open (LosslessCut #2894)
-          if (!enableAskForFileOpenAction && newFilePaths.length > 1) openFileResponse = 'addToBatch';
-          if (enableAskForFileOpenAction && inputOptionsKeys.length > 1 && simpleMode && inputOptions.open != null) {
-            // One page: open it, or add its sound, picture or both to this recording. Joining is in the menu (Join
-            // files…); a project's or subtitles' own choices, and the batch list, stay in advanced mode.
-            const isMedia = inputOptions.project == null && inputOptions.subtitles == null;
-            // Only what the file has: a sound file offers its sound, a silent video its picture; one that can't be read
-            // offers neither (opening it says why).
-            const droppedStreams = inputOptions.tracks != null && isMedia ? (await readFileFfprobeMeta(firstNewFilePath).catch(() => undefined))?.streams ?? [] : [];
-            const hasPicture = getRealVideoStreams(droppedStreams).length > 0;
-            const hasSound = droppedStreams.some((stream) => stream.codec_type === 'audio');
+          if (newFilePaths.length > 1) {
+            if (!enableAskForFileOpenAction || !isFileOpened) {
+              // Without asking, several files go to the batch list, as they do when no file is open (LosslessCut #2894)
+              openFileResponse = 'addToBatch';
+            } else {
+              // Several files onto an open recording: the same question as for one. Open opens the first; the others wait
+              // in the file list, as when several are opened with nothing open.
+              const choice = await askForFileOpenChoice({
+                fileName: i18n.t('{{name}} and {{count}} more', { name: basename(firstNewFilePath), count: newFilePaths.length - 1 }),
+                openLabel: i18n.t('Open the first'),
+                extras: getFilesOpenExtras({ simpleMode }, i18n.t),
+              });
+              openFileResponse = choice === 'open' ? 'openFirstOfSeveral' : choice;
+            }
+          } else if (enableAskForFileOpenAction && (isFileOpened || hasBatch)) {
+            // One page: open it, or add its sound or picture to this recording; advanced mode's other choices are under
+            // More options. Only what the file has: one that can't be read offers neither (opening it says why).
+            const droppedStreams = isFileOpened && kind === 'media' ? (await readFileFfprobeMeta(firstNewFilePath).catch(() => undefined))?.streams ?? [] : [];
             openFileResponse = await askForFileOpenChoice({
               fileName: basename(firstNewFilePath),
               openLabel: i18n.t('Open it'),
-              extras: [
-                // A video goes after this recording, as one more clip; a sound (a video's too) under it, on its own lane.
-                ...(hasPicture ? [{ key: 'addAfter', label: i18n.t('Add it after'), add: 'after' as const }] : []),
-                ...(hasSound ? [{ key: 'tracksAudio', label: i18n.t('Add its sound'), add: 'audio' as const }] : []),
-              ],
+              extras: getFileOpenExtras({
+                kind,
+                hasPicture: getRealVideoStreams(droppedStreams).length > 0,
+                hasSound: droppedStreams.some((stream) => stream.codec_type === 'audio'),
+                simpleMode,
+                isFileOpened,
+                invertCutSegments,
+                hasBatch,
+              }, i18n.t),
             });
-          } else if (enableAskForFileOpenAction && simpleMode && isFileOpened && newFilePaths.length > 1) {
-            // Several files onto an open recording: the same question as for one, not LosslessCut's batch list wording.
-            // Open opens the first; the others wait in the file list, as when several are opened with nothing open.
-            const choice = await askForFileOpenChoice({
-              fileName: i18n.t('{{name}} and {{count}} more', { name: basename(firstNewFilePath), count: newFilePaths.length - 1 }),
-              openLabel: i18n.t('Open the first'),
-              extras: [{ key: 'mergeWithCurrentFile', label: i18n.t('Join them after this recording') }],
-            });
-            openFileResponse = choice === 'open' ? 'openFirstOfSeveral' : choice;
-          } else if (enableAskForFileOpenAction && inputOptionsKeys.length > 1) openFileResponse = await askForFileOpenAction(inputOptions);
-          else if (newFilePaths.length === 1) openFileResponse = 'open';
+          } else openFileResponse = 'open';
 
           if (openFileResponse === 'open') {
             await userOpenSingleFile({ path: firstNewFilePath, isLlcProject });
@@ -7192,20 +7155,16 @@ function App() {
           }
           if (openFileResponse === 'tracks') {
             await addStreamSourceFile(firstNewFilePath);
-            // Advanced mode's "Include all tracks" goes on to choose them; the simple editor's "Add both" has said it all.
-            if (!simpleMode) setStreamsSelectorShown(true);
+            // Goes on to choose them.
+            setStreamsSelectorShown(true);
             return;
           }
-          if (openFileResponse === 'tracksAudio' && simpleMode) {
+          if (openFileResponse === 'tracksAudio') {
             await addSound(firstNewFilePath);
             return;
           }
           if (openFileResponse === 'addAfter') {
             await addVideoAfter(firstNewFilePath);
-            return;
-          }
-          if (openFileResponse === 'tracksAudio' || openFileResponse === 'tracksVideo') {
-            await addStreamSourceFile(firstNewFilePath, openFileResponse === 'tracksAudio' ? 'audio' : 'video');
             return;
           }
           if (openFileResponse === 'addToBatch') {
@@ -7240,6 +7199,7 @@ function App() {
       isFileOpened,
       batchFiles.length,
       enableAskForFileOpenAction,
+      invertCutSegments,
       checkFileOpened,
       closeExportResultDialog,
       loadEdlFile,

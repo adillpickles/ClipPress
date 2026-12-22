@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import i18n from 'i18next';
 import { Trans } from 'react-i18next';
 import invariant from 'tiny-invariant';
-import { FaArrowRight, FaExclamationTriangle, FaInfoCircle, FaQuestionCircle } from 'react-icons/fa';
+import { FaExclamationTriangle, FaInfoCircle, FaQuestionCircle } from 'react-icons/fa';
 import pMap from 'p-map';
 
 import { formatDuration } from '../util/duration';
@@ -11,7 +11,7 @@ import { parseYouTube } from '../edlFormats';
 import { isMasBuild, isWindows, trashFile, unlinkWithRetry } from '../util';
 import type { ParseTimecode } from '../types';
 import type { FindKeyframeMode } from '../ffmpeg';
-import { dangerColor, primaryColor, warningColor } from '../colors';
+import { primaryColor, warningColor } from '../colors';
 import getSwal from '../swal';
 import FileOpenChoice from '../components/FileOpenChoice';
 import type { FileOpenExtra } from '../components/FileOpenChoice';
@@ -127,64 +127,8 @@ export async function askForFfPath(defaultPath?: string | undefined) {
   return (filePaths && filePaths.length === 1) ? filePaths[0] : undefined;
 }
 
-export async function askForFileOpenAction(inputOptions: Record<string, string>) {
-  let value: string | undefined;
-
-  function onClick(key?: string) {
-    value = key;
-    getSwal().Swal.close();
-  }
-
-  const swal = getSwal().ReactSwal.fire({
-    title: i18n.t('Open new file'),
-    html: (
-      <div className="clippress-choice-modal">
-        <div className="clippress-choice-modal-copy">
-          {i18n.t('You opened a new file. What do you want to do?')}
-        </div>
-
-        {Object.entries(inputOptions).map(([key, text]) => (
-          <button
-            type="button"
-            key={key}
-            onClick={() => onClick(key)}
-            className="button-unstyled clippress-choice-action"
-          >
-            <span className="clippress-choice-action-icon">
-              <FaArrowRight />
-            </span>
-            <span className="clippress-choice-action-label">{text}</span>
-          </button>
-        ))}
-
-        <button
-          type="button"
-          onClick={() => onClick()}
-          className="button-unstyled clippress-choice-action clippress-choice-action-cancel"
-        >
-          <span className="clippress-choice-action-icon" style={{ color: dangerColor }}>
-            <FaArrowRight />
-          </span>
-          <span className="clippress-choice-action-label">{i18n.t('Cancel')}</span>
-        </button>
-      </div>
-    ),
-    showCancelButton: false,
-    showConfirmButton: false,
-    showCloseButton: true,
-    customClass: {
-      popup: 'clippress-choice-popup',
-      closeButton: 'clippress-choice-close',
-    },
-  });
-
-  await swal;
-
-  return value;
-}
-
 /**
- * The simple editor's version: open the dropped file, add it to this recording, or cancel. A small question: its
+ * What to do with a file dropped on an open recording: open it, add it to this recording, or cancel. A small question: its
  * title is the file's name, it has a quiet Cancel and no close button; Escape and a click outside close it too.
  */
 export async function askForFileOpenChoice({ fileName, openLabel, extras }: {

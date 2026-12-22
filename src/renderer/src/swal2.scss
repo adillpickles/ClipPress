@@ -180,10 +180,6 @@ $toast-tones: (
   padding: 0 2rem 0 0 !important;
 }
 
-.clippress-choice-close {
-  color: var(--gray-10) !important;
-}
-
 .clippress-choice-popup .swal2-actions {
   justify-content: flex-end !important;
 }
@@ -194,76 +190,11 @@ $toast-tones: (
   overflow-x: hidden !important;
 }
 
-// The simple editor's open choice (FileOpenChoice): its own layout, with room for focus rings and nothing to scroll.
+// The open choice (FileOpenChoice): its own layout, with room for focus rings and nothing to scroll.
 .clippress-open-choice .swal2-html-container {
   overflow: visible !important;
   padding: 4px !important;
   margin: -4px !important;
-}
-
-.clippress-choice-modal {
-  display: flex;
-  flex-direction: column;
-  gap: .7rem;
-  text-align: left;
-  width: 100%;
-  max-width: 100%;
-  box-sizing: border-box;
-  overflow-x: hidden;
-}
-
-.clippress-choice-modal-copy {
-  color: var(--gray-10);
-  font-size: .95rem;
-  line-height: 1.45;
-  margin-bottom: .15rem;
-}
-
-.clippress-choice-action {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: .7rem;
-  padding: .8rem .95rem;
-  border-radius: var(--cp-radius-lg);
-  border: 1px solid var(--cp-line);
-  background: var(--cp-raised);
-  color: var(--cp-text);
-  box-sizing: border-box;
-  cursor: pointer;
-  transition:
-    border-color .14s ease,
-    background-color .14s ease;
-}
-
-.clippress-choice-action:hover {
-  border-color: var(--accent-8);
-  background: var(--cp-accent-soft);
-}
-
-.clippress-choice-action:focus-visible {
-  outline: none;
-  box-shadow: var(--cp-focus-ring);
-}
-
-.clippress-choice-action-cancel:hover {
-  border-color: color-mix(in srgb, var(--red-8) 42%, transparent);
-  background: color-mix(in srgb, var(--red-4) 12%, transparent);
-}
-
-.clippress-choice-action-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.35rem;
-  color: var(--gray-10);
-  flex-shrink: 0;
-}
-
-.clippress-choice-action-label {
-  font-size: .9rem;
-  font-weight: 600;
-  line-height: 1.35;
 }
 
 @keyframes clippress-dialog-show {

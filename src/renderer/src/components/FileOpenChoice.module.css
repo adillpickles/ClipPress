@@ -1,4 +1,4 @@
-/* The simple editor's "open a dropped file" choice (FileOpenChoice.tsx). */
+/* The "open a dropped file" choice (FileOpenChoice.tsx). */
 .choice {
   display: flex;
   flex-direction: column;
