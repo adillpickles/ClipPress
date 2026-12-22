@@ -111,7 +111,7 @@ export function buildSoundMixArgs({ inputPath, outputPath, duration, audioStream
       `adelay=${delayMs}:all=1`,
       ...volumeWindows(getSoundQuietWindows(sound, placement)),
     ];
-    graph.push(`[${input}:a]${filters.join(',')}[s${index}]`);
+    graph.push(`[${input}:${sound.streamIndex ?? 'a'}]${filters.join(',')}[s${index}]`);
     mixLabels.push(`[s${index}]`);
     input += 1;
   });

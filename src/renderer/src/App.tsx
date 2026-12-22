@@ -114,6 +114,7 @@ import {
   isCuttingEnd,
   readFileFfprobeMeta,
   readFileFfprobeMetaCached,
+  canFormatHoldSound,
   getDefaultOutFormat,
   setCustomFfPath as ffmpegSetCustomFfPath,
   isIphoneHevc,
@@ -130,7 +131,8 @@ import {
 import { addDamagedStretch, createRecoveryBudget, getResumeTimes, reloadAt } from './damageRecovery';
 import {
   shouldCopyStreamByDefault,
-  getAudioStreams,
+  getReadableSounds,
+  isSpareSound,
   getRealVideoStreams,
   isAudioDefinitelyNotSupported,
   willPlayerProperlyHandleVideo,
@@ -262,6 +264,7 @@ import type {
   FilesMeta,
   FileStats,
   OverlayClip,
+  LiteFFprobeStream,
   ParamsByStreamId,
   PlaybackMode,
   QuietStretch,
@@ -298,7 +301,9 @@ import type { EditDomainHistory } from './editHistoryOrder';
 import useTimecode from './hooks/useTimecode';
 import useSegmentsAutoSave from './hooks/useSegmentsAutoSave';
 import { encodeLlcProjectFile, getProjectSegmentsToLoad, getProjectSounds, isUntouchedInitialSegment, noProjectSounds, withMediaDuration } from './llcProject';
-import { canAddVideoAfter, getJoinedName } from './addVideoAfter';
+import { getJoinedName, getJoinedStreams } from './addVideoAfter';
+import { getKeptUndecodableSounds, isSoundCopied, withoutSounds } from './undecodableExport';
+import type { UndecodableSound } from './undecodableExport';
 import makeClipsAFewAtATime from './clipsSideBySide';
 import type { ProjectSounds } from './llcProject';
 import type { ProjectSession } from './projectAutoSave';
@@ -1080,8 +1085,9 @@ function App() {
     () => getRealVideoStreams(mainStreams),
     [mainStreams],
   );
+  // The sounds the editor plays, draws and changes: one FFmpeg can't decode is only ever copied by an export.
   const audioStreams = useMemo(
-    () => getAudioStreams(mainStreams),
+    () => getReadableSounds(mainStreams),
     [mainStreams],
   );
 
@@ -1711,9 +1717,12 @@ function App() {
   const addSound = useCallback(async (path: string) => {
     const meta = await readFileFfprobeMeta(path);
     const duration = Number(meta.format.duration);
-    if (!(duration > 0) || !meta.streams.some((stream) => stream.codec_type === 'audio')) throw new UserFacingError(i18n.t('This file has no sound to add.'));
+    const [readableSound] = getReadableSounds(meta.streams);
+    if (!(duration > 0) || readableSound == null) throw new UserFacingError(i18n.t('This file has no sound to add.'));
+    // Which one is only said when the file also has a sound that can't be used.
+    const hasSpareSound = meta.streams.some((stream) => isSpareSound(stream, meta.streams));
     const at = getOutputTimeAt(exportedClipTimes, getRelevantTime(), currentCutSeg?.segId) ?? 0;
-    setSounds((current) => ({ ...current, added: [...current.added, { soundId: nanoid(), path, at, start: 0, end: duration, duration }] }));
+    setSounds((current) => ({ ...current, added: [...current.added, { soundId: nanoid(), path, ...(hasSpareSound ? { streamIndex: readableSound.index } : {}), at, start: 0, end: duration, duration }] }));
   }, [currentCutSeg?.segId, exportedClipTimes, getRelevantTime, setSounds]);
   // The volume popover of an added sound or of a quiet stretch (the recording's when `soundId` is undefined).
   const [soundVolumeEditor, setSoundVolumeEditor] = useState<{ soundId: string | undefined, stretchAt?: number | undefined, anchor: { x: number, y: number } }>();
@@ -2015,7 +2024,7 @@ function App() {
   // Added files' sounds kept for the export: Fit a file size mixes them in (getMixedAudioTracks), each file its own input.
   const sizeLimitedAddedAudio = useMemo(() => {
     const files = Object.entries(externalFilesMeta)
-      .map(([path, { streams }]) => ({ path, streams: streams.filter((stream) => stream.codec_type === 'audio' && isCopyingStreamId(path, stream.index)) }))
+      .map(([path, { streams }]) => ({ path, streams: getReadableSounds(streams).filter((stream) => isCopyingStreamId(path, stream.index)) }))
       .filter(({ streams }) => streams.length > 0);
     return { files: files.map(({ path }) => path), tracks: files.flatMap(({ path, streams }, file) => streams.map((stream) => ({ path, file, stream }))) };
   }, [externalFilesMeta, isCopyingStreamId]);
@@ -2037,7 +2046,8 @@ function App() {
     ];
     return files.flatMap(({ path, streams, added }) => {
       const pictures = getRealVideoStreams(streams);
-      const soundStreams = streams.filter((stream) => stream.codec_type === 'audio');
+      // A sound that's left out by default (isSpareSound) is advanced mode's to offer: here once it's kept.
+      const soundStreams = streams.filter((stream) => stream.codec_type === 'audio' && (!simpleMode || !isSpareSound(stream, streams) || isCopyingStreamId(path, stream.index)));
       const name = (kind: 'video' | 'audio', number: number | undefined) => {
         if (kind === 'video') return added ? t('Added picture') : (number != null ? t('Picture {{number}}', { number }) : t('Picture'));
         return added ? t('Added sound') : (number != null ? t('Sound {{number}}', { number }) : t('Sound'));
@@ -2057,13 +2067,13 @@ function App() {
         };
       });
     });
-  }, [externalFilesMeta, filePath, isCopyingStreamId, mainStreams, t, toggleCopyStreamId]);
+  }, [externalFilesMeta, filePath, isCopyingStreamId, mainStreams, simpleMode, t, toggleCopyStreamId]);
   // Text, a speed change or a zoom is drawn on the picture, so an export with any of them always keeps it: the simple
   // editor's Tracks chip is locked on, and a picture left out before is put back (advanced mode keeps its own choice).
   const exportNeedsPicture = hasOverlayClips || hasSegmentSpeedChanges || hasSegmentCropChanges;
   // Game and mic on separate tracks (an OBS recording): a Discord export mixes them into its one track, each at its
   // track volume, so the mic is never left out.
-  const sizeLimitedAudioTracks = useMemo(() => mainCopiedStreams.filter((stream) => stream.codec_type === 'audio'), [mainCopiedStreams]);
+  const sizeLimitedAudioTracks = useMemo(() => getReadableSounds(mainCopiedStreams), [mainCopiedStreams]);
   /** Every kept sound, the recording's then the added files', each at its track's volume (and the clip's, given one). */
   const getKeptAudioTracks = useCallback((clip?: ClipVolume): MixedAudioTrack[] => {
     const gain = (path: string | undefined, index: number) => {
@@ -3754,7 +3764,7 @@ function App() {
    * written and checked, only through the Recycle Bin, and never if the original changed during the export.
    * Returns whether the recording was closed for it.
    */
-  const recycleOriginalAfterExport = useCallback(async ({ wanted, exportSignal, cleanupAfter, sourcePath, sourceIdentity, allPlannedCreated, exportedPaths, notices, warnings, highlights }: {
+  const recycleOriginalAfterExport = useCallback(async ({ wanted, exportSignal, cleanupAfter, sourcePath, sourceIdentity, allPlannedCreated, soundLeftOut, exportedPaths, notices, warnings, highlights }: {
     wanted: boolean,
     /** The export's Cancel: pressed at any point, the original stays. */
     exportSignal: AbortSignal,
@@ -3763,6 +3773,8 @@ function App() {
     sourcePath: string,
     sourceIdentity: FileIdentity | undefined,
     allPlannedCreated: boolean,
+    /** The recording's sound couldn't go into the export: the original is the only place that has it. */
+    soundLeftOut: boolean,
     exportedPaths: string[],
     notices: Set<string>,
     warnings: Set<string>,
@@ -3778,6 +3790,10 @@ function App() {
     }
     if (!allPlannedCreated || exportedPaths.length === 0) {
       keptNotices.add(i18n.t('The original recording was kept, because not every file was exported.'));
+      return false;
+    }
+    if (soundLeftOut) {
+      keptNotices.add(i18n.t("The original recording was kept, because its sound isn't in the export."));
       return false;
     }
     // Cancel works throughout: the original is kept unless everything below runs to the end.
@@ -3872,6 +3888,35 @@ function App() {
   }, []);
 
   const willMerge = segmentsToExport.length > 1 && autoMerge;
+  const keptUndecodableSounds = useMemo(() => getKeptUndecodableSounds({ copyFileStreams, allFilesMeta }), [allFilesMeta, copyFileStreams]);
+  /** The kept sounds this export can't have: FFmpeg can't decode them, and they can't be copied as they are either. */
+  const getSoundsLeftOut = useCallback(async (isSizeLimited: boolean) => {
+    // Nearly always: nothing to ask.
+    if (keptUndecodableSounds.length === 0) return [];
+    const segments = getGuaranteedSegments(segmentsToExport, fileDuration);
+    const isLeftOut = async (sound: UndecodableSound) => {
+      if (soundOnlyExport || fileFormat == null) return true;
+      const copied = isSoundCopied({ sound, segments, fileFormat: allFilesMeta[sound.path]?.format, paramsByStreamId, isSizeLimited, drawsOnPicture: exportNeedsPicture, willMerge, mixesSounds: hasExportSounds, outputPlaybackRate });
+      return !copied || !(await canFormatHoldSound({ filePath: sound.path, stream: sound.stream, outFormat: fileFormat }));
+    };
+    const leftOut = await Promise.all(keptUndecodableSounds.map((sound) => isLeftOut(sound)));
+    return keptUndecodableSounds.filter((_sound, index) => leftOut[index]);
+  }, [allFilesMeta, exportNeedsPicture, fileDuration, fileFormat, hasExportSounds, keptUndecodableSounds, outputPlaybackRate, paramsByStreamId, segmentsToExport, soundOnlyExport, willMerge]);
+  const getSoundsLeftOutNote = useCallback((leftOut: readonly UndecodableSound[]) => {
+    // Every clip muted: there's no sound to miss.
+    if (leftOut.length === 0 || (segmentsToExport.length > 0 && segmentsToExport.every(({ audioMuted }) => audioMuted))) return undefined;
+    return leftOut.some(({ path, stream }) => path === filePath && !isSpareSound(stream, mainStreams))
+      ? t("This recording's sound can't be kept in this export.")
+      : t("One of the sounds can't be kept in this export.");
+  }, [filePath, mainStreams, segmentsToExport, t]);
+  // The same, said in the export options before anything is made.
+  const [soundsLeftOutNote, setSoundsLeftOutNote] = useState<string>();
+  useEffect(() => {
+    if (!exportConfirmOpen) return undefined;
+    let current = true;
+    getSoundsLeftOut(isSizeLimitedExport).then((leftOut) => { if (current) setSoundsLeftOutNote(getSoundsLeftOutNote(leftOut)); });
+    return () => { current = false; };
+  }, [exportConfirmOpen, getSoundsLeftOut, getSoundsLeftOutNote, isSizeLimitedExport]);
   /**
    * What a sound file is made as. Its one sound copied as it is in Original quality when nothing about it changes; else
    * every kept sound mixed and encoded: an MP3 sized to fit (Fit a file size; the one sound file Discord plays in the
@@ -4456,6 +4501,13 @@ function App() {
       // Checked again before the original is recycled, so a file that changed meanwhile is never touched.
       const sourceIdentity = await identifyFile(filePath);
 
+      const soundsLeftOut = await getSoundsLeftOut(quality.isSizeLimited);
+      const soundsLeftOutWarning = getSoundsLeftOutNote(soundsLeftOut);
+      const exportedFileStreams = withoutSounds(copyFileStreams, soundsLeftOut);
+      if (!quality.isSizeLimited && !soundOnlyExport && exportedFileStreams.every(({ streamIds }) => streamIds.length === 0)) {
+        throw new UserFacingError(i18n.t("This recording's sound can't be exported on its own."));
+      }
+
       if (
         isChaptersOnlyExport({ segmentsToChaptersOnly, isSizeLimited: quality.isSizeLimited })
         && (hasSegmentSpeedChanges || hasSegmentCropChanges || hasSegmentVolumeChanges)
@@ -4466,7 +4518,7 @@ function App() {
       // With every picture left out, both qualities make a sound file (the plain cut below).
       if (quality.isSizeLimited && !soundOnlyExport) {
         const notices = new Set<string>();
-        const warnings = new Set<string>();
+        const warnings = new Set<string>(soundsLeftOutWarning != null ? [soundsLeftOutWarning] : []);
         const useAutoSeparateNaming = sizeLimitSeparateNamingMode === 'auto';
         const useAutoMergedNaming = sizeLimitMergedNamingMode === 'auto';
 
@@ -4784,6 +4836,7 @@ function App() {
         const highlights = new Set<string>();
         if (simpleMode && resultSummary.skippedCount > 0) highlights.add(i18n.t('A file with that name was already there, so it was kept.'));
         const closedForRecycling = await recycleOriginalAfterExport({
+          soundLeftOut: soundsLeftOutWarning != null,
           highlights,
           wanted: shouldRecycleOriginalAfterExport(trashSourceAfterExport, askedForCleanup, newCleanupChoices),
           exportSignal: exportAbort.signal,
@@ -4867,7 +4920,7 @@ function App() {
         }
 
         const notices = new Set<string>();
-        const warnings = new Set<string>();
+        const warnings = new Set<string>(soundsLeftOutWarning != null ? [soundsLeftOutWarning] : []);
         notices.add(
           i18n.t('Text layers, speed and crop changes require video encoding during export.'),
         );
@@ -4884,7 +4937,7 @@ function App() {
           : undefined;
         // Joined clips that aren't kept apart go through FFmpeg once; whatever that can't carry goes clip by clip below.
         const oneRunJoin = simpleMode && willMerge && autoDeleteMergedSegments && chaptersToAdd == null && chapterNames == null
-          ? planTextJoinInOneRun({ segments: segmentsToExport, copyFileStreams, allFilesMeta, outFormat: fileFormat, preserveMetadataOnMerge, customTagsByFile, paramsByStreamId, videoStream: textPicture })
+          ? planTextJoinInOneRun({ segments: segmentsToExport, copyFileStreams: exportedFileStreams, allFilesMeta, outFormat: fileFormat, preserveMetadataOnMerge, customTagsByFile, paramsByStreamId, videoStream: textPicture })
           : undefined;
 
         let cutFileNames: string[];
@@ -4918,7 +4971,7 @@ function App() {
           cutFileNames: names,
           fileDuration,
           rotation: effectiveRotation,
-          copyFileStreams,
+          copyFileStreams: exportedFileStreams,
           allFilesMeta,
           outFormat: fileFormat,
           ffmpegExperimental,
@@ -5058,6 +5111,7 @@ function App() {
         const highlights = new Set<string>();
         if (simpleMode && outFiles.some((file) => !file.created)) highlights.add(i18n.t('A file with that name was already there, so it was kept.'));
         const closedForRecycling = await recycleOriginalAfterExport({
+          soundLeftOut: soundsLeftOutWarning != null,
           highlights,
           wanted: shouldRecycleOriginalAfterExport(trashSourceAfterExport, askedForCleanup, newCleanupChoices),
           exportSignal: exportAbort.signal,
@@ -5117,7 +5171,7 @@ function App() {
       console.log('cutFileTemplate', cutFileTemplateOrDefault);
 
       const notices = new Set<string>();
-      const warnings = new Set<string>();
+      const warnings = new Set<string>(soundsLeftOutWarning != null ? [soundsLeftOutWarning] : []);
 
       const soundOnly = soundOnlyExport ? getSoundOnlyPlan({ isSizeLimited: quality.isSizeLimited, sizeMb: quality.sizeLimitMb }) : undefined;
       if (soundOnly?.tooSmall) throw new UserFacingError(i18n.t("This clip can't be made that small. Try a bigger size or a shorter clip."));
@@ -5174,7 +5228,7 @@ function App() {
         outFormat: fileFormat,
         fileDuration,
         rotation: isRotationSet ? effectiveRotation : undefined,
-        copyFileStreams,
+        copyFileStreams: exportedFileStreams,
         allFilesMeta,
         keyframeCut,
         segments,
@@ -5329,6 +5383,7 @@ function App() {
       const highlights = new Set<string>();
       if (simpleMode && outFiles.some((file) => !file.created)) highlights.add(i18n.t('A file with that name was already there, so it was kept.'));
       const closedForRecycling = await recycleOriginalAfterExport({
+        soundLeftOut: soundsLeftOutWarning != null,
         highlights,
         wanted: shouldRecycleOriginalAfterExport(trashSourceAfterExport, askedForCleanup, newCleanupChoices),
         exportSignal: exportAbort.signal,
@@ -5431,6 +5486,8 @@ function App() {
   }, [
     sizeLimitedAddedAudio.files,
     getAddedSoundsRoomMb,
+    getSoundsLeftOut,
+    getSoundsLeftOutNote,
     getSoundOnlyPlan,
     exportProtectedPaths,
     withSoundFileExt,
@@ -6072,12 +6129,12 @@ function App() {
           : undefined;
 
         const [firstVideoStream] = getRealVideoStreams(ffprobeMeta.streams);
-        const [firstAudioStream] = getAudioStreams(ffprobeMeta.streams);
+        const [firstAudioStream] = getReadableSounds(ffprobeMeta.streams);
 
         const copyStreamIdsForPathNew = fromPairs(
           ffprobeMeta.streams.map((stream) => [
             stream.index,
-            shouldCopyStreamByDefault(stream),
+            shouldCopyStreamByDefault(stream) && !isSpareSound(stream, ffprobeMeta.streams),
           ]),
         );
 
@@ -6795,17 +6852,18 @@ function App() {
   const addStreamSourceFile = useCallback(
     /** `only`: just the new file's audio (a separate mic or commentary recording) or video tracks kept; else all. */
     async (path: string, only?: 'audio' | 'video') => {
+      const isWanted = (stream: LiteFFprobeStream, streams: LiteFFprobeStream[]) => (only == null || stream.codec_type === only) && !isSpareSound(stream, streams);
       const added = allFilesMeta[path];
       if (added != null && path === filePath) return undefined;
       if (added != null) {
         // Added before (say, its audio): the tracks asked for now are kept too.
-        setCopyStreamIdsForPath(path, (old) => ({ ...old, ...fromPairs(added.streams.flatMap(({ index, codec_type: type }) => (only == null || type === only ? [[index, true]] : []))) }));
+        setCopyStreamIdsForPath(path, (old) => ({ ...old, ...fromPairs(added.streams.flatMap((stream) => (isWanted(stream, added.streams) ? [[stream.index, true]] : []))) }));
         return undefined;
       }
       const fileMeta = await readFileFfprobeMeta(path);
       // console.log('streams', fileMeta.streams);
       setExternalFilesMeta((old) => ({ ...old, [path]: fileMeta }));
-      setCopyStreamIdsForPath(path, () => fromPairs(fileMeta.streams.map(({ index, codec_type: type }) => [index, only == null || type === only])));
+      setCopyStreamIdsForPath(path, () => fromPairs(fileMeta.streams.map((stream) => [stream.index, isWanted(stream, fileMeta.streams)])));
       return fileMeta;
     },
     [allFilesMeta, filePath, setCopyStreamIdsForPath],
@@ -6906,7 +6964,8 @@ function App() {
     if (filePath == null || !isDurationValid(fileDuration)) return;
     const added = await readFileFfprobeMeta(addedPath);
     const addedDuration = Number(added.format.duration);
-    if (!(addedDuration > 0) || !canAddVideoAfter(mainStreams, added.streams)) {
+    const joinedStreams = getJoinedStreams(mainStreams, added.streams);
+    if (!(addedDuration > 0) || joinedStreams == null) {
       // Said in the corner, like other things that can't be done right now: nothing failed.
       showNotification({ icon: 'info', text: i18n.t('Only a video recorded the same way (same size, frame rate and format) can go after this one.') });
       return;
@@ -6931,8 +6990,14 @@ function App() {
     let outPath = pathJoin(dir, `${joinedName}${ext}`);
     // eslint-disable-next-line no-await-in-loop
     for (let n = 2; await isTaken(outPath); n += 1) outPath = pathJoin(dir, `${joinedName} (${n})${ext}`);
-    // Which tracks the export keeps: the joined recording has the same ones.
-    const keptTracks = copyStreamIdsByFile[filePath];
+    // Which tracks the export keeps, and their settings, by the place each has in the joined recording.
+    const keptTracks = copyStreamIdsByFile[filePath] != null
+      ? fromPairs(joinedStreams.map((stream, index) => [index, copyStreamIdsByFile[filePath]![stream.index] === true]))
+      : undefined;
+    const trackParams = paramsByStreamId.get(filePath);
+    const joinedTrackParams = trackParams != null
+      ? new Map(joinedStreams.flatMap((stream, index) => (trackParams.has(stream.index) ? [[index, trackParams.get(stream.index)!] as const] : [])))
+      : undefined;
 
     setWorking({ text: i18n.t('Adding the video') });
     let addedIndex = 0;
@@ -6941,10 +7006,11 @@ function App() {
         paths: [filePath, addedPath],
         outPath,
         outDir: dir,
-        outFormat: fileFormat,
+        // The recording's own type, whichever one exports are set to: that holds everything it has.
+        outFormat: mapRecommendedDefaultFormat({ sourceFormat: detectedFileFormat, streams: joinedStreams }).format ?? fileFormat,
         metadataFromPath: filePath,
         includeAllStreams: true,
-        streams: mainStreams,
+        streams: joinedStreams,
         ffmpegExperimental,
         onProgress: setProgress,
         preserveMovData,
@@ -6971,7 +7037,7 @@ function App() {
         mediaFilePath: outPath,
         cutSegments: invertCutSegments ? cutSegments : [...clipsSoFar, addedClip],
         customTagsByFile: customTagsByFile[filePath] != null ? { [outPath]: customTagsByFile[filePath] } : {},
-        paramsByStreamId: paramsByStreamId.has(filePath) ? new Map([[outPath, paramsByStreamId.get(filePath)!]]) : new Map(),
+        paramsByStreamId: joinedTrackParams != null ? new Map([[outPath, joinedTrackParams]]) : new Map(),
         overlayClips,
         cropShape,
         sounds,
@@ -6994,7 +7060,7 @@ function App() {
       setCurrentSegIndex(addedIndex);
       seekAbs(fileDuration);
     }
-  }, [concatFiles, copyStreamIdsByFile, setCopyStreamIdsForPath, cropShape, customOutDir, customTagsByFile, cutSegments, ffmpegExperimental, fileDuration, fileFormat, filePath, invertCutSegments, mainStreams, movFastStart, overlayClips, paramsByStreamId, preserveMovData, projectFileLocation, seekAbs, setCurrentSegIndex, setProgress, setWorking, showNotification, sounds, userOpenSingleFile, whenVideoLoaded]);
+  }, [concatFiles, copyStreamIdsByFile, setCopyStreamIdsForPath, cropShape, customOutDir, customTagsByFile, cutSegments, detectedFileFormat, ffmpegExperimental, fileDuration, fileFormat, filePath, invertCutSegments, mainStreams, movFastStart, overlayClips, paramsByStreamId, preserveMovData, projectFileLocation, seekAbs, setCurrentSegIndex, setProgress, setWorking, showNotification, sounds, userOpenSingleFile, whenVideoLoaded]);
 
   const userOpenFiles = useCallback(
     async (newFilePathsIn?: string[]) => {
@@ -7151,7 +7217,7 @@ function App() {
             // offers neither (opening it says why).
             const droppedStreams = inputOptions.tracks != null && isMedia ? (await readFileFfprobeMeta(firstNewFilePath).catch(() => undefined))?.streams ?? [] : [];
             const hasPicture = getRealVideoStreams(droppedStreams).length > 0;
-            const hasSound = droppedStreams.some((stream) => stream.codec_type === 'audio');
+            const hasSound = getReadableSounds(droppedStreams).length > 0;
             openFileResponse = await askForFileOpenChoice({
               fileName: basename(firstNewFilePath),
               openLabel: i18n.t('Open it'),
@@ -9076,6 +9142,7 @@ function App() {
                 numStreamsToCopy={numStreamsToCopy}
                 onShowStreamsSelectorClick={handleShowStreamsSelectorClick}
                 tracks={exportTracks}
+                soundNote={soundsLeftOutNote}
                 lockedTrack={lockedPicture != null && filePath != null ? { key: `${filePath}:${lockedPicture.index}`, hint: lockedPicture.hint } : undefined}
                 outFormat={fileFormat}
                 cutFileTemplate={cutFileTemplate}

@@ -25,6 +25,7 @@ import {
 } from './util/streams';
 import TagEditor from './components/TagEditor';
 import type { FFprobeChapter, FFprobeFormat, FFprobeStream } from '../../common/ffprobe';
+import { isSpareSound } from './util/streams';
 import type { CustomTagsByFile, FilesMeta, FormatTimecode, ParamsByStreamId, StreamParams } from './types';
 import Button, { DialogButton } from './components/Button';
 import styles from './StreamsSelector.module.css';
@@ -562,8 +563,9 @@ function StreamsSelector({
 
   const externalFilesEntries = Object.entries(externalFilesMeta);
   const simpleModeStreams = useMemo(
-    () => mainFileStreams.filter((stream) => stream.codec_type === 'video' || stream.codec_type === 'audio'),
-    [mainFileStreams],
+    // A sound only advanced mode offers (isSpareSound) shows here once it's kept.
+    () => mainFileStreams.filter((stream) => stream.codec_type === 'video' || (stream.codec_type === 'audio' && (!isSpareSound(stream, mainFileStreams) || isCopyingStreamId(mainFilePath, stream.index)))),
+    [isCopyingStreamId, mainFilePath, mainFileStreams],
   );
 
   if (simpleMode) {
@@ -573,7 +575,7 @@ function StreamsSelector({
       ...externalFilesEntries.map(([path, { streams }]) => ({
         path,
         name: basename(path),
-        streams: streams.filter((stream) => stream.codec_type === 'video' || stream.codec_type === 'audio'),
+        streams: streams.filter((stream) => stream.codec_type === 'video' || (stream.codec_type === 'audio' && (!isSpareSound(stream, streams) || isCopyingStreamId(path, stream.index)))),
       })),
     ];
     const getLabel = (streams: FFprobeStream[], stream: FFprobeStream) => {

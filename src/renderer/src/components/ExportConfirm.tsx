@@ -351,6 +351,7 @@ function ExportConfirm({
   numStreamsToCopy,
   onShowStreamsSelectorClick,
   tracks,
+  soundNote,
   lockedTrack,
   cutFileTemplate,
   cutMergedFileTemplate,
@@ -394,6 +395,8 @@ function ExportConfirm({
   onShowStreamsSelectorClick: () => void;
   /** Every picture and sound, the recording's first, then each added file's (App's exportTracks). */
   tracks: { key: string, kind: 'video' | 'audio', label: string, title: string | undefined, added: boolean, kept: boolean, toggle: () => void }[],
+  /** That a kept sound can't be in this export, when it can't. */
+  soundNote: string | undefined,
   /** The recording's picture the export can't leave out (Fit a file size; text, speed or zoom drawn on it), and why. */
   lockedTrack: { key: string, hint: string } | undefined,
   cutFileTemplate: string | undefined;
@@ -627,6 +630,7 @@ function ExportConfirm({
     const specific: Record<
       | 'exportMode'
       | 'problematicStreams'
+      | 'soundLeftOut'
       | 'movFastStart'
       | 'preserveMovData'
       | 'smartCut'
@@ -661,6 +665,7 @@ function ExportConfirm({
             ),
           }
           : undefined,
+      soundLeftOut: soundNote != null ? { warning: true, text: soundNote } : undefined,
       movFastStart:
         isMov && isIpod && !movFastStart
           ? {
@@ -792,7 +797,7 @@ function ExportConfirm({
         // Of the specific ones, simple mode only shows the tracks and smart cut warnings (the rest sit in the
         // advanced table), so the footer doesn't count warnings that can't be found.
         + (simpleMode
-          ? [specific.problematicStreams, isSizeLimited ? undefined : specific.smartCut].filter((n) => n?.warning).length
+          ? [specific.problematicStreams, specific.soundLeftOut, isSizeLimited ? undefined : specific.smartCut].filter((n) => n?.warning).length
           : Object.values(specific).filter((n) => n != null && n.warning).length),
     };
   }, [
@@ -817,6 +822,7 @@ function ExportConfirm({
     outputPlaybackRate,
     preserveMovData,
     simpleMode,
+    soundNote,
     t,
     willMerge,
   ]);
@@ -2049,6 +2055,7 @@ function ExportConfirm({
                   </div>
                 </div>
                 {renderNotice(notices.specific['problematicStreams'], { style: { marginTop: '.25rem' } })}
+                {renderNotice(notices.specific['soundLeftOut'], { style: { marginTop: '.25rem' } })}
               </div>
             </section>
 
@@ -2116,6 +2123,7 @@ function ExportConfirm({
                 {renderNotice(notices.specific['problematicStreams'], {
                   style: { marginBottom: 0 },
                 })}
+                {renderNotice(notices.specific['soundLeftOut'], { style: { marginBottom: 0 } })}
                 <Button size="sm" onClick={onShowStreamsSelectorClick}>
                   {t('Change')}
                 </Button>

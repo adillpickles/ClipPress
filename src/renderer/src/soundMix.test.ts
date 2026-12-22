@@ -33,6 +33,10 @@ describe('sounds in an exported file', () => {
     expect(graph).toContain('[0:a:0]aresample=48000,apad=whole_dur=30.0000[rec]');
     expect(args.join(' ')).toContain('-map 0:v? -c:v copy -map [aout] -map 0:a:1');
     expect(args.join(' ')).toContain('-c:a copy -c:a:0 aac -b:a:0 128000');
+    // The file's first sound, or the one that can be decoded.
+    expect(graph).toContain('[1:a]aresample');
+    const fromIphone = buildSoundMixArgs({ inputPath: 'in.mp4', outputPath: 'out.mp4', duration: 30, audioStreamCount: 1, audioCodec: 'aac', audioBitrate: 128_000, sounds: [{ ...sound, streamIndex: 2 }], recordingQuiet: [], clips, window: { outStart: 0, outEnd: 30 }, soundOnly: false })!;
+    expect(fromIphone[fromIphone.indexOf('-filter_complex') + 1]).toContain('[1:2]aresample');
   });
 
   test('the bitrate is the file\'s own, low or not, and a set one for a file without sound', () => {

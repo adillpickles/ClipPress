@@ -3,7 +3,7 @@ import pMap from 'p-map';
 import invariant from 'tiny-invariant';
 import { Trans, useTranslation } from 'react-i18next';
 
-import { isStreamThumbnail, shouldCopyStreamByDefault } from '../util/streams';
+import { isSpareSound, isStreamThumbnail, shouldCopyStreamByDefault } from '../util/streams';
 import type StreamsSelector from '../StreamsSelector';
 import type { FFprobeStream } from '../../../common/ffprobe';
 import type { FilesMeta } from '../types';
@@ -139,7 +139,10 @@ export default function useStreamsMeta({ mainStreams, externalFilesMeta, filePat
     });
   }, [applyEnabledStreamsFilter, enabledStreamsFilter, filePath, filterEnabledStreams, showGenericDialog, t]);
 
-  const toggleStripCodecType = useCallback((codecType: FFprobeStream['codec_type']) => toggleCopyStreamIds(filePath!, (stream) => stream.codec_type === codecType), [filePath, toggleCopyStreamIds]);
+  // A spare sound (isSpareSound) is left out already: switching the sound off doesn't switch that one on.
+  const toggleStripCodecType = useCallback((codecType: FFprobeStream['codec_type']) => toggleCopyStreamIds(filePath!, (stream) => (
+    stream.codec_type === codecType && (isCopyingStreamId(filePath, stream.index) || !isSpareSound(stream, mainStreams))
+  )), [filePath, isCopyingStreamId, mainStreams, toggleCopyStreamIds]);
   const toggleStripAudio = useCallback(() => toggleStripCodecType('audio'), [toggleStripCodecType]);
   const toggleStripVideo = useCallback(() => toggleStripCodecType('video'), [toggleStripCodecType]);
   const toggleStripSubtitle = useCallback(() => toggleStripCodecType('subtitle'), [toggleStripCodecType]);

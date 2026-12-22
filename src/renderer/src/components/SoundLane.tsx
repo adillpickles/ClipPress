@@ -86,7 +86,7 @@ function SoundStrip({ sound, clips, getSegmentLanePercent, laneRef, onChange, on
   onEditQuiet?: ((soundId: string, stretchAt: number, point: { x: number, y: number }) => void) | undefined,
 }) {
   const { t } = useTranslation();
-  const { peaks } = useAudioPeaks({ filePath: sound.path, streamIndex: undefined, duration: sound.duration, enabled: true, cacheKey: `sound|${sound.path}|${sound.duration}` });
+  const { peaks } = useAudioPeaks({ filePath: sound.path, streamIndex: sound.streamIndex, duration: sound.duration, enabled: true, cacheKey: `sound|${sound.path}|${sound.duration}` });
   const pieces = getSoundPieces(sound, clips);
   const { toOutput } = useExportScale(clips, getSegmentLanePercent);
   const name = sound.path.split(/[/\\]/).pop() ?? '';
