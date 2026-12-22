@@ -541,23 +541,6 @@ export async function readFileFfprobeMetaCached(filePath: string, stats: { size:
 }
 export type FileStream = FileFfprobeMeta['streams'][number];
 
-async function renderThumbnail(filePath: string, timestamp: number, signal: AbortSignal) {
-  const args = [
-    '-ss', String(timestamp),
-    '-i', filePath,
-    '-vf', 'scale=-2:200',
-    '-f', 'image2',
-    '-vframes', '1',
-    '-q:v', '10',
-    '-',
-  ];
-
-  const { stdout } = await runFfmpeg(args, { cancelSignal: signal }, { logCli: false });
-
-  const blob = safeCreateBlob(stdout, { type: 'image/jpeg' });
-  return URL.createObjectURL(blob);
-}
-
 /**
  * A small frame for the shelf: the first keyframe a second in (or the first frame of a shorter video). Keyframes
  * only and one decoding thread: most of the time goes on starting FFmpeg and opening the file, and a single
@@ -695,23 +678,6 @@ export async function streamFilmstripFrames({ args, timeOffset, signal, onFrame 
     throw err;
   }
   return count;
-}
-
-export async function renderThumbnails({ filePath, from, duration, onThumbnail, signal }: {
-  filePath: string,
-  from: number,
-  duration: number,
-  onThumbnail: (a: { time: number, url: string }) => void,
-  signal: AbortSignal,
-}) {
-  const numThumbs = 10;
-  const thumbTimes = Array.from({ length: numThumbs }).fill(undefined).map((_unused, i) => (from + ((duration * i) / numThumbs)));
-  // console.log(thumbTimes);
-
-  await pMap(thumbTimes, async (time) => {
-    const url = await renderThumbnail(filePath, time, signal);
-    onThumbnail({ time, url });
-  }, { concurrency: 2 });
 }
 
 export function isIphoneHevc(format: FFprobeFormat, streams: FFprobeStream[]) {

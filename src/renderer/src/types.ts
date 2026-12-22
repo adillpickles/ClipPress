@@ -284,11 +284,6 @@ export type {
   SizeLimitedTuningProfile,
 } from './sizeLimitedTypes';
 
-export interface Thumbnail {
-  time: number
-  url: string
-}
-
 export type FormatTimecode = (a: { seconds: number, shorten?: boolean | undefined, fileNameFriendly?: boolean | undefined }) => string;
 export type ParseTimecode = (val: string) => number | undefined;
 

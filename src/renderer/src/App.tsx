@@ -304,7 +304,6 @@ import type { ProjectSounds } from './llcProject';
 import type { ProjectSession } from './projectAutoSave';
 import saveBeforeClose from './saveBeforeClose';
 import { setCloseRequestHandlers } from './closeRequests';
-import useThumbnails from './hooks/useThumbnails';
 import useSubtitles from './hooks/useSubtitles';
 import useStreamsMeta from './hooks/useStreamsMeta';
 import { bottomStyle, videoStyle } from './styles';
@@ -650,7 +649,7 @@ function App() {
     cutFromAdjustmentFrames,
     cutToAdjustmentFrames,
     waveformMode: waveformModePreference,
-    thumbnailsEnabled,
+    filmstripEnabled,
     keyframesEnabled,
     ffmpegHwaccel,
     exportGpuAcceleration,
@@ -695,7 +694,7 @@ function App() {
     setTrashSourceAfterExport,
     toggleDarkMode,
     setWaveformMode,
-    setThumbnailsEnabled,
+    setFilmstripEnabled,
     setKeyframesEnabled,
     prefersReducedMotion,
     customOutDir,
@@ -965,9 +964,10 @@ function App() {
     });
   }, [setPlaybackVolume]);
 
+  // Advanced mode's Show thumbnails: the clips lane's filmstrip.
   const toggleShowThumbnails = useCallback(
-    () => setThumbnailsEnabled((v) => !v),
-    [setThumbnailsEnabled],
+    () => setFilmstripEnabled((v) => !v),
+    [setFilmstripEnabled],
   );
 
   const hideAllNotifications = hideNotifications === 'all';
@@ -1716,7 +1716,7 @@ function App() {
       ? { ...current, recordingQuiet: update(current.recordingQuiet) }
       : { ...current, added: current.added.map((sound) => (sound.soundId === soundId ? { ...sound, quiet: update(sound.quiet ?? []) } : sound)) }), options);
   }, [setSounds]);
-  // The simple editor's "Add its sound": its own lane, from the playhead on (in the finished video), the whole file.
+  // "Add its sound": its own lane, from the playhead on (in the finished video), the whole file.
   const addSound = useCallback(async (path: string) => {
     const meta = await readFileFfprobeMeta(path);
     const duration = Number(meta.format.duration);
@@ -2466,10 +2466,11 @@ function App() {
 
   const waveformEnabled = hasAudio && waveformMode != null;
   const bigWaveformEnabled = waveformEnabled && waveformMode === 'big-waveform';
-  // The thumbnail row is an advanced-mode tool; simple mode will get its own filmstrip in the clips lane.
-  const showThumbnails = thumbnailsEnabled && hasVideo && !simpleMode;
+  // The clips lane's filmstrip: always in the simple editor; advanced mode can turn it off (Show thumbnails), as it could
+  // LosslessCut's thumbnail row, for a huge recording.
+  const filmstripShown = hasVideo && (simpleMode || filmstripEnabled);
 
-  // Simple mode's clips lane shows the recording as a filmstrip (made once per open recording, freed on close).
+  // The clips lane shows the recording as a filmstrip (made once per open recording, freed on close).
   const filmstripTimeOffset = useMemo(() => {
     const start = Number.parseFloat(mainFileFormat?.start_time ?? '0');
     return Number.isFinite(start) ? start : 0;
@@ -2491,14 +2492,14 @@ function App() {
   const filmstrip = useFilmstrip({
     filePath,
     duration: openDuration,
-    enabled: simpleMode && hasVideo,
+    enabled: filmstripShown,
     timeOffset: filmstripTimeOffset,
     cacheKey: timelineCacheKey,
     aspect: filmstripAspect,
   });
 
-  // Simple mode's audio track under the clips: its waveform, made once per open recording.
-  const showAudioLane = simpleMode && hasAudio;
+  // The audio track under the clips: its waveform, made once per open recording.
+  const showAudioLane = hasAudio;
   const { peaks: audioPeaks, done: audioPeaksDone } = useAudioPeaks({
     filePath,
     streamIndex: activeAudioStreams[0]?.index ?? mainAudioStream?.index,
@@ -2529,20 +2530,19 @@ function App() {
   // While the filmstrip and the waveform of a recording that's opening are made, background work waits (keyframes,
   // FFmpeg's self-check, the encoder check).
   const openWorkPending = filePath != null && isDurationValid(openDuration)
-    && ((simpleMode && hasVideo && !filmstrip.done) || (showAudioLane && !audioPeaksDone));
+    && ((filmstripShown && !filmstrip.done) || (showAudioLane && !audioPeaksDone));
 
   // The shelf makes the rest of its thumbnails once the open clip's own filmstrip and waveform are made (every
-  // stretch of a long recording), or a while after it opened. Advanced mode's lanes load as they show, so there it's a
-  // while.
-  const openVisualsIn = (filmstrip.done || !hasVideo) && (audioPeaksDone || !showAudioLane);
+  // stretch of a long recording), or a while after it opened.
+  const openVisualsIn = (filmstrip.done || !filmstripShown) && (audioPeaksDone || !showAudioLane);
   const [openSettled, setOpenSettled] = useState(false);
   useEffect(() => {
     setOpenSettled(false);
     if (filePath == null) return undefined;
-    const timer = setTimeout(() => setOpenSettled(true), simpleMode ? 20_000 : 3000);
+    const timer = setTimeout(() => setOpenSettled(true), 20_000);
     return () => clearTimeout(timer);
-  }, [filePath, simpleMode]);
-  const shelfPrefetch = !working && (filePath == null || openSettled || (simpleMode && openVisualsIn));
+  }, [filePath]);
+  const shelfPrefetch = !working && (filePath == null || openSettled || openVisualsIn);
   // Clip pictures for the clips panel and the start screen's lists, each made once (useThumbnailStore).
   const thumbnailStore = useThumbnailStore();
   const shelf = useShelf({ folder: shelfFolder, order: shelfOrder, exports: shelfExports, caseInsensitive: isWindows || isMac, currentPath: filePath ?? shelfAnchorPath, prefetch: shelfPrefetch, unopenable: unopenableShelfKeys, thumbnailStore });
@@ -2561,8 +2561,10 @@ function App() {
   // shelf's own thumbnails may be made), so Next clip opens it with them showing at once.
   const nextClipPath = nextClip?.path;
   const nextClipCacheKey = nextClip != null ? getTimelineCacheKey({ path: nextClip.path, size: nextClip.size, mtimeMs: nextClip.modifiedAt, caseInsensitive: isWindows || isMac }) : undefined;
+  // (Not in advanced mode with its filmstrip turned off: that's for a huge recording.)
+  const prefetchNextClip = simpleMode || filmstripEnabled;
   useEffect(() => {
-    if (!simpleMode || !shelfPrefetch || nextClipPath == null || nextClipCacheKey == null) return undefined;
+    if (!prefetchNextClip || !shelfPrefetch || nextClipPath == null || nextClipCacheKey == null) return undefined;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       prefetchTimeline({ path: nextClipPath, cacheKey: nextClipCacheKey, signal: controller.signal })
@@ -2572,14 +2574,7 @@ function App() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [nextClipCacheKey, nextClipPath, shelfPrefetch, simpleMode]);
-
-  const { thumbnailsSorted, setThumbnails } = useThumbnails({
-    filePath,
-    zoomedDuration,
-    zoomWindowStartTime,
-    showThumbnails,
-  });
+  }, [nextClipCacheKey, nextClipPath, prefetchNextClip, shelfPrefetch]);
 
   const {
     neighbouringKeyFrames,
@@ -2587,8 +2582,9 @@ function App() {
     keyframeByNumber,
     readAllKeyframes,
   } = useKeyframes({
-    // Simple mode doesn't show keyframes, so they're read once the recording has opened.
-    keyframesEnabled: keyframesEnabled && !openWorkPending,
+    // Simple mode doesn't show keyframes, so they're read once the recording has opened; advanced mode marks them on
+    // the timeline, so at once.
+    keyframesEnabled: keyframesEnabled && (!simpleMode || !openWorkPending),
     filePath,
     timeStore,
     videoStream: activeVideoStream,
@@ -2797,7 +2793,6 @@ function App() {
     setCopyStreamIdsByFile({});
     setStreamsSelectorShown(false);
     setZoom(1);
-    setThumbnails([]);
     setShortestFlag(false);
     setZoomWindowStartTime(0);
     setSubtitlesByStreamId({});
@@ -2828,7 +2823,6 @@ function App() {
     cutSegmentsHistory,
     setDetectedFileFormat,
     setCopyStreamIdsByFile,
-    setThumbnails,
     setSubtitlesByStreamId,
     setOutputPlaybackRateState,
   ]);
@@ -8620,7 +8614,7 @@ function App() {
                             shape={cropShape}
                             shapeOptions={cropShapeOptions}
                             onShapeChange={changeCropShape}
-                            onMagnify={simpleMode ? addMagnify : undefined}
+                            onMagnify={addMagnify}
                             frameContent={editingCropSegment != null && activeVideoStream?.width != null && activeVideoStream.height != null && (
                               // The export crops first and then draws the texts, so while cropping they sit in the frame.
                               <TextOverlayEditor
@@ -8857,7 +8851,7 @@ function App() {
                           shortStep={shortStep}
                           seekClosestKeyframe={seekClosestKeyframe}
                           togglePlay={togglePlay}
-                          showThumbnails={showThumbnails}
+                          showThumbnails={filmstripShown}
                           toggleShowThumbnails={toggleShowThumbnails}
                           toggleWaveformMode={toggleWaveformMode}
                           waveformMode={waveformMode}
@@ -8897,16 +8891,14 @@ function App() {
                           shouldShowWaveform={shouldShowWaveform}
                           waveformEnabled={waveformEnabled}
                           waveformHeight={waveformHeight}
-                          showThumbnails={showThumbnails}
                           neighbouringKeyFrames={neighbouringKeyFrames}
-                          thumbnails={thumbnailsSorted}
                           filmstrip={filmstrip}
                           audioPeaks={audioPeaks}
                           audioTrackGainDb={audioTrackGainDb}
                           showAudioLane={showAudioLane}
                           onEditClipVolume={hasAudio && !invertCutSegments ? editClipVolume : undefined}
                           audioHeader={audioHeader}
-                          addedSounds={simpleMode ? sounds.added : undefined}
+                          addedSounds={sounds.added}
                           exportedClipTimes={exportedClipTimes}
                           onChangeAddedSound={changeAddedSound}
                           onEditSoundVolume={editSoundVolume}
@@ -8915,7 +8907,8 @@ function App() {
                           onAddSoundQuiet={addSoundQuietStretch}
                           onEditSoundQuiet={editSoundQuiet}
                           recordingQuiet={sounds.recordingQuiet}
-                          onAddQuietStretch={simpleMode ? addRecordingQuietStretch : undefined}
+                          // Cutting the clips away, neither changes the export: in advanced mode a drag there moves the playhead.
+                          onAddQuietStretch={simpleMode || !invertCutSegments ? addRecordingQuietStretch : undefined}
                           onEditQuiet={editRecordingQuiet}
                           getCurrentTime={getRelevantTime}
                           onScrubbingChange={onTimelineScrubbingChange}
@@ -8956,7 +8949,7 @@ function App() {
                           onToggleSegmentSpeedControls={toggleSpeedControlsForSegment}
                           onRemoveSegmentSpeed={removeSegmentSpeed}
                           onRemoveSegment={removeSegment}
-                          onArrangeSegment={simpleMode ? arrangeSegment : undefined}
+                          onArrangeSegment={simpleMode || !invertCutSegments ? arrangeSegment : undefined}
                           getPlayheadSegId={getPlayheadSegId}
                           removeSegmentKeys={keyBindingByAction['removeSelectedClips']?.keys}
                           menuKeys={timelineMenuKeys}

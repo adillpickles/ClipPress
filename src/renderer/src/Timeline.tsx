@@ -18,7 +18,7 @@ import styles from './Timeline.module.css';
 
 import { darkModeTransition } from './colors';
 import type { Frame } from './ffmpeg';
-import type { AddedSound, QuietStretch, FormatTimecode, InverseCutSegment, OverviewWaveform, OverlayClip, RenderableWaveform, WaveformSlice, StateSegment, Thumbnail } from './types';
+import type { AddedSound, QuietStretch, FormatTimecode, InverseCutSegment, OverviewWaveform, OverlayClip, RenderableWaveform, WaveformSlice, StateSegment } from './types';
 import Button from './components/Button';
 import type { UseSegments } from './hooks/useSegments';
 import { makeMouseGestureFinder } from './shortcutKeys';
@@ -150,13 +150,10 @@ function Playhead({ playing, timeStore, getCurrentTime, calculateTimelinePos, la
 }
 
 const rulerHeight = 22;
-const clipLaneHeight = 44;
-/** Simple mode's clips lane is taller: it shows the filmstrip and holds the speed band, so speed controls don't add a lane. */
-const simpleClipLaneHeight = 64;
+/** The clips lane shows the filmstrip and holds the speed band, so speed controls don't add a lane. */
+const clipLaneHeight = 64;
 const audioLaneHeight = 34;
 const textLaneHeight = 28;
-const retimeLaneHeight = 38;
-const thumbnailsHeight = 63;
 /** Extra lane space (fraction of the visible width) kept past the end while retiming. */
 const retimeTrailingSpace = 0.15;
 /** Lanes re-divide their height smoothly when a sound lane comes or goes. */
@@ -208,7 +205,6 @@ function Timeline({
   overviewWaveform,
   shouldShowWaveform,
   shouldShowKeyframes,
-  thumbnails,
   filmstrip,
   audioPeaks,
   audioTrackGainDb,
@@ -232,7 +228,6 @@ function Timeline({
   onGenerateOverviewWaveformClick,
   waveformEnabled,
   waveformHeight,
-  showThumbnails,
   playing,
   edgeSnapCue,
   onEdgeSnap,
@@ -285,10 +280,9 @@ function Timeline({
   overviewWaveform: OverviewWaveform | undefined,
   shouldShowWaveform: boolean,
   shouldShowKeyframes: boolean,
-  thumbnails: Thumbnail[],
-  /** Simple mode: frames of the whole recording for the clips lane. */
+  /** Frames of the whole recording for the clips lane. */
   filmstrip: Filmstrip,
-  /** Simple mode's audio track under the clips. */
+  /** The audio track under the clips. */
   audioPeaks: AudioPeaks | undefined,
   /** The drawn track's volume, which scales its waveform. */
   audioTrackGainDb: number | undefined,
@@ -317,7 +311,6 @@ function Timeline({
   onGenerateOverviewWaveformClick: () => void,
   waveformEnabled: boolean,
   waveformHeight: number,
-  showThumbnails: boolean,
   playing: boolean,
   /** I or O just locked onto a clip edge here: a short line shows where. */
   edgeSnapCue?: { time: number, id: number } | undefined,
@@ -346,7 +339,7 @@ function Timeline({
   onRemoveSegment?: ((index: number, wholeSegment?: true) => void) | undefined,
   /** The keys that remove the selected clip, shown in the clip menu. */
   removeSegmentKeys?: string | undefined,
-  /** Dragging a clip (simple editor): moves it to that place in the order, or a copy with Ctrl (Beta 7). */
+  /** Dragging a clip: moves it to that place in the order, or a copy with Ctrl (Beta 7). */
   onArrangeSegment?: ((segId: string, toIndex: number, copy: boolean) => void) | undefined,
   /** The clip shown out of order that the playhead is on, if it is: the playhead is drawn on that clip. */
   getPlayheadSegId?: (() => string | undefined) | undefined,
@@ -424,9 +417,8 @@ function Timeline({
   const laneWidthPercent = laneZoom * 100 * (laneDuration / scaleDuration);
 
   const retimeDragging = retimeDrag != null;
-  // What the lanes draw: in the simple editor an edit's new edges glide in, on every lane together (advanced mode keeps
-  // its spring).
-  const drawnSegments = useGlidingSegments(cutSegments, !simpleMode || retimeDragging || segmentDragging);
+  // What the lanes draw: an edit's new edges glide in, on every lane together.
+  const drawnSegments = useGlidingSegments(cutSegments, retimeDragging || segmentDragging);
   const timelineMapRef = useRef(timelineMap);
   useEffect(() => {
     timelineMapRef.current = timelineMap;
@@ -434,14 +426,14 @@ function Timeline({
 
   const toLanePercent = useCallback((time: number) => (timelineMap.toDisplay(time) / laneDuration) * 100, [laneDuration, timelineMap]);
   // An added sound gets a lane of its own (Beta 7): the lanes share the height they had, so the preview keeps its size.
-  const showSoundLane = simpleMode && !invertCutSegments && (addedSounds?.length ?? 0) > 0;
+  const showSoundLane = !invertCutSegments && (addedSounds?.length ?? 0) > 0;
   const sharedLanes = showSoundLane && showAudioLane;
   // Two things at once on the top lane (now, or when a drag along it began: the lane doesn't shrink under the pointer).
   const hasStackedRows = (rows: ReadonlyMap<string, TextLaneRow>) => [...rows.values()].some((row) => row.rows > 1);
-  const tallTextLane = simpleMode && (hasStackedRows(textLaneRows) || (textDrag != null && hasStackedRows(textDrag.rows)));
+  const tallTextLane = hasStackedRows(textLaneRows) || (textDrag != null && hasStackedRows(textDrag.rows));
   const textLaneExtra = tallTextLane ? tallTextLaneExtra : 0;
   const textHeight = (sharedLanes ? 24 : textLaneHeight) + textLaneExtra;
-  const clipsHeight = simpleMode ? (sharedLanes ? 54 : simpleClipLaneHeight) - textLaneExtra : clipLaneHeight;
+  const clipsHeight = (sharedLanes ? 54 : clipLaneHeight) - textLaneExtra;
   const audioHeight = sharedLanes ? 24 : audioLaneHeight;
   const soundHeight = showAudioLane ? 23 : audioLaneHeight;
   // Each clip's own placing when some are out of order (one function per clip, kept while the map is the same).
@@ -584,7 +576,7 @@ function Timeline({
   }, []);
 
   // The visible start while scrolling is kept here, updated once per frame, and handed to the editor only once
-  // scrolling stops (it's only used there for thumbnails): scrolling and auto-pan don't re-render the whole editor.
+  // scrolling stops: scrolling and auto-pan don't re-render the whole editor.
   const [visibleStart, setVisibleStart] = useState(zoomWindowStartTime);
   const [propStart, setPropStart] = useState(zoomWindowStartTime);
   if (zoomWindowStartTime !== propStart) {
@@ -709,14 +701,14 @@ function Timeline({
 
     mouseDownRef.current = e.target;
     let scrubbing = false;
-    // A press on a clip's body (simple editor, no modifier) that moves becomes a drag of the clip: a line shows where it
-    // goes, Ctrl leaves a copy. A press without moving is a click, as before.
-    const pressedClip = simpleMode && onArrangeSegment != null && resizingSegmentRef.current == null && e.target instanceof Element
+    // A press on a clip's body (no modifier) that moves becomes a drag of the clip: a line shows where it goes, Ctrl
+    // leaves a copy. A press without moving is a click, as before; a drag elsewhere (the ruler, a gap) moves the playhead.
+    const pressedClip = onArrangeSegment != null && resizingSegmentRef.current == null && e.target instanceof Element
       ? e.target.closest<HTMLElement>('[data-segment-id]')?.dataset['segmentId']
       : undefined;
     const pressX = e.clientX;
-    // A drag across the recording's sound (simple editor) marks a stretch to quiet, rather than moving the playhead.
-    const pressedSound = simpleMode && onAddQuietStretch != null && pressedClip == null && resizingSegmentRef.current == null && e.target instanceof Element
+    // A drag across the recording's sound marks a stretch to quiet, rather than moving the playhead.
+    const pressedSound = onAddQuietStretch != null && pressedClip == null && resizingSegmentRef.current == null && e.target instanceof Element
       && e.target.closest('[data-audio-lane]') != null && e.target.closest('button') == null;
     let quieting = false;
     const lanePercentAt = (clientX: number) => {
@@ -823,9 +815,9 @@ function Timeline({
     // or the playhead would follow the pointer and playback stay paused.
     window.addEventListener('blur', onMouseUp, { once: true });
     window.addEventListener('mousemove', onMouseMove);
-  }, [fileDurationNonZero, findMouseGesture, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, setCutTime, simpleMode, timelineMap, zoom]);
+  }, [fileDurationNonZero, findMouseGesture, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, setCutTime, timelineMap, zoom]);
 
-  // Simple mode: drag an edge handle of the active clip to trim it (no modifier key needed).
+  // Drag an edge handle of the active clip to trim it (no modifier key needed).
   const onTrimHandleMouseDown = useCallback((edge: 'start' | 'end') => (e: ReactMouseEvent<HTMLElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -1099,14 +1091,16 @@ function Timeline({
   const showWaveformLane = waveformEnabled && !simpleMode;
   const showWaveformHint = showWaveformLane && !shouldShowWaveform;
   const showWaveforms = showWaveformLane && shouldShowWaveform && (waveforms.length > 0 || overviewWaveform != null);
-  // Simple mode draws speed controls on the clip block itself rather than in a lane of their own.
-  const retimeOverlay = simpleMode;
-  const showRetimeLane = !retimeOverlay && retimeSegments.length > 0;
   const lanePx = scrollerWidth * (laneWidthPercent / 100);
   const keyFramesInZoomWindow = useMemo(() => (zoomWindowLength == null ? [] : neighbouringKeyFrames.filter((f) => f.time >= visibleStart && f.time <= visibleStart + zoomWindowLength)), [neighbouringKeyFrames, visibleStart, zoomWindowLength]);
   // Don't show keyframes if too packed together (at current zoom)
   // See https://github.com/mifi/lossless-cut/issues/259
   const areKeyframesTooClose = keyFramesInZoomWindow.length > zoom * 200;
+  // Each keyframe on the recording's strip, and again on a clip shown out of order that holds it.
+  const keyframeMarks = useMemo(() => (shouldShowKeyframes ? keyFramesInZoomWindow.flatMap((f) => [
+    { key: String(f.time), left: toLanePercent(f.time) },
+    ...timelineMap.pieces.flatMap((piece) => (piece.segId != null && f.time >= piece.sourceStart && f.time < piece.sourceEnd ? [{ key: `${piece.segId}:${f.time}`, left: (timelineMap.segmentToDisplay(piece.segId, f.time) / laneDuration) * 100 }] : [])),
+  ]) : []), [keyFramesInZoomWindow, laneDuration, shouldShowKeyframes, timelineMap, toLanePercent]);
   const pxToTime = useCallback((px: number) => timelineMap.toSource((px / Math.max(lanePx, 1)) * laneDuration), [laneDuration, lanePx, timelineMap]);
   // For the sound under the clips: which clips are shown out of order, and the one at a place on the lanes.
   const movedClips = useMemo(() => {
@@ -1120,9 +1114,9 @@ function Timeline({
     ? timelineMap.toSource(Math.min(laneDuration, timelineMap.toDisplay(visibleStart) + (scrollerWidth / lanePx) * laneDuration))
     : (zoomWindowEndTime ?? fileDurationNonZero);
 
-  // Simple mode's filmstrip: tiles of the video's shape at the clip blocks' height, side by side, made only for
-  // the visible stretch and a few tiles either side (in steps of 8 tiles, so scrolling re-renders them rarely).
-  const showFilm = simpleMode && !invertCutSegments;
+  // The filmstrip: tiles of the video's shape at the clip blocks' height, side by side, made only for the visible
+  // stretch and a few tiles either side (in steps of 8 tiles, so scrolling re-renders them rarely).
+  const showFilm = !invertCutSegments;
   const filmTileWidth = filmTileHeight * (filmstrip.aspect ?? 16 / 9);
   const filmStepPx = filmTileWidth * 8;
   const visibleStartPx = (toLanePercent(visibleStart) / 100) * lanePx;
@@ -1155,9 +1149,7 @@ function Timeline({
       <div className={styles['gutter']}>
         <div style={{ height: rulerHeight }} aria-hidden />
         {showWaveformLane && <div className={styles['laneLabel']} style={{ height: waveformHeight }} aria-hidden>{t('Audio')}</div>}
-        {showThumbnails && <div style={{ height: thumbnailsHeight }} aria-hidden />}
-        {showTextLane && <div className={styles['laneLabel']} style={{ height: textHeight, transition: laneHeightTransition }} aria-hidden>{simpleMode ? t('On top') : t('Text')}</div>}
-        {showRetimeLane && <div className={styles['laneLabel']} style={{ height: retimeLaneHeight }} aria-hidden>{t('Speed')}</div>}
+        {showTextLane && <div className={styles['laneLabel']} style={{ height: textHeight, transition: laneHeightTransition }} aria-hidden>{t('On top')}</div>}
         <div className={styles['laneLabel']} style={{ height: clipsHeight, transition: laneHeightTransition }} aria-hidden>{simpleMode ? t('Clips') : t('Segments')}</div>
         {showAudioLane && <div style={{ height: audioHeight, display: 'flex', flexDirection: 'column', transition: laneHeightTransition }}>{audioHeader}</div>}
         {showSoundLane && <div className={styles['laneLabel']} style={{ height: soundHeight + 1 }} aria-hidden><FiMusic /></div>}
@@ -1217,20 +1209,6 @@ function Timeline({
               />
             )}
 
-            {showThumbnails && (
-              <div style={{ height: thumbnailsHeight - 3, width: '100%', position: 'relative', marginBottom: 3 }}>
-                {thumbnails.map((thumbnail, i) => {
-                  const leftPercent = toLanePercent(thumbnail.time);
-                  const nextThumbnail = thumbnails[i + 1];
-                  const nextThumbTime = nextThumbnail ? nextThumbnail.time : fileDurationNonZero;
-                  const maxWidthPercent = (toLanePercent(nextThumbTime) - leftPercent) * 0.9;
-                  return (
-                    <img key={thumbnail.url} src={thumbnail.url} alt="" style={{ position: 'absolute', left: `${leftPercent}%`, height: '100%', boxSizing: 'border-box', maxWidth: `${maxWidthPercent}%`, objectFit: 'cover', borderRadius: 4, pointerEvents: 'none' }} />
-                  );
-                })}
-              </div>
-            )}
-
             {showTextLane && (
               <div className={styles['lane']} style={{ height: textHeight, transition: laneHeightTransition }}>
                 {overlayClips.map((overlayClip) => {
@@ -1283,36 +1261,6 @@ function Timeline({
               </div>
             )}
 
-            {showRetimeLane && (
-              <div className={styles['lane']} style={{ height: retimeLaneHeight, isolation: 'isolate', overflow: 'hidden' }}>
-                {retimeSegments.map(({ seg, index }) => {
-                  const drawn = drawnSegments[index] ?? seg;
-                  const left = toLanePercent(drawn.start);
-                  const dragging = retimeDrag?.segId === seg.segId;
-                  const speed = dragging ? retimeDrag.speed : getSegmentSpeed(seg);
-                  return (
-                    <SegmentRetimeBar
-                      key={seg.segId}
-                      left={`${left}%`}
-                      width={`${toLanePercent(drawn.end ?? seg.end) - left}%`}
-                      speed={speed}
-                      committedSpeed={getSegmentSpeed(seg)}
-                      outputDuration={getSegmentOutputDuration({ ...seg, speed })}
-                      isActive={index === currentSegIndexSafe}
-                      dragging={dragging}
-                      formatTimecode={formatTimecode}
-                      onHandleMouseDown={onRetimeHandleMouseDown(seg, index)}
-                      onSelect={() => setCurrentSegIndex(index)}
-                      onChange={(nextSpeed) => onChangeSegmentSpeed(seg.segId, nextSpeed)}
-                      onEdit={() => onEditSegmentSpeed(index)}
-                      onRemove={() => onRemoveSegmentSpeed(seg.segId)}
-                      onHide={() => onToggleSegmentSpeedControls(seg.segId)}
-                    />
-                  );
-                })}
-              </div>
-            )}
-
             <div
               className={[styles['lane'], styles['clipLane']].join(' ')}
               style={{ height: clipsHeight, transition: [darkModeTransition, laneHeightTransition].filter(Boolean).join(', ') }}
@@ -1356,7 +1304,7 @@ function Timeline({
                     filmTiles={filmTiles}
                     filmLoading={!filmstrip.done}
                     lanePx={lanePx}
-                    onTrimHandleMouseDown={simpleMode ? onTrimHandleMouseDown : undefined}
+                    onTrimHandleMouseDown={onTrimHandleMouseDown}
                     onRemove={clipHandlers.onRemove}
                     removeKeys={removeSegmentKeys}
                     speedKeys={menuKeys?.changeSpeed}
@@ -1365,7 +1313,7 @@ function Timeline({
                 );
               })}
 
-              {retimeOverlay && retimeSegments.map(({ seg, index }) => {
+              {retimeSegments.map(({ seg, index }) => {
                 const drawn = drawnSegments[index] ?? seg;
                 const segLanePercent = getSegmentLanePercent(seg.segId);
                 const left = segLanePercent(drawn.start);
@@ -1374,7 +1322,6 @@ function Timeline({
                 return (
                   <SegmentRetimeBar
                     key={seg.segId}
-                    overlay
                     left={`calc(${left}% + ${retimeOverlayInset}px)`}
                     // max(): a clip narrower than the insets gets no band rather than a negative width.
                     width={`max(0px, calc(${segLanePercent(drawn.end ?? seg.end) - left}% - ${retimeOverlayInset * 2}px))`}
@@ -1383,7 +1330,6 @@ function Timeline({
                     outputDuration={getSegmentOutputDuration({ ...seg, speed })}
                     isActive={index === currentSegIndexSafe}
                     dragging={dragging}
-                    formatTimecode={formatTimecode}
                     onHandleMouseDown={onRetimeHandleMouseDown(seg, index)}
                     onSelect={() => setCurrentSegIndex(index)}
                     onChange={(nextSpeed) => onChangeSegmentSpeed(seg.segId, nextSpeed)}
@@ -1394,8 +1340,8 @@ function Timeline({
                 );
               })}
 
-              {shouldShowKeyframes && !areKeyframesTooClose && keyFramesInZoomWindow.map((f) => (
-                <div key={f.time} style={{ position: 'absolute', top: 0, bottom: 0, left: `${toLanePercent(f.time)}%`, marginLeft: -1, width: 1, background: 'var(--gray-10)', pointerEvents: 'none' }} />
+              {shouldShowKeyframes && !areKeyframesTooClose && keyframeMarks.map(({ key, left }) => (
+                <div key={key} style={{ position: 'absolute', top: 0, bottom: 0, left: `${left}%`, marginLeft: -1, width: 1, background: 'var(--gray-10)', pointerEvents: 'none' }} />
               ))}
             </div>
 
@@ -1417,7 +1363,7 @@ function Timeline({
                 viewportPx={scrollerWidth}
                 onClipClick={setCurrentSegIndex}
                 onClipContextMenu={onEditClipVolume}
-                quiet={simpleMode ? recordingQuiet : undefined}
+                quiet={recordingQuiet}
                 pendingQuiet={pendingQuiet}
                 onEditQuiet={onEditQuiet}
               />

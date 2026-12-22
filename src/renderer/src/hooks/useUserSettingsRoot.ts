@@ -216,8 +216,8 @@ export default function useUserSettingsRoot() {
   useEffect(() => safeSetConfig({ storeWindowBounds }), [storeWindowBounds]);
   const [waveformMode, setWaveformMode] = useState(safeGetConfigInitial('waveformMode'));
   useEffect(() => safeSetConfig({ waveformMode }), [waveformMode]);
-  const [thumbnailsEnabled, setThumbnailsEnabled] = useState(safeGetConfigInitial('thumbnailsEnabled'));
-  useEffect(() => safeSetConfig({ thumbnailsEnabled }), [thumbnailsEnabled]);
+  const [filmstripEnabled, setFilmstripEnabled] = useState(safeGetConfigInitial('filmstripEnabled'));
+  useEffect(() => safeSetConfig({ filmstripEnabled }), [filmstripEnabled]);
   const [keyframesEnabled, setKeyframesEnabled] = useState(safeGetConfigInitial('keyframesEnabled'));
   useEffect(() => safeSetConfig({ keyframesEnabled }), [keyframesEnabled]);
   const [reducedMotion, setReducedMotion] = useState(safeGetConfigInitial('reducedMotion'));
@@ -391,7 +391,7 @@ export default function useUserSettingsRoot() {
       cutFromAdjustmentFrames: setCutFromAdjustmentFrames,
       cutToAdjustmentFrames: setCutToAdjustmentFrames,
       waveformMode: setWaveformMode,
-      thumbnailsEnabled: setThumbnailsEnabled,
+      filmstripEnabled: setFilmstripEnabled,
       keyframesEnabled: setKeyframesEnabled,
     };
     const keys = Object.keys(setters) as ResetByResetAllSettings[];
@@ -513,7 +513,7 @@ export default function useUserSettingsRoot() {
     cutToAdjustmentFrames,
     storeWindowBounds,
     waveformMode,
-    thumbnailsEnabled,
+    filmstripEnabled,
     keyframesEnabled,
     reducedMotion,
     ffmpegHwaccel,
@@ -617,7 +617,7 @@ export default function useUserSettingsRoot() {
     cutToAdjustmentFrames,
     storeWindowBounds,
     waveformMode,
-    thumbnailsEnabled,
+    filmstripEnabled,
     keyframesEnabled,
     reducedMotion,
     ffmpegHwaccel,
@@ -743,7 +743,7 @@ export default function useUserSettingsRoot() {
     setCutToAdjustmentFrames,
     setStoreWindowBounds,
     setWaveformMode,
-    setThumbnailsEnabled,
+    setFilmstripEnabled,
     setKeyframesEnabled,
     prefersReducedMotion,
     setReducedMotion,
