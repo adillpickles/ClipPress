@@ -50,7 +50,7 @@
   font-weight: 600;
 }
 
-/* Simple-mode sections */
+/* Sections: Quality and Files, the same in both editors */
 
 .section {
   display: flex;
@@ -111,8 +111,7 @@
   font-weight: 600;
 }
 
-.choiceBody,
-.helperText {
+.choiceBody {
   color: var(--cp-text-muted);
   font-size: .8125rem;
   line-height: 1.4;
@@ -339,6 +338,13 @@
   font-weight: 600;
 }
 
+/* Advanced mode: an ⓘ after the name. */
+.metaLabelWithHelp {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+
 .metaValue {
   color: var(--cp-text);
   font-size: .8125rem;
@@ -370,131 +376,13 @@
   box-shadow: var(--cp-focus-ring);
 }
 
-/* Advanced mode summary */
-
-.selectionPill {
-  display: inline-flex;
-  align-items: center;
-  width: fit-content;
-  padding: .35rem .65rem;
-  border-radius: var(--cp-radius);
-  background: var(--cp-raised);
-  color: var(--cp-text-muted);
-  font-size: .8125rem;
-  font-weight: 600;
-}
-
-.summaryGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: .75rem;
-}
-
-.summaryCard {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: .5rem;
-  padding: .85rem .95rem;
-  border-radius: var(--cp-radius-lg);
-  border: 1px solid var(--cp-line);
-  background: var(--cp-bg);
-}
-
-.summaryFieldCard {
-  align-items: stretch;
-  gap: .6rem;
-}
-
-.summaryCardWide {
-  grid-column: 1 / -1;
-}
-
 .summaryLabel {
   color: var(--cp-text-muted);
   font-size: .8125rem;
   font-weight: 600;
 }
 
-.summaryValue {
-  color: var(--cp-text);
-  font-size: .875rem;
-  font-weight: 600;
-  line-height: 1.35;
-}
-
-.advancedHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .75rem;
-}
-
-.advancedTableWrap {
-  overflow-x: hidden;
-}
-
-/* The help and settings icons in the advanced table are keyboard buttons too. */
-.iconButton:focus-visible {
-  outline: 2px solid var(--cp-focus-color);
-  outline-offset: 2px;
-  border-radius: 50%;
-}
-
-table.options {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: separate;
-  border-spacing: 0;
-  background: var(--cp-bg);
-  border: 1px solid var(--cp-line);
-  border-radius: var(--cp-radius-lg);
-  padding: .4rem .9rem;
-  box-sizing: border-box;
-  font-size: .875rem;
-}
-
-table.options td {
-  padding: .55rem 0;
-  vertical-align: top;
-  overflow-wrap: anywhere;
-}
-
-table.options tr + tr td {
-  border-top: 1px solid var(--cp-line);
-}
-
-table.options td:first-child {
-  color: var(--cp-text-muted);
-  padding-right: .75rem;
-}
-
-table.options td:nth-child(2) {
-  text-align: right;
-  min-width: 0;
-}
-
-table.options td:last-child {
-  text-align: center;
-}
-
-table.options td > * {
-  max-width: 100%;
-}
-
-table.options select,
-table.options input,
-table.options button {
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
-table.options td:nth-child(2) > div {
-  max-width: 100%;
-}
-
 @media (max-width: 980px) {
-  .summaryGrid,
   .qualityChoices {
     grid-template-columns: 1fr;
   }

@@ -1,12 +1,9 @@
-import type { ChangeEventHandler, FocusEvent, KeyboardEvent } from 'react';
-import { memo, useState, useEffect, useCallback, useId, useRef, useMemo } from 'react';
+import type { ChangeEventHandler, FocusEvent, KeyboardEvent, ReactNode } from 'react';
+import { memo, useState, useEffect, useLayoutEffect, useCallback, useId, useRef, useMemo } from 'react';
 import { useDebounce } from 'use-debounce';
 import { useTranslation } from 'react-i18next';
-import { IoIosHelpCircle } from 'react-icons/io';
-import { motion, AnimatePresence } from 'motion/react';
-import { FaCaretUp, FaEdit, FaExclamationTriangle, FaEye, FaFile, FaUndo } from 'react-icons/fa';
+import { FaExclamationTriangle } from 'react-icons/fa';
 
-import HighlightedText from './HighlightedText';
 import type { GenerateOutFileNames, GeneratedOutFileNames } from '../util/outputNameTemplate';
 import { segNumVariable, segSuffixVariable, extVariable, segTagsVariable, segNumIntVariable, selectedSegNumVariable, selectedSegNumIntVariable } from '../util/outputNameTemplate';
 import useUserSettings from '../hooks/useUserSettings';
@@ -14,7 +11,10 @@ import Switch from './Switch';
 import Select from './Select';
 import TextInput from './TextInput';
 import Button from './Button';
+import AnimatedHeight from './AnimatedHeight';
+import HelpTip from './HelpTip';
 import * as Dialog from './Dialog';
+import styles from './FileNameTemplateEditor.module.css';
 import { dangerColor, warningColor } from '../colors';
 import { exportedFileNameTemplateHelpUrl } from '../../../common/constants';
 
@@ -35,7 +35,9 @@ function FileNameTemplateEditor(opts: {
   ignoreMissingExtensionWarning?: boolean,
   onReset?: (() => void) | undefined,
   resetLabel?: string | undefined,
-  /** Simple mode: put the cursor in the name once it's ready (the user just asked to edit it). */
+  /** Advanced mode: the name's label, where "File name" doesn't say enough. */
+  title?: string | undefined,
+  /** The user just asked to edit the name: put the cursor in it once it's ready (advanced mode: open the template). */
   autoFocus?: boolean | undefined,
 } & ({
   currentSegIndexSafe: number,
@@ -43,7 +45,7 @@ function FileNameTemplateEditor(opts: {
 } | {
   mode: 'merge-segments' | 'merge-files'
 })) {
-  const { template: templateIn, setTemplate, defaultTemplate, generateFileNames, mode, onReset, resetLabel, autoFocus } = opts;
+  const { template: templateIn, setTemplate, defaultTemplate, generateFileNames, mode, onReset, resetLabel, title, autoFocus } = opts;
   const { currentSegIndexSafe } = 'currentSegIndexSafe' in opts ? opts : { currentSegIndexSafe: undefined };
 
   const { safeOutputFileName, toggleSafeOutputFileName, outputFileNameMinZeroPadding, setOutputFileNameMinZeroPadding, simpleMode } = useUserSettings();
@@ -54,7 +56,7 @@ function FileNameTemplateEditor(opts: {
   const [generated, setGenerated] = useState<GeneratedOutFileNames>();
 
   const haveImportantMessage = generated != null && (generated.problems.error != null || generated.problems.sameAsInputFileNameWarning);
-  const [open, setOpen] = useState(haveImportantMessage || simpleMode);
+  const [open, setOpen] = useState(haveImportantMessage || simpleMode || autoFocus === true);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => {
@@ -82,6 +84,8 @@ function FileNameTemplateEditor(opts: {
   const savedBaseNameRef = useRef<string>();
   const autoFocusDoneRef = useRef(false);
   const simpleInputId = useId();
+  const sanitizeId = useId();
+  const paddingId = useId();
 
   const { t } = useTranslation();
 
@@ -154,27 +158,32 @@ function FileNameTemplateEditor(opts: {
     setText(defaultTemplate);
   }, [defaultTemplate, onReset, setTemplate]);
 
-  const handleSampleClick = useCallback(() => {
-    setOpen((v) => !v);
-  }, []);
+  const toggleOpen = useCallback(() => setOpen((v) => !v), []);
 
   const onTextChange = useCallback<ChangeEventHandler<HTMLInputElement>>((e) => setText(e.target.value), []);
 
+  // Where the cursor goes once the inserted variable is in the field.
+  const cursorAfterInsertRef = useRef<number>();
   const onVariableClick = useCallback((variable: string) => {
     const input = inputRef.current;
-    const startPos = input!.selectionStart;
-    const endPos = input!.selectionEnd;
-    if (startPos == null || endPos == null) return;
+    if (input == null) return;
+    const start = input.selectionStart ?? text.length;
+    const end = input.selectionEnd ?? start;
+    const toInsert = formatVariable(variable === segTagsExample ? `${segTagsExample} ?? ''` : variable);
+    cursorAfterInsertRef.current = start + toInsert.length;
+    setText(`${text.slice(0, start)}${toInsert}${text.slice(end)}`);
+  }, [text]);
 
-    const toInsert = variable === segTagsExample ? `${segTagsExample} ?? ''` : variable;
-
-    const newValue = `${text.slice(0, startPos)}${`${formatVariable(toInsert)}${text.slice(endPos)}`}`;
-    setText(newValue);
+  useLayoutEffect(() => {
+    const cursor = cursorAfterInsertRef.current;
+    if (cursor == null) return;
+    cursorAfterInsertRef.current = undefined;
+    inputRef.current?.focus();
+    inputRef.current?.setSelectionRange(cursor, cursor);
   }, [text]);
 
   // In simple mode for merge-files, we auto generate file name, so there will be no ${EXT} variable
   const shouldIgnoreMissingExtension = useMemo(() => simpleMode && mode === 'merge-files', [simpleMode, mode]);
-  const shouldShowAdvancedTemplateControls = !simpleMode;
 
   const currentSeparateSegIndex = mode === 'separate' ? currentSegIndexSafe : undefined;
 
@@ -339,153 +348,102 @@ function FileNameTemplateEditor(opts: {
     );
   }
 
+  const renderProblem = (message: ReactNode, danger = false) => (
+    <div className={styles['problem']}>
+      <FaExclamationTriangle color={danger ? dangerColor : warningColor} aria-hidden />
+      <span>{message}</span>
+    </div>
+  );
+
+  const defaultTitle = mode === 'separate' ? t('File name') : t('Merged file name');
+  const shownName = generated != null ? formatCurrentSegFileOrFirst(generated.fileNames) : undefined;
+  // A name that couldn't be used, with the one used instead.
+  const rejectedName = generated?.originalFileNames != null ? formatCurrentSegFileOrFirst(generated.originalFileNames) : undefined;
+
   return (
-    <>
-      {generated != null && (
-        <div style={{ color: 'var(--gray-10)', fontSize: '.76rem', fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', marginBottom: '.45rem' }}>{
-          (mode === 'merge-files' || mode === 'merge-segments')
-            ? t('Merged filename')
-            : t('Filename')
-          }
+    <div>
+      <div className={styles['header']}>
+        <div className={styles['title']}>
+          {title ?? defaultTitle}
+          <HelpTip>{t('The name is made from a template: text of your own mixed with variables such as the recording\'s name.')}</HelpTip>
         </div>
-      )}
-
-      <div>
-        {generated != null && (
-          <div style={{ marginBottom: '.35rem' }}>
-            <HighlightedText
-              title={open ? t('Close') : t('Edit')}
-              role="button"
-              onClick={handleSampleClick}
-              style={{
-                width: '100%',
-                boxSizing: 'border-box',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '.75rem',
-                padding: '.85rem .95rem',
-                borderRadius: '1rem',
-                border: '1px solid color-mix(in srgb, var(--gray-8) 30%, transparent)',
-                background: 'color-mix(in srgb, var(--gray-1) 86%, transparent)',
-                wordBreak: 'break-word',
-                cursor: 'pointer',
-                textAlign: 'left',
-              }}
-            >
-              <span style={{ minWidth: 0, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {generated.problems.error != null && <FaExclamationTriangle style={{ color: dangerColor, marginRight: '.2em', verticalAlign: 'middle' }} />}
-                {generated.originalFileNames != null && formatCurrentSegFileOrFirst(generated.fileNames)}
-                <span style={generated.originalFileNames != null ? { textDecoration: 'line-through', marginLeft: '.3em', color: dangerColor } : undefined}>
-                  {formatCurrentSegFileOrFirst(generated.originalFileNames ?? generated.fileNames)}
-                </span>
-              </span>
-              {open ? (
-                <FaCaretUp style={{ fontSize: '.9em', marginLeft: '.4em', verticalAlign: 'middle' }} />
-              ) : (
-                <FaEdit style={{ fontSize: '.9em', marginLeft: '.4em', verticalAlign: 'middle' }} />
-              )}
-            </HighlightedText>
-          </div>
-        )}
-
-        <AnimatePresence>
-          {open && (
-            <motion.div
-              key="1"
-              style={{ border: '1px solid color-mix(in srgb, var(--gray-8) 30%, transparent)', padding: '.9rem', borderRadius: '1rem', background: 'color-mix(in srgb, var(--gray-2) 82%, transparent)' }}
-              initial={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }}
-              animate={{ opacity: 1, height: 'auto', marginTop: '.7em', marginBottom: '1em' }}
-              exit={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }}
-            >
-              <div style={{ color: 'var(--gray-10)', fontSize: '.76rem', fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', marginBottom: '.45rem' }}>
-                {simpleMode ? t('Edit filename') : t('Output file name template')}
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto auto', alignItems: 'center', marginBottom: '.35rem', gap: '.55rem' }}>
-                <TextInput ref={inputRef} onChange={onTextChange} value={text} autoComplete="off" autoCapitalize="off" autoCorrect="off" style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '.72rem .8rem', fontSize: '.96rem', borderRadius: '.9rem' }} />
-
-                {generated != null && generated.fileNames.length > 1 && (
-                  <Dialog.Root>
-                    <Dialog.Trigger asChild>
-                      <Button style={{ padding: '.5rem .7rem' }} title={t('Preview')}><FaEye /></Button>
-                    </Dialog.Trigger>
-
-                    <Dialog.Portal>
-                      <Dialog.Overlay />
-                      <Dialog.Content aria-describedby={undefined}>
-                        <Dialog.Title>{t('Resulting segment file names', { count: generated.fileNames.length })}</Dialog.Title>
-
-                        <div style={{ overflowY: 'auto', maxHeight: 400 }}>
-                          {generated.fileNames.map((f) => <div key={f} style={{ marginBottom: '.5em' }}><FaFile style={{ verticalAlign: 'middle', marginRight: '.5em' }} />{f}</div>)}
-                        </div>
-
-                        <Dialog.CloseButton />
-                      </Dialog.Content>
-                    </Dialog.Portal>
-                  </Dialog.Root>
-                )}
-
-                <Button onClick={reset} style={{ padding: '.5rem .8rem' }}><FaUndo style={{ fontSize: '.8em', color: dangerColor, marginRight: '.45em' }} />{resetLabel ?? t('Reset')}</Button>
-              </div>
-
-              {shouldShowAdvancedTemplateControls && (
-                <div style={{ fontSize: '.9em', color: 'var(--gray-11)', display: 'flex', gap: '.3em', flexWrap: 'wrap', alignItems: 'center', marginBottom: '.7em' }}>
-                  {`${t('Variables')}:`}
-
-                  <IoIosHelpCircle fontSize="1.3em" color="var(--gray-12)" role="button" cursor="pointer" onClick={() => electron.shell.openExternal(exportedFileNameTemplateHelpUrl)} />
-                  {availableVariables.map((variable) => (
-                    <span key={variable} role="button" style={{ cursor: 'copy', marginRight: '.2em', textDecoration: 'underline', textDecorationStyle: 'dashed', fontSize: '.9em' }} onClick={() => onVariableClick(variable)}>{variable}</span>
-                  ))}
-                </div>
-              )}
-
-              {shouldShowAdvancedTemplateControls && hasTextNumericPaddedValue && (
-                <div style={{ marginBottom: '.3em' }}>
-                  <Select value={outputFileNameMinZeroPadding} onChange={(e) => setOutputFileNameMinZeroPadding(parseInt(e.target.value, 10))} style={{ marginRight: '.5em', fontSize: '1em' }}>
-                    {Array.from({ length: 10 }).map((_v, i) => i + 1).map((v) => <option key={v} value={v}>{v}</option>)}
-                  </Select>
-                  {t('Minimum numeric padded length')}
-                </div>
-              )}
-
-              {shouldShowAdvancedTemplateControls && (
-                <div title={t('Whether or not to sanitize output file names (sanitizing removes special characters)')} style={{ marginBottom: '.3em' }}>
-                  <Switch checked={safeOutputFileName} onCheckedChange={toggleSafeOutputFileName} style={{ verticalAlign: 'middle', marginRight: '.5em' }} />
-                  <span>{t('Sanitize file names')}</span>
-
-                  {!safeOutputFileName && <FaExclamationTriangle color={warningColor} style={{ marginLeft: '.5em', verticalAlign: 'middle' }} />}
-                </div>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {generated?.problems.error != null ? (
-          <div style={{ marginBottom: '1em' }}>
-            <FaExclamationTriangle color={dangerColor} style={{ verticalAlign: 'middle', marginRight: '.3em' }} />{generated.problems.error}
-          </div>
-        ) : (
-          generated != null && (
-            <>
-              {generated.problems.sameAsInputFileNameWarning && (
-                <div style={{ marginBottom: '1em' }}>
-                  <FaExclamationTriangle style={{ verticalAlign: 'middle', marginRight: '.3em' }} color={warningColor} />
-                  {t('Output file name is the same as the source file name. This increases the risk of accidentally overwriting or deleting source files!')}
-                </div>
-              )}
-
-              {!shouldIgnoreMissingExtension && isMissingExtension && (
-                <div style={{ marginBottom: '1em' }}>
-                  <FaExclamationTriangle style={{ verticalAlign: 'middle', marginRight: '.3em' }} color={warningColor} />
-                  {t('The file name template is missing {{ext}} and will result in a file without the suggested extension. This may result in an unplayable output file.', { ext: extVariableFormatted })}
-                </div>
-              )}
-            </>
-          )
-        )}
+        <Button size="sm" onClick={toggleOpen} aria-expanded={open}>{open ? t('Done') : t('Edit filename')}</Button>
       </div>
-    </>
+
+      <div className={styles['preview']} data-tip={shownName} data-tip-if-cut="">
+        <span className={styles['previewName']} data-cuttable="">
+          {shownName ?? t('Generating preview...')}
+          {rejectedName != null && <span className={styles['rejected']}>{rejectedName}</span>}
+        </span>
+      </div>
+
+      <AnimatedHeight>
+        {open && (
+          <div className={styles['editor']}>
+            <TextInput ref={inputRef} className={styles['template']} aria-label={t('Output file name template')} onChange={onTextChange} value={text} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+
+            <div className={styles['variables']}>
+              {availableVariables.map((variable) => (
+                <button key={variable} type="button" className={styles['variable']} onClick={() => onVariableClick(variable)}>{variable}</button>
+              ))}
+            </div>
+
+            <div className={styles['actions']}>
+              <Button size="sm" onClick={reset}>{resetLabel ?? t('Reset')}</Button>
+
+              {generated != null && generated.fileNames.length > 1 && (
+                <Dialog.Root>
+                  <Dialog.Trigger asChild>
+                    <Button size="sm">{t('Show all {{count}} names', { count: generated.fileNames.length })}</Button>
+                  </Dialog.Trigger>
+
+                  <Dialog.Portal>
+                    <Dialog.Overlay />
+                    <Dialog.Content aria-describedby={undefined} style={{ width: 'min(36rem, 92vw)' }}>
+                      <Dialog.Title>{t('File names')}</Dialog.Title>
+                      <ol className={styles['names']}>
+                        {generated.fileNames.map((name) => <li key={name}>{name}</li>)}
+                      </ol>
+                      <Dialog.CloseButton />
+                    </Dialog.Content>
+                  </Dialog.Portal>
+                </Dialog.Root>
+              )}
+
+              <Button size="sm" variant="ghost" onClick={() => electron.shell.openExternal(exportedFileNameTemplateHelpUrl)}>{t('About the variables')}</Button>
+            </div>
+
+            <div className={styles['setting']}>
+              <label htmlFor={sanitizeId} className={styles['settingName']}>{t('Sanitize file names')}</label>
+              <HelpTip>{t('Whether or not to sanitize output file names (sanitizing removes special characters)')}</HelpTip>
+              {!safeOutputFileName && <FaExclamationTriangle color={warningColor} aria-hidden />}
+              <div className={styles['settingControl']}>
+                <Switch id={sanitizeId} checked={safeOutputFileName} onCheckedChange={toggleSafeOutputFileName} />
+              </div>
+            </div>
+
+            {hasTextNumericPaddedValue && (
+              <div className={styles['setting']}>
+                <label htmlFor={paddingId} className={styles['settingName']}>{t('Minimum numeric padded length')}</label>
+                <div className={styles['settingControl']}>
+                  <Select id={paddingId} value={outputFileNameMinZeroPadding} onChange={(e) => setOutputFileNameMinZeroPadding(parseInt(e.target.value, 10))}>
+                    {Array.from({ length: 10 }, (_v, i) => i + 1).map((v) => <option key={v} value={v}>{v}</option>)}
+                  </Select>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </AnimatedHeight>
+
+      {generated?.problems.error != null && renderProblem(generated.problems.error, true)}
+      {generated != null && generated.problems.error == null && (
+        <>
+          {generated.problems.sameAsInputFileNameWarning && renderProblem(t('Output file name is the same as the source file name. This increases the risk of accidentally overwriting or deleting source files!'))}
+          {!shouldIgnoreMissingExtension && isMissingExtension && renderProblem(t('The file name template is missing {{ext}} and will result in a file without the suggested extension. This may result in an unplayable output file.', { ext: extVariableFormatted }))}
+        </>
+      )}
+    </div>
   );
 }
 

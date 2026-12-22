@@ -9,35 +9,31 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FaExclamationTriangle,
   FaInfoCircle,
-  FaRegCheckCircle,
 } from 'react-icons/fa';
 import i18n from 'i18next';
 import { useTranslation, Trans } from 'react-i18next';
-import { IoIosHelpCircle, IoIosSettings } from 'react-icons/io';
-import { FiChevronDown, FiChevronRight, FiFilm, FiVolume2 } from 'react-icons/fi';
-import type { SweetAlertIcon } from 'sweetalert2';
+import { FiChevronDown, FiChevronRight, FiFilm, FiSettings, FiVolume2 } from 'react-icons/fi';
 import { getSegmentOutputDuration, getSegmentSpeed } from '../segmentSpeed';
 import { hasSegmentCrop } from '../segmentCrop';
 import getExportActionLabel from '../exportActionLabel';
 
 import ExportButton from './ExportButton';
-import ExportModeButton from './ExportModeButton';
 import FileNameTemplateEditor from './FileNameTemplateEditor';
-import HighlightedText from './HighlightedText';
 import Select from './Select';
 import Switch from './Switch';
 import Button from './Button';
 import SegmentedControl from './SegmentedControl';
 import HelpTip from './HelpTip';
 import AnimatedHeight from './AnimatedHeight';
+import SettingRow from './SettingRow';
 
-import { primaryTextColor, warningColor } from '../colors';
+import { warningColor } from '../colors';
 import { withBlur } from '../util';
-import getSwal from '../swal';
 import { isMov as ffmpegIsMov } from '../util/streams';
 import useUserSettings from '../hooks/useUserSettings';
 import styles from './ExportConfirm.module.css';
-import type { SegmentToExport, SizeLimitedEncoderCapabilities } from '../types';
+import settingsStyles from './Settings.module.css';
+import type { ExportMode, SegmentToExport, SizeLimitedEncoderCapabilities } from '../types';
 import type {
   GenerateOutFileNames,
   GeneratedOutFileNames,
@@ -56,7 +52,6 @@ import type {
   SizeLimitAdvancedEncoder,
   SizeLimitAdvancedH264CpuPreset,
   SizeLimitAdvancedNvencPreset,
-  SizeLimitControlMode,
   SizeLimitPreset,
   SizeLimitSimpleFps,
   SizeLimitSimpleResolution,
@@ -65,7 +60,6 @@ import TextInput from './TextInput';
 import type { UseSegments } from '../hooks/useSegments';
 import ExportSheet from './ExportSheet';
 import type { LossyMode } from '../../../main';
-import AnimatedTr from './AnimatedTr';
 import type { Frame } from '../ffmpeg';
 import type { FindNearestKeyframeTime } from '../hooks/useKeyframes';
 import { troubleshootingUrl } from '../../../common/constants';
@@ -88,11 +82,6 @@ const remote = window.require('@electron/remote');
 const { shell } = remote;
 
 const sizeLimitQuickPicksMb = [10, 20, 25, 50, 100];
-
-const rightIconStyle: CSSProperties = {
-  fontSize: '1.2em',
-  verticalAlign: 'middle',
-};
 
 const adjustCutFromValues = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const adjustCutToValues = [
@@ -120,55 +109,15 @@ const h264CpuPresetOptions = [
   'veryslow',
 ] as const satisfies readonly SizeLimitAdvancedH264CpuPreset[];
 
-// Icon buttons in the advanced table; Tab reaches them and Enter or Space presses them, like any button.
-function onIconButtonKeyDown(onClick: () => void) {
-  return (e: KeyboardEvent<SVGElement>) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    e.preventDefault();
-    onClick();
-  };
-}
-
-const HelpIcon = ({
-  onClick,
-  style,
-}: {
-  onClick: () => void;
-  style?: CSSProperties;
-}) => (
-  <IoIosHelpCircle
-    role="button"
-    tabIndex={0}
-    aria-label={i18n.t('Help')}
-    className={styles['iconButton']}
-    onClick={withBlur(onClick)}
-    onKeyDown={onIconButtonKeyDown(onClick)}
-    style={{
-      cursor: 'pointer',
-      color: primaryTextColor,
-      verticalAlign: 'middle',
-      fontSize: '1.5em',
-      ...style,
-    }}
-  />
-);
-
-function ShiftTimes({
-  values,
-  num,
-  setNum,
-}: {
-  values: number[];
-  num: number;
-  setNum: (n: number) => void;
+function ShiftTimes({ id, values, num, setNum }: {
+  id: string,
+  values: number[],
+  num: number,
+  setNum: (n: number) => void,
 }) {
   const { t } = useTranslation();
   return (
-    <Select
-      value={num}
-      onChange={(e) => setNum(Number(e.target.value))}
-      style={{ height: 20, marginLeft: 5 }}
-    >
+    <Select id={id} value={num} onChange={withBlur((e) => setNum(Number(e.target.value)))}>
       {values.map((v) => (
         <option key={v} value={v}>
           {t('{{numFrames}} frames', {
@@ -178,6 +127,18 @@ function ShiftTimes({
         </option>
       ))}
     </Select>
+  );
+}
+
+/** A field's name, with an ⓘ next to it when there's something to explain. */
+function FieldName({ htmlFor, help, children }: { htmlFor: string, help: string | undefined, children: ReactNode }) {
+  const label = <label className={styles['fieldName']} htmlFor={htmlFor}>{children}</label>;
+  if (help == null) return label;
+  return (
+    <div className={styles['fieldNameRow']}>
+      {label}
+      <HelpTip>{help}</HelpTip>
+    </div>
   );
 }
 
@@ -233,28 +194,21 @@ function renderNotice(
   return (
     <div
       key={typeof notice.text === 'string' ? notice.text : undefined}
-      className={[styles['notice'], warning ? styles['noticeWarning'] : styles['noticeInfo']].join(' ')}
+      className={[styles['notice'], warning ? styles['noticeWarning'] : styles['noticeInfo'], ...(url != null ? [styles['noticeWithAction']] : [])].join(' ')}
       style={style}
     >
       {renderNoticeIcon({ warning }, { fontSize: '1em', flexShrink: 0, marginTop: '.15em' })}
       <span style={{ flexGrow: 1 }}>{text}</span>
       {help != null && <HelpTip>{help}</HelpTip>}
-      {url != null && (
-        <IoIosHelpCircle
-          style={{
-            cursor: 'pointer',
-            fontSize: '1.5em',
-            flexShrink: 0,
-            color: primaryTextColor,
-          }}
-          title={i18n.t('Learn more')}
-          role="button"
-          tabIndex={0}
-          onClick={() => shell.openExternal(url)}
-        />
-      )}
+      {url != null && <Button size="sm" onClick={() => shell.openExternal(url)}>{i18n.t('Learn more')}</Button>}
     </div>
   );
+}
+
+/** A notice about one setting, under its name. */
+function renderRowNotice(notice: Notice | undefined) {
+  if (notice == null) return undefined;
+  return notice.warning ? <span className={styles['fieldWarning']}>{notice.text}</span> : notice.text;
 }
 
 function AutoNamePreview({
@@ -821,149 +775,6 @@ function ExportConfirm({
     willMerge,
   ]);
 
-  const exportModeDescription = useMemo(
-    () => ({
-      segments_to_chapters: t(
-        "Don't cut the file, but instead export an unmodified original which has chapters generated from segments",
-      ),
-      merge: t('Auto merge segments to one file after export'),
-      'merge+separate': t(
-        'Auto merge segments into one file after export, but keep exported per-segment files too',
-      ),
-      separate: t('Export each segment to a separate file'),
-    })[effectiveExportMode],
-    [effectiveExportMode, t],
-  );
-
-  const showHelpText = useCallback(
-    ({
-      icon = 'info',
-      timer = 10000,
-      text,
-    }: {
-      icon?: SweetAlertIcon;
-      timer?: number;
-      text: string;
-    }) => getSwal().toast.fire({ icon, timer, text }),
-    [],
-  );
-
-  const onPreserveChaptersPress = useCallback(() => {
-    showHelpText({
-      text: i18n.t('Whether to preserve chapters from source file.'),
-    });
-  }, [showHelpText]);
-
-  const onPreserveMovDataHelpPress = useCallback(() => {
-    showHelpText({
-      text: i18n.t(
-        'Preserve all MOV/MP4 metadata tags (e.g. EXIF, GPS position etc.) from source file? Note that some players have trouble playing back files where all metadata is preserved, like iTunes and other Apple software',
-      ),
-    });
-  }, [showHelpText]);
-
-  const onPreserveMetadataHelpPress = useCallback(() => {
-    showHelpText({
-      text: i18n.t(
-        'Whether to preserve metadata from source file. Default: Global (file metadata), per-track and per-chapter metadata will be copied. Non-global: Only per-track and per-chapter metadata will be copied. None: No metadata will be copied',
-      ),
-    });
-  }, [showHelpText]);
-
-  const onMovFastStartHelpPress = useCallback(() => {
-    showHelpText({
-      text: i18n.t(
-        'Enabling this will allow faster playback of the exported file. This makes processing use 3 times as much export I/O, which is negligible for small files but might slow down exporting of large files.',
-      ),
-    });
-  }, [showHelpText]);
-
-  const onOutFmtHelpPress = useCallback(() => {
-    showHelpText({
-      text: isSizeLimited
-        ? t('Fit a file size always makes an MP4, so it plays almost everywhere.')
-        : i18n.t(
-          "Defaults to same format as input file. You can losslessly change the file format (container) of the file with this option. Not all formats support all codecs. Matroska/MP4/MOV support the most common codecs. Sometimes it's even impossible to export to the same output format as input.",
-        ),
-    });
-  }, [isSizeLimited, showHelpText, t]);
-
-  const onExportEncodeModeHelpPress = useCallback(() => {
-    showHelpText({
-      text: isSizeLimited
-        ? t(
-          'Size-limited export makes a shareable MP4 and retries internally until the file lands under your requested size.',
-        )
-        : t(
-          'Lossless export keeps the original ClipPress workflow and exports without built-in re-encoding.',
-        ),
-    });
-  }, [isSizeLimited, showHelpText, t]);
-
-  const onTargetSizeHelpPress = useCallback(() => {
-    showHelpText({
-      text: t(
-        'ClipPress will try to keep every produced file slightly under this size, so it is ready to share.',
-      ),
-    });
-  }, [showHelpText, t]);
-
-  const onSizeLimitedControlModeHelpPress = useCallback(() => {
-    showHelpText({
-      text: t(
-        'Simple mode chooses a goal-focused preset for you. Advanced mode exposes the exact encoder path, resolution, FPS, preset, and 2-pass option directly.',
-      ),
-    });
-  }, [showHelpText, t]);
-
-  const onSizeLimitedPresetHelpPress = useCallback(() => {
-    showHelpText({
-      text: t(
-        'Max Quality chases the best-looking result under the cap. Quality is the recommended everyday balance. Fast prioritizes speed while keeping the result shareable.',
-      ),
-    });
-  }, [showHelpText, t]);
-
-  const onSizeLimitedResolutionHelpPress = useCallback(() => {
-    showHelpText({
-      text: t(
-        'ClipPress never upscales. Auto follows a gaming-first ladder: it lowers resolution before it lowers FPS, and it never uses 1440p30 in Auto.',
-      ),
-    });
-  }, [showHelpText, t]);
-
-  const onSizeLimitedFpsHelpPress = useCallback(() => {
-    showHelpText({
-      text: t(
-        'Auto keeps the source FPS when it can. For clips above 30 fps, ClipPress only falls to 30 fps after it has already tried lower-resolution options. ClipPress will never increase FPS.',
-      ),
-    });
-  }, [showHelpText, t]);
-
-  const onSizeLimitedAdvancedEncoderHelpPress = useCallback(() => {
-    showHelpText({
-      text: t(
-        'Choose the exact encoder path directly in Advanced mode. AV1 CPU prioritizes premium quality, AV1 GPU prioritizes faster AV1, HEVC CPU and HEVC GPU make files every phone plays and saves, H.264 CPU is the compatibility CPU path, and H.264 GPU is the fastest H.264 path. GPU options use NVIDIA, AMD, or Intel hardware, whichever is present; the preset (p1 fastest to p7 best) is mapped to each vendor.',
-      ),
-    });
-  }, [showHelpText, t]);
-
-  const onSizeLimitedAdvancedTwoPassHelpPress = useCallback(() => {
-    showHelpText({
-      text: t(
-        'Turn this on for 2-pass encoding. CPU encoders run FFmpeg 2-pass and show Pass 1/2 and Pass 2/2 during export. NVIDIA GPUs run their built-in full multipass in a single encode, which is as good and takes about half the time; AMD and Intel GPUs encode once.',
-      ),
-    });
-  }, [showHelpText, t]);
-
-  const onSizeLimitedAdvancedPresetHelpPress = useCallback(() => {
-    showHelpText({
-      text: t(
-        'Advanced mode exposes the encoder’s real preset ladder. Lower SVT-AV1 numbers and higher NVENC or x264 preset levels usually trade more time for more compression efficiency.',
-      ),
-    });
-  }, [showHelpText, t]);
-
   const handleExportEncodeModeChange = useCallback(
     (value: ExportEncodeMode) => {
       setExportEncodeMode(value);
@@ -978,8 +789,14 @@ function ExportConfirm({
   );
 
   const handleQuickExportModeChange = useCallback(
-    (value: 'separate' | 'merge' | 'merge+separate') => {
+    (value: ExportMode) => {
       switch (value) {
+        case 'segments_to_chapters': {
+          setAutoMerge(false);
+          setAutoDeleteMergedSegments(false);
+          setSegmentsToChaptersOnly(true);
+          break;
+        }
         case 'merge': {
           setAutoMerge(true);
           setAutoDeleteMergedSegments(true);
@@ -1036,17 +853,6 @@ function ExportConfirm({
       setSizeLimitSimpleFpsTouched,
       sizeLimitControlMode,
     ],
-  );
-
-  const presetDescription = useMemo(
-    () => ({
-      max_quality: t(
-        'Best-looking result under the limit. Slower is acceptable.',
-      ),
-      quality: t('Recommended everyday balance for most shareable clips.'),
-      fast: t('Good everyday shareable quality with quicker export.'),
-    })[sizeLimitPreset],
-    [sizeLimitPreset, t],
   );
 
   const effectiveSizeLimitedTransformSettings = useMemo(
@@ -1347,97 +1153,14 @@ function ExportConfirm({
     });
   }, [advancedPresetOptions, sizeLimitAdvancedEncoder, t]);
 
-  const onKeyframeCutHelpPress = useCallback(() => {
-    showHelpText({
-      text: i18n.t(
-        'With "keyframe cut", we will cut at the nearest keyframe before the desired start cutpoint. This is recommended for most files. With "Normal cut" you may have to manually set the cutpoint a few frames before the next keyframe to achieve a precise cut',
-      ),
-    });
-  }, [showHelpText]);
-
-  const onSmartCutHelpPress = useCallback(() => {
-    showHelpText({
-      text: i18n.t(
-        'This experimental feature will re-encode the part of the video from the cutpoint until the next keyframe in order to attempt to make a 100% accurate cut. It only works on some files. Reports so far suggest better luck with some h264 files and only a few h265 files. See more here: {{url}}',
-        { url: 'https://github.com/mifi/lossless-cut/issues/126' },
-      ),
-    });
-  }, [showHelpText]);
-
-  const onTracksHelpPress = useCallback(() => {
-    showHelpText({
-      text: isSizeLimited
-        ? t('Fit a file size keeps the main video and one audio track, so the file is easy to share.')
-        : i18n.t(
-          'Not all formats support all track types, and ClipPress is unable to properly cut some track types, so you may have to sacrifice some tracks by disabling them in order to get correct result.',
-        ),
-    });
-  }, [isSizeLimited, showHelpText, t]);
-
-  const onSegmentsToChaptersHelpPress = useCallback(() => {
-    showHelpText({
-      text: i18n.t(
-        'When merging, do you want to create chapters in the merged file, according to the cut segments? NOTE: This may dramatically increase processing time',
-      ),
-    });
-  }, [showHelpText]);
-
-  const onPreserveMetadataOnMergeHelpPress = useCallback(() => {
-    showHelpText({
-      text: i18n.t(
-        'When merging, do you want to preserve metadata from your original file? NOTE: This may dramatically increase processing time',
-      ),
-    });
-  }, [showHelpText]);
-
-  const onCutFileTemplateHelpPress = useCallback(() => {
-    showHelpText({
-      text: i18n.t(
-        'You can customize the file name of the output segment(s) using special variables.',
-        { count: segmentsToExport.length },
-      ),
-    });
-  }, [segmentsToExport.length, showHelpText]);
-
-  const onCutMergedFileTemplateHelpPress = useCallback(() => {
-    showHelpText({
-      text: i18n.t(
-        'You can customize the file name of the merged file using special variables.',
-      ),
-    });
-  }, [showHelpText]);
-
-  const onExportModeHelpPress = useCallback(() => {
-    showHelpText({ text: exportModeDescription });
-  }, [exportModeDescription, showHelpText]);
-
-  const onAvoidNegativeTsHelpPress = useCallback(() => {
-    // https://ffmpeg.org/ffmpeg-all.html#Format-Options
-    // https://github.com/mifi/lossless-cut/issues/1206
-    const texts = {
-      make_non_negative: i18n.t(
-        'Shift timestamps to make them non-negative. Also note that this affects only leading negative timestamps, and not non-monotonic negative timestamps.',
-      ),
-      make_zero: i18n.t(
-        'Shift timestamps so that the first timestamp is 0. (ClipPress default)',
-      ),
-      auto: i18n.t('Enables shifting when required by the target format.'),
-      disabled: i18n.t('Disables shifting of timestamp.'),
-    };
-    showHelpText({ text: `${avoidNegativeTs}: ${texts[avoidNegativeTs]}` });
-  }, [avoidNegativeTs, showHelpText]);
-
-  const onCutFromAdjustmentFramesHelpPress = useCallback(() => {
-    showHelpText({
-      text: i18n.t(
-        'This option allows you to shift all segment start times forward by one or more frames before cutting. This can be useful if the output video starts from the wrong (preceding) keyframe.',
-      ),
-    });
-  }, [showHelpText]);
-
-  const onFfmpegExperimentalHelpPress = useCallback(() => {
-    showHelpText({ text: t('Enable experimental ffmpeg features flag?') });
-  }, [showHelpText, t]);
+  // https://ffmpeg.org/ffmpeg-all.html#Format-Options
+  // https://github.com/mifi/lossless-cut/issues/1206
+  const avoidNegativeTsDescription = {
+    make_non_negative: t('Shift timestamps to make them non-negative. Also note that this affects only leading negative timestamps, and not non-monotonic negative timestamps.'),
+    make_zero: t('Shift timestamps so that the first timestamp is 0. (ClipPress default)'),
+    auto: t('Enables shifting when required by the target format.'),
+    disabled: t('Disables shifting of timestamp.'),
+  }[avoidNegativeTs];
 
   const canEditSegTemplate = !willMerge || !autoDeleteMergedSegments;
 
@@ -1577,8 +1300,13 @@ function ExportConfirm({
     setSizeLimitControlMode('simple');
     setSizeLimitPreset(value);
   }, [selectedSizeLimitedFps, selectedSizeLimitedResolution, setSizeLimitAdvancedFps, setSizeLimitAdvancedResolution, setSizeLimitControlMode, setSizeLimitPreset, startCustomFromPreset]);
-  // Simple mode has its own short "More options" panel; the full table is for advanced mode.
-  const shouldRenderAdvancedTable = !simpleMode;
+
+  // The simple editor starts Custom settings from the preset you were on. In advanced mode they're settings of their
+  // own, kept as they were left.
+  const toggleCustomSettings = useCallback(() => {
+    if (simpleMode) handlePresetChoice(isCustomSizeLimit ? sizeLimitPreset : 'custom');
+    else setSizeLimitControlMode(isCustomSizeLimit ? 'simple' : 'advanced');
+  }, [handlePresetChoice, isCustomSizeLimit, setSizeLimitControlMode, simpleMode, sizeLimitPreset]);
 
   // Original quality in simple mode names files automatically too, shown read-only like Fit a file size; only
   // "Use custom filename" opens the editor. A live field there saved its preview as a fixed name on a mere click
@@ -1653,6 +1381,7 @@ function ExportConfirm({
       <FileNameTemplateEditor
         key={nameEditorKey}
         mode="separate"
+        title={willMerge ? t('Clip file names') : undefined}
         template={
           isSizeLimited
             ? (sizeLimitCutFileTemplate ?? defaultSizeLimitedCutFileTemplate)
@@ -1707,7 +1436,7 @@ function ExportConfirm({
 
   return (
     <ExportSheet
-      width={simpleMode ? '40rem' : '58em'}
+      width={simpleMode ? '40rem' : '44rem'}
       visible={visible}
       title={t('Export')}
       subtitle={exportSummary}
@@ -1729,329 +1458,347 @@ function ExportConfirm({
       ) : null)}
     >
       <div className={styles['sheetContent']}>
-        {/* The simple editor shows these under the quality choice instead, so they don't move it. */}
-        {!simpleMode && notices.generic.length > 0 && (
-          <div className={styles['noticeStack']}>
-            {notices.generic.map((notice) => renderNotice(notice, {}))}
+        <section className={styles['section']}>
+          <div className={styles['sectionHeading']}>{t('Quality')}</div>
+
+          <div>
+            {/* The chosen card takes focus when the sheet opens (data-autofocus, see ExportSheet). */}
+            <div className={styles['qualityChoices']} role="radiogroup" aria-label={t('Quality')} onKeyDown={onRadioGroupKeyDown}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!isSizeLimited}
+                tabIndex={!isSizeLimited ? 0 : -1}
+                data-autofocus={!isSizeLimited || undefined}
+                className={[styles['choiceCard'], ...(!isSizeLimited ? [styles['choiceCardActive']] : [])].join(' ')}
+                onClick={() => handleExportEncodeModeChange('lossless')}
+              >
+                <span className={styles['choiceTitle']}>{simpleMode ? t('Original quality') : t('Lossless export')}</span>
+                <span className={styles['choiceBody']}>{simpleMode ? t('The picture as it is. Files can be large.') : t('Copies the tracks as they are. Files can be large.')}</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={isSizeLimited}
+                tabIndex={isSizeLimited ? 0 : -1}
+                data-autofocus={isSizeLimited || undefined}
+                className={[styles['choiceCard'], ...(isSizeLimited ? [styles['choiceCardActive']] : [])].join(' ')}
+                onClick={() => handleExportEncodeModeChange('size_limited')}
+              >
+                <span className={styles['choiceTitle']}>{simpleMode ? t('Fit a file size') : t('Limit file size')}</span>
+                <span className={styles['choiceBody']}>{simpleMode ? t('Stays under a size you pick.') : t('Re-encodes to an MP4 under a size you pick.')}</span>
+              </button>
+            </div>
+
+            {/* Under the quality choice, in the room the size options use: notices, then the size options. A switch
+                of quality changes as little as possible here, and the height eases. */}
+            <AnimatedHeight>
+              <div className={styles['qualityDetails']}>
+                {notices.generic.length > 0 && (
+                  <div className={styles['noticeStack']}>
+                    {notices.generic.map((notice) => renderNotice(notice, {}))}
+                  </div>
+                )}
+
+                {/* Smart cut can only be switched on in advanced mode, but it still changes an Original quality
+                    export here, so say so (without naming a mode that may be hidden) and offer a way to turn it off. */}
+                {simpleMode && !isSizeLimited && notices.specific['smartCut'] != null && (
+                  <div className={[styles['notice'], styles['noticeWarning'], styles['noticeWithAction']].join(' ')}>
+                    {renderNoticeIcon({ warning: true }, { fontSize: '1em' })}
+                    <span style={{ flexGrow: 1 }}>{t('Smart cut is on. It\'s experimental and doesn\'t work with every file.')}</span>
+                    <Button size="sm" onClick={turnOffSmartCut}>{t('Turn off')}</Button>
+                  </div>
+                )}
+
+                {isSizeLimited && (
+                  <div className={[styles['fields'], styles['fieldsAppearing']].join(' ')}>
+                    <div className={styles['field']}>
+                      <FieldName htmlFor="size-limit-mb" help={simpleMode ? undefined : t('Every exported file stays slightly under this.')}>{t('Size limit')}</FieldName>
+                      <div className={[styles['fieldControl'], styles['sizeControl']].join(' ')}>
+                        <div className={styles['sizeInput']}>
+                          <SizeLimitMbInput
+                            id="size-limit-mb"
+                            value={sizeLimitMb}
+                            onChange={setSizeLimitMb}
+                            style={{ width: '5.5em', flexGrow: 0, textAlign: 'right' }}
+                          />
+                          <span className={styles['unit']}>{t('MB')}</span>
+                        </div>
+                        <div className={styles['quickPicks']}>
+                          {sizeLimitQuickPicksMb.map((mb) => (
+                            <button
+                              key={mb}
+                              type="button"
+                              className={[styles['quickPick'], ...(sizeLimitMb === mb ? [styles['quickPickActive']] : [])].join(' ')}
+                              onClick={() => setSizeLimitMb(mb)}
+                            >
+                              {mb}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* The picture's own settings: with the picture left out they change nothing, so they fade and can't be used
+                        (the summary under the title says it's a sound file). */}
+                    <div className={styles['pictureOnly']} data-off={soundOnlyFileType != null} ref={pictureOnlyRef}>
+                      <div className={styles['presetCards']} role="radiogroup" aria-label={t('Preset')} onKeyDown={onRadioGroupKeyDown}>
+                        {([
+                          { value: 'max_quality', title: t('Max Quality'), body: t('Best picture, slower') },
+                          { value: 'quality', title: t('Quality'), body: t('The everyday choice') },
+                          { value: 'fast', title: t('Fast'), body: t('Quickest export') },
+                        ] as const).map(({ value, title, body }) => {
+                          const checked = !isCustomSizeLimit && sizeLimitPreset === value;
+                          return (
+                            <button
+                              key={value}
+                              type="button"
+                              role="radio"
+                              aria-checked={checked}
+                              // With Custom on, no card is chosen; the last preset stays the group's Tab stop.
+                              tabIndex={sizeLimitPreset === value ? 0 : -1}
+                              className={[styles['presetCard'], ...(checked ? [styles['presetCardActive']] : [])].join(' ')}
+                              onClick={() => handlePresetChoice(value)}
+                            >
+                              <span className={styles['presetTitle']}>{title}</span>
+                              <span className={styles['presetBody']}>{body}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className={styles['customRow']}>
+                        <button
+                          type="button"
+                          className={[styles['customToggle'], ...(isCustomSizeLimit ? [styles['customToggleActive']] : [])].join(' ')}
+                          aria-expanded={isCustomSizeLimit}
+                          onClick={toggleCustomSettings}
+                        >
+                          {isCustomSizeLimit ? <FiChevronDown aria-hidden /> : <FiChevronRight aria-hidden />}
+                          {t('Custom settings')}
+                        </button>
+                      </div>
+
+                      {isCustomSizeLimit && (
+                        <div className={styles['customPanel']}>
+                          <div className={styles['field']}>
+                            <FieldName htmlFor="size-limit-encoder" help={simpleMode ? undefined : t('AV1 looks best at small sizes, HEVC plays and saves on every phone, H.264 plays everywhere. The CPU looks a little better, the graphics card (NVIDIA, AMD or Intel) is much faster.')}>{t('Encoder')}</FieldName>
+                            <div className={styles['fieldControl']}>
+                              <Select
+                                id="size-limit-encoder"
+                                value={sizeLimitAdvancedEncoder}
+                                onChange={withBlur((e) => setSizeLimitAdvancedEncoder(e.target.value as SizeLimitAdvancedEncoder))}
+                              >
+                                {/* HEVC first, the presets' format; in each pair the card's first, as the presets use it. */}
+                                <option value="hevc_nvenc" disabled={encoderCapabilities != null && gpuHevcEncoder == null}>
+                                  {gpuHevcEncoder != null ? t('HEVC GPU ({{vendor}})', { vendor: gpuVendorLabels[gpuHevcEncoder.vendor] }) : t('HEVC GPU')}
+                                </option>
+                                <option value="hevc_cpu" disabled={encoderCapabilities != null && encoderCapabilities.libx265 !== true}>{t('HEVC CPU (x265)')}</option>
+                                <option value="av1_nvenc" disabled={encoderCapabilities != null && gpuAv1Encoder == null}>
+                                  {gpuAv1Encoder != null ? t('AV1 GPU ({{vendor}})', { vendor: gpuVendorLabels[gpuAv1Encoder.vendor] }) : t('AV1 GPU')}
+                                </option>
+                                <option value="av1_cpu" disabled={encoderCapabilities != null && !encoderCapabilities.libsvtav1}>{t('AV1 CPU (SVT-AV1)')}</option>
+                                <option value="h264_nvenc" disabled={encoderCapabilities != null && gpuH264Encoder == null}>
+                                  {gpuH264Encoder != null ? t('H.264 GPU ({{vendor}})', { vendor: gpuVendorLabels[gpuH264Encoder.vendor] }) : t('H.264 GPU')}
+                                </option>
+                                <option value="h264_cpu" disabled={encoderCapabilities != null && !encoderCapabilities.libx264}>{t('H.264 CPU (x264)')}</option>
+                              </Select>
+                              {advancedEncoderUnavailableMessage != null && (
+                                <div className={styles['fieldWarning']}>{advancedEncoderUnavailableMessage}</div>
+                              )}
+                            </div>
+                          </div>
+                          <div className={styles['field']}>
+                            <div className={styles['fieldNameRow']}>
+                              <label className={styles['fieldName']} htmlFor="size-limit-encoder-preset">{t('Speed')}</label>
+                              <HelpTip>{t('Faster finishes sooner. Slower takes longer but looks better at the same file size.')}</HelpTip>
+                            </div>
+                            <div className={styles['fieldControl']}>
+                              <Select
+                                id="size-limit-encoder-preset"
+                                value={advancedPresetValue}
+                                onChange={withBlur((e) => handleAdvancedPresetChange(e.target.value))}
+                              >
+                                {customSpeedOptions.map(({ value, label }) => (
+                                  <option key={value} value={value}>{label}</option>
+                                ))}
+                              </Select>
+                            </div>
+                          </div>
+                          <div className={styles['field']}>
+                            <div className={styles['fieldNameRow']}>
+                              <div className={styles['fieldName']}>{t('2-pass')}</div>
+                              <HelpTip>{t('Goes over the clip twice to land closer to the size limit and look a little better, but takes longer. NVIDIA graphics cards do both in a single go; AMD and Intel cards always go over it once.')}</HelpTip>
+                            </div>
+                            <div className={[styles['fieldControl'], styles['switchControl']].join(' ')}>
+                              <Switch checked={sizeLimitAdvancedTwoPass} onCheckedChange={setSizeLimitAdvancedTwoPass} aria-label={t('2-pass')} />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className={styles['field']}>
+                        <FieldName htmlFor="size-limit-resolution" help={simpleMode ? undefined : t('Auto lowers the resolution before the frame rate. The picture is never made larger.')}>{t('Resolution')}</FieldName>
+                        <div className={styles['fieldControl']}>
+                          <Select
+                            id="size-limit-resolution"
+                            value={selectedSizeLimitedResolution}
+                            title={sizeLimitedResolutionDescription}
+                            onChange={withBlur((e) => handleSizeLimitedResolutionChange(
+                                e.target.value as SizeLimitSimpleResolution,
+                            ))}
+                          >
+                            {sizeLimitedResolutionOptions.map((value) => (
+                              <option key={value} value={value}>
+                                {
+                                    {
+                                      auto: t('Auto (recommended)'),
+                                      source: t('Keep source'),
+                                      '720p': '720p',
+                                      '1080p': '1080p',
+                                      '1440p': '1440p',
+                                    }[value]
+                                  }
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                      </div>
+
+                      <div className={styles['field']}>
+                        <FieldName htmlFor="size-limit-fps" help={simpleMode ? undefined : t('Auto keeps the recording\'s frame rate, and drops to 30 fps only when a lower resolution isn\'t enough. It is never raised.')}>{t('Frame rate')}</FieldName>
+                        <div className={styles['fieldControl']}>
+                          <Select
+                            id="size-limit-fps"
+                            value={selectedSizeLimitedFps}
+                            title={sizeLimitedFpsDescription}
+                            onChange={withBlur((e) => handleSizeLimitedFpsChange(
+                                e.target.value as SizeLimitSimpleFps,
+                            ))}
+                          >
+                            {sizeLimitedFpsOptions.map((value) => (
+                              <option key={value} value={value}>
+                                {
+                                    {
+                                      auto: t('Auto (recommended)'),
+                                      source: t('Keep source'),
+                                      '30fps': t('30 fps'),
+                                    }[value]
+                                  }
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                      </div>
+                    </div>
+                    {advancedH264TargetWarningMessage != null && (
+                      <div className={styles['fieldWarning']}>{advancedH264TargetWarningMessage}</div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </AnimatedHeight>
           </div>
-        )}
+        </section>
+
+        <section className={styles['section']}>
+          <div className={styles['sectionHeading']}>{t('Files')}</div>
+
+          {simpleMode && effectiveExportMode === 'segments_to_chapters' && (
+            <div className={styles['fieldHint']}>
+              {t('Chapters-only export is on: the recording is kept whole, with chapters made from the clips. Pick one of these to export clips instead.')}
+            </div>
+          )}
+          <SegmentedControl<ExportMode>
+            ariaLabel={t('Files')}
+            value={simpleMode && effectiveExportMode === 'segments_to_chapters' ? undefined : effectiveExportMode}
+            onChange={handleQuickExportModeChange}
+            options={[
+              { value: 'separate', label: t('One file per clip') },
+              { value: 'merge', label: t('One merged file'), disabled: segmentsOrInverse.selected.length < 2, title: segmentsOrInverse.selected.length < 2 ? t('Needs two or more clips') : t('Joins the clips into one video, in the order of the clips list') },
+              { value: 'merge+separate', label: t('Both'), disabled: segmentsOrInverse.selected.length < 2, title: segmentsOrInverse.selected.length < 2 ? t('Needs two or more clips') : t('One file per clip, plus one merged file') },
+              ...(!simpleMode ? [{ value: 'segments_to_chapters' as const, label: t('Chapters only'), disabled: isSizeLimited, title: isSizeLimited ? t('Only with a lossless export') : t('Keeps the recording whole and adds a chapter for each segment') }] : []),
+            ]}
+          />
+
+          {!simpleMode && renderNotice(notices.specific['exportMode'], {})}
+
+          <div className={styles['fileNames']}>
+            {(!willMerge || canEditSegTemplate) && separateFileName}
+            {mergedFileName}
+          </div>
+
+          <div className={styles['metaRows']}>
+            <div className={styles['metaRow']}>
+              <div className={styles['metaLabel']}>{t('Save to')}</div>
+              <div className={styles['metaValue']} title={outputDir}>{outputDir}</div>
+              {simpleMode ? (
+                <OutDirButtons size="sm">{t('Change')}</OutDirButtons>
+              ) : (
+                <OutDirSelector>
+                  <Button size="sm">{t('Change')}</Button>
+                </OutDirSelector>
+              )}
+            </div>
+            {/* The recording's own tracks as toggles (blue is in the export, grey is left out), and one "+N" for the
+                rest (added files, more sounds), which opens Tracks. Fit a file size, text, speed and zoom always
+                need the recording's picture: its chip is locked on, and says why on hover. */}
+            <div className={styles['metaRow']}>
+              {simpleMode ? <div className={styles['metaLabel']}>{t('Tracks')}</div> : (
+                <div className={[styles['metaLabel'], styles['metaLabelWithHelp']].join(' ')}>
+                  {t('Tracks')}
+                  <HelpTip>
+                    {isSizeLimited
+                      ? t('A file size limit keeps the main video and one audio track, so the file is easy to share.')
+                      : t('Not every format can hold every kind of track, and some can\'t be cut properly. Leave those out if the export goes wrong.')}
+                  </HelpTip>
+                </div>
+              )}
+              {simpleMode ? (
+                <div className={styles['keepToggles']}>
+                  {shownTracks.map(({ key, kind, label, kept, toggle }) => {
+                    const locked = lockedTrack?.key === key;
+                    const Icon = kind === 'video' ? FiFilm : FiVolume2;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={kept || locked}
+                        // Not `disabled`: a disabled button gets no hover, and its hint says why it stays.
+                        aria-disabled={locked}
+                        title={locked ? lockedTrack.hint : undefined}
+                        className={[styles['keepToggle'], ...(kept || locked ? [styles['keepToggleOn']] : []), ...(locked ? [styles['keepToggleLocked']] : [])].join(' ')}
+                        onClick={locked ? undefined : toggle}
+                      >
+                        <Icon aria-hidden />
+                        {label}
+                      </button>
+                    );
+                  })}
+                  {moreTracks.length > 0 && (
+                    <button
+                      type="button"
+                      className={[styles['keepToggle'], styles['moreTracks']].join(' ')}
+                      title={t('{{count}} more tracks', { count: moreTracks.length })}
+                      onClick={onShowStreamsSelectorClick}
+                    >
+                      {`+${moreTracks.length}`}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className={styles['metaValue']}>{t('Keeping {{kept}} of {{count}} tracks', { kept: numStreamsToCopy, count: numStreamsTotal })}</div>
+                  <Button size="sm" onClick={onShowStreamsSelectorClick}>{t('Change')}</Button>
+                </>
+              )}
+            </div>
+            {renderNotice(notices.specific['problematicStreams'], { style: { marginTop: '.25rem' } })}
+          </div>
+        </section>
 
         {simpleMode ? (
           <>
-            <section className={styles['section']}>
-              <div className={styles['sectionHeading']}>{t('Quality')}</div>
-
-              <div>
-                {/* The chosen card takes focus when the sheet opens (data-autofocus, see ExportSheet). */}
-                <div className={styles['qualityChoices']} role="radiogroup" aria-label={t('Quality')} onKeyDown={onRadioGroupKeyDown}>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={!isSizeLimited}
-                    tabIndex={!isSizeLimited ? 0 : -1}
-                    data-autofocus={!isSizeLimited || undefined}
-                    className={[styles['choiceCard'], ...(!isSizeLimited ? [styles['choiceCardActive']] : [])].join(' ')}
-                    onClick={() => handleExportEncodeModeChange('lossless')}
-                  >
-                    <span className={styles['choiceTitle']}>{t('Original quality')}</span>
-                    <span className={styles['choiceBody']}>{t('The picture as it is. Files can be large.')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={isSizeLimited}
-                    tabIndex={isSizeLimited ? 0 : -1}
-                    data-autofocus={isSizeLimited || undefined}
-                    className={[styles['choiceCard'], ...(isSizeLimited ? [styles['choiceCardActive']] : [])].join(' ')}
-                    onClick={() => handleExportEncodeModeChange('size_limited')}
-                  >
-                    <span className={styles['choiceTitle']}>{t('Fit a file size')}</span>
-                    <span className={styles['choiceBody']}>{t('Stays under a size you pick.')}</span>
-                  </button>
-                </div>
-
-                {/* Under the quality choice, in the room the size options use: notices, then the size options. A switch
-                    of quality changes as little as possible here, and the height eases. */}
-                <AnimatedHeight>
-                  <div className={styles['qualityDetails']}>
-                    {notices.generic.length > 0 && (
-                      <div className={styles['noticeStack']}>
-                        {notices.generic.map((notice) => renderNotice(notice, {}))}
-                      </div>
-                    )}
-
-                    {/* Smart cut can only be switched on in advanced mode, but it still changes an Original quality
-                        export here, so say so (without naming a mode that may be hidden) and offer a way to turn it off. */}
-                    {!isSizeLimited && notices.specific['smartCut'] != null && (
-                      <div className={[styles['notice'], styles['noticeWarning'], styles['noticeWithAction']].join(' ')}>
-                        {renderNoticeIcon({ warning: true }, { fontSize: '1em' })}
-                        <span style={{ flexGrow: 1 }}>{t('Smart cut is on. It\'s experimental and doesn\'t work with every file.')}</span>
-                        <Button size="sm" onClick={turnOffSmartCut}>{t('Turn off')}</Button>
-                      </div>
-                    )}
-
-                    {isSizeLimited && (
-                      <div className={[styles['fields'], styles['fieldsAppearing']].join(' ')}>
-                        <div className={styles['field']}>
-                          <label className={styles['fieldName']} htmlFor="size-limit-mb">{t('Size limit')}</label>
-                          <div className={[styles['fieldControl'], styles['sizeControl']].join(' ')}>
-                            <div className={styles['sizeInput']}>
-                              <SizeLimitMbInput
-                                id="size-limit-mb"
-                                value={sizeLimitMb}
-                                onChange={setSizeLimitMb}
-                                style={{ width: '5.5em', flexGrow: 0, textAlign: 'right' }}
-                              />
-                              <span className={styles['unit']}>{t('MB')}</span>
-                            </div>
-                            <div className={styles['quickPicks']}>
-                              {sizeLimitQuickPicksMb.map((mb) => (
-                                <button
-                                  key={mb}
-                                  type="button"
-                                  className={[styles['quickPick'], ...(sizeLimitMb === mb ? [styles['quickPickActive']] : [])].join(' ')}
-                                  onClick={() => setSizeLimitMb(mb)}
-                                >
-                                  {mb}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* The picture's own settings: with the picture left out they change nothing, so they fade and can't be used
-                            (the summary under the title says it's a sound file). */}
-                        <div className={styles['pictureOnly']} data-off={soundOnlyFileType != null} ref={pictureOnlyRef}>
-                          <div className={styles['presetCards']} role="radiogroup" aria-label={t('Preset')} onKeyDown={onRadioGroupKeyDown}>
-                            {([
-                              { value: 'max_quality', title: t('Max Quality'), body: t('Best picture, slower') },
-                              { value: 'quality', title: t('Quality'), body: t('The everyday choice') },
-                              { value: 'fast', title: t('Fast'), body: t('Quickest export') },
-                            ] as const).map(({ value, title, body }) => {
-                              const checked = !isCustomSizeLimit && sizeLimitPreset === value;
-                              return (
-                                <button
-                                  key={value}
-                                  type="button"
-                                  role="radio"
-                                  aria-checked={checked}
-                                  // With Custom on, no card is chosen; the last preset stays the group's Tab stop.
-                                  tabIndex={sizeLimitPreset === value ? 0 : -1}
-                                  className={[styles['presetCard'], ...(checked ? [styles['presetCardActive']] : [])].join(' ')}
-                                  onClick={() => handlePresetChoice(value)}
-                                >
-                                  <span className={styles['presetTitle']}>{title}</span>
-                                  <span className={styles['presetBody']}>{body}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          <div className={styles['customRow']}>
-                            <button
-                              type="button"
-                              className={[styles['customToggle'], ...(isCustomSizeLimit ? [styles['customToggleActive']] : [])].join(' ')}
-                              aria-expanded={isCustomSizeLimit}
-                              onClick={() => handlePresetChoice(isCustomSizeLimit ? sizeLimitPreset : 'custom')}
-                            >
-                              {isCustomSizeLimit ? <FiChevronDown aria-hidden /> : <FiChevronRight aria-hidden />}
-                              {t('Custom settings')}
-                            </button>
-                          </div>
-
-                          {isCustomSizeLimit && (
-                            <div className={styles['customPanel']}>
-                              <div className={styles['field']}>
-                                <label className={styles['fieldName']} htmlFor="size-limit-encoder">{t('Encoder')}</label>
-                                <div className={styles['fieldControl']}>
-                                  <Select
-                                    id="size-limit-encoder"
-                                    value={sizeLimitAdvancedEncoder}
-                                    onChange={withBlur((e) => setSizeLimitAdvancedEncoder(e.target.value as SizeLimitAdvancedEncoder))}
-                                  >
-                                    {/* HEVC first, the presets' format; in each pair the card's first, as the presets use it. */}
-                                    <option value="hevc_nvenc" disabled={encoderCapabilities != null && gpuHevcEncoder == null}>
-                                      {gpuHevcEncoder != null ? t('HEVC GPU ({{vendor}})', { vendor: gpuVendorLabels[gpuHevcEncoder.vendor] }) : t('HEVC GPU')}
-                                    </option>
-                                    <option value="hevc_cpu" disabled={encoderCapabilities != null && encoderCapabilities.libx265 !== true}>{t('HEVC CPU (x265)')}</option>
-                                    <option value="av1_nvenc" disabled={encoderCapabilities != null && gpuAv1Encoder == null}>
-                                      {gpuAv1Encoder != null ? t('AV1 GPU ({{vendor}})', { vendor: gpuVendorLabels[gpuAv1Encoder.vendor] }) : t('AV1 GPU')}
-                                    </option>
-                                    <option value="av1_cpu" disabled={encoderCapabilities != null && !encoderCapabilities.libsvtav1}>{t('AV1 CPU (SVT-AV1)')}</option>
-                                    <option value="h264_nvenc" disabled={encoderCapabilities != null && gpuH264Encoder == null}>
-                                      {gpuH264Encoder != null ? t('H.264 GPU ({{vendor}})', { vendor: gpuVendorLabels[gpuH264Encoder.vendor] }) : t('H.264 GPU')}
-                                    </option>
-                                    <option value="h264_cpu" disabled={encoderCapabilities != null && !encoderCapabilities.libx264}>{t('H.264 CPU (x264)')}</option>
-                                  </Select>
-                                  {advancedEncoderUnavailableMessage != null && (
-                                    <div className={styles['fieldWarning']}>{advancedEncoderUnavailableMessage}</div>
-                                  )}
-                                </div>
-                              </div>
-                              <div className={styles['field']}>
-                                <div className={styles['fieldNameRow']}>
-                                  <label className={styles['fieldName']} htmlFor="size-limit-encoder-preset">{t('Speed')}</label>
-                                  <HelpTip>{t('Faster finishes sooner. Slower takes longer but looks better at the same file size.')}</HelpTip>
-                                </div>
-                                <div className={styles['fieldControl']}>
-                                  <Select
-                                    id="size-limit-encoder-preset"
-                                    value={advancedPresetValue}
-                                    onChange={withBlur((e) => handleAdvancedPresetChange(e.target.value))}
-                                  >
-                                    {customSpeedOptions.map(({ value, label }) => (
-                                      <option key={value} value={value}>{label}</option>
-                                    ))}
-                                  </Select>
-                                </div>
-                              </div>
-                              <div className={styles['field']}>
-                                <div className={styles['fieldNameRow']}>
-                                  <div className={styles['fieldName']}>{t('2-pass')}</div>
-                                  <HelpTip>{t('Goes over the clip twice to land closer to the size limit and look a little better, but takes longer. NVIDIA graphics cards do both in a single go; AMD and Intel cards always go over it once.')}</HelpTip>
-                                </div>
-                                <div className={[styles['fieldControl'], styles['switchControl']].join(' ')}>
-                                  <Switch checked={sizeLimitAdvancedTwoPass} onCheckedChange={setSizeLimitAdvancedTwoPass} aria-label={t('2-pass')} />
-                                </div>
-                              </div>
-                            </div>
-                          )}
-
-                          <div className={styles['field']}>
-                            <label className={styles['fieldName']} htmlFor="size-limit-resolution">{t('Resolution')}</label>
-                            <div className={styles['fieldControl']}>
-                              <Select
-                                id="size-limit-resolution"
-                                value={selectedSizeLimitedResolution}
-                                title={sizeLimitedResolutionDescription}
-                                onChange={withBlur((e) => handleSizeLimitedResolutionChange(
-                                    e.target.value as SizeLimitSimpleResolution,
-                                ))}
-                              >
-                                {sizeLimitedResolutionOptions.map((value) => (
-                                  <option key={value} value={value}>
-                                    {
-                                        {
-                                          auto: t('Auto (recommended)'),
-                                          source: t('Keep source'),
-                                          '720p': '720p',
-                                          '1080p': '1080p',
-                                          '1440p': '1440p',
-                                        }[value]
-                                      }
-                                  </option>
-                                ))}
-                              </Select>
-                            </div>
-                          </div>
-
-                          <div className={styles['field']}>
-                            <label className={styles['fieldName']} htmlFor="size-limit-fps">{t('Frame rate')}</label>
-                            <div className={styles['fieldControl']}>
-                              <Select
-                                id="size-limit-fps"
-                                value={selectedSizeLimitedFps}
-                                title={sizeLimitedFpsDescription}
-                                onChange={withBlur((e) => handleSizeLimitedFpsChange(
-                                    e.target.value as SizeLimitSimpleFps,
-                                ))}
-                              >
-                                {sizeLimitedFpsOptions.map((value) => (
-                                  <option key={value} value={value}>
-                                    {
-                                        {
-                                          auto: t('Auto (recommended)'),
-                                          source: t('Keep source'),
-                                          '30fps': t('30 fps'),
-                                        }[value]
-                                      }
-                                  </option>
-                                ))}
-                              </Select>
-                            </div>
-                          </div>
-                        </div>
-                        {advancedH264TargetWarningMessage != null && (
-                          <div className={styles['fieldWarning']}>{advancedH264TargetWarningMessage}</div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </AnimatedHeight>
-              </div>
-            </section>
-
-            <section className={styles['section']}>
-              <div className={styles['sectionHeading']}>{t('Files')}</div>
-
-              {effectiveExportMode === 'segments_to_chapters' && (
-                <div className={styles['fieldHint']}>
-                  {t('Chapters-only export is on: the recording is kept whole, with chapters made from the clips. Pick one of these to export clips instead.')}
-                </div>
-              )}
-              <SegmentedControl<'separate' | 'merge' | 'merge+separate'>
-                ariaLabel={t('Files')}
-                value={effectiveExportMode === 'segments_to_chapters' ? undefined : effectiveExportMode}
-                onChange={handleQuickExportModeChange}
-                options={[
-                  { value: 'separate', label: t('One file per clip') },
-                  { value: 'merge', label: t('One merged file'), disabled: segmentsOrInverse.selected.length < 2, title: segmentsOrInverse.selected.length < 2 ? t('Needs two or more clips') : t('Joins the clips into one video, in the order of the clips list') },
-                  { value: 'merge+separate', label: t('Both'), disabled: segmentsOrInverse.selected.length < 2, title: segmentsOrInverse.selected.length < 2 ? t('Needs two or more clips') : t('One file per clip, plus one merged file') },
-                ]}
-              />
-
-              <div className={styles['fileNames']}>
-                {(!willMerge || canEditSegTemplate) && separateFileName}
-                {mergedFileName}
-              </div>
-
-              <div className={styles['metaRows']}>
-                <div className={styles['metaRow']}>
-                  <div className={styles['metaLabel']}>{t('Save to')}</div>
-                  <div className={styles['metaValue']} title={outputDir}>{outputDir}</div>
-                  <OutDirButtons size="sm">{t('Change')}</OutDirButtons>
-                </div>
-                {/* The recording's own tracks as toggles (blue is in the export, grey is left out), and one "+N" for the
-                    rest (added files, more sounds), which opens Tracks. Fit a file size, text, speed and zoom always
-                    need the recording's picture: its chip is locked on, and says why on hover. */}
-                <div className={styles['metaRow']}>
-                  <div className={styles['metaLabel']}>{t('Tracks')}</div>
-                  <div className={styles['keepToggles']}>
-                    {shownTracks.map(({ key, kind, label, kept, toggle }) => {
-                      const locked = lockedTrack?.key === key;
-                      const Icon = kind === 'video' ? FiFilm : FiVolume2;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          aria-pressed={kept || locked}
-                          // Not `disabled`: a disabled button gets no hover, and its hint says why it stays.
-                          aria-disabled={locked}
-                          title={locked ? lockedTrack.hint : undefined}
-                          className={[styles['keepToggle'], ...(kept || locked ? [styles['keepToggleOn']] : []), ...(locked ? [styles['keepToggleLocked']] : [])].join(' ')}
-                          onClick={locked ? undefined : toggle}
-                        >
-                          <Icon aria-hidden />
-                          {label}
-                        </button>
-                      );
-                    })}
-                    {moreTracks.length > 0 && (
-                      <button
-                        type="button"
-                        className={[styles['keepToggle'], styles['moreTracks']].join(' ')}
-                        title={t('{{count}} more tracks', { count: moreTracks.length })}
-                        onClick={onShowStreamsSelectorClick}
-                      >
-                        {`+${moreTracks.length}`}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {renderNotice(notices.specific['problematicStreams'], { style: { marginTop: '.25rem' } })}
-              </div>
-            </section>
-
             <button type="button" className={styles['disclosure']} onClick={toggleAdvanced} aria-expanded={showAdvanced}>
               {showAdvanced ? <FiChevronDown aria-hidden /> : <FiChevronRight aria-hidden />}
               <span>{t('More options')}</span>
@@ -2094,980 +1841,182 @@ function ExportConfirm({
           </>
         ) : (
           <>
-            {segmentsOrInverse.selected.length !== segmentsOrInverse.all.length && (
-              <div className={styles['selectionPill']}>
-                <FaRegCheckCircle size={12} style={{ marginRight: 6 }} />
-                {t(
-                  '{{selectedSegments}} of {{nonFilteredSegments}} clips selected',
-                  {
-                    selectedSegments: segmentsOrInverse.selected.length,
-                    nonFilteredSegments: segmentsOrInverse.all.length,
-                  },
-                )}
-              </div>
-            )}
+            <AnimatedHeight>
+              <div className={settingsStyles['settingsGroup']}>
+                <h3 className={settingsStyles['groupTitle']}>{t('Output file')}</h3>
 
-            <div className={styles['summaryGrid']}>
-              <section className={styles['summaryCard']}>
-                <div className={styles['summaryLabel']}>{t('Tracks kept')}</div>
-                <div className={styles['summaryValue']}>
-                  {t('{{count}} tracks', { count: numStreamsToCopy })}
-                </div>
-                {renderNotice(notices.specific['problematicStreams'], {
-                  style: { marginBottom: 0 },
-                })}
-                <Button size="sm" onClick={onShowStreamsSelectorClick}>
-                  {t('Change')}
-                </Button>
-              </section>
-
-              <section className={styles['summaryCard']}>
-                <div className={styles['summaryLabel']}>{t('Save to')}</div>
-                <div
-                  className={styles['summaryValue']}
-                  style={{ wordBreak: 'break-word' }}
+                <SettingRow
+                  label={t('Format')}
+                  description={isSizeLimited
+                    ? t('A file size limit always makes an MP4, so it plays almost everywhere.')
+                    : t('The same as the recording unless you pick another: the tracks are copied into it as they are. Not every format can hold every track; Matroska, MP4 and MOV hold the most.')}
                 >
-                  {outputDir}
-                </div>
-                <OutDirSelector>
-                  <Button size="sm">{t('Change')}</Button>
-                </OutDirSelector>
-              </section>
+                  {isSizeLimited ? <div className={styles['fieldValue']}>MP4</div> : renderOutFmt({})}
+                </SettingRow>
 
-              <section className={[styles['summaryCard'], styles['summaryCardWide']].join(' ')}>
-                <div className={styles['summaryLabel']}>{t('Container')}</div>
-                <div className={styles['summaryValue']}>
-                  {isSizeLimited
-                    ? 'MP4'
-                    : (effectiveOutFormat ?? t('Same as source'))}
-                </div>
-                <div className={styles['helperText']}>
-                  {isSizeLimited
-                    ? t('Fixed to MP4 for fast, shareable clips.')
-                    : t('Change container details in Advanced settings if you need to.')}
-                </div>
-              </section>
+                {!isSizeLimited && isMov && (
+                  <SettingRow
+                    label={t('MOV Faststart')}
+                    description={t('Lets the exported file start playing sooner, e.g. on the web. The export writes about three times as much to the disk, which can slow down large files.')}
+                    value={renderRowNotice(notices.specific['movFastStart'])}
+                    controlId="export-faststart"
+                  >
+                    <Switch id="export-faststart" checked={movFastStart} onCheckedChange={toggleMovFastStart} />
+                  </SettingRow>
+                )}
 
-              <section className={[styles['summaryCard'], styles['summaryCardWide'], styles['summaryFieldCard']].join(' ')}>
-                {separateFileName}
-              </section>
+                <SettingRow
+                  label={t('Overwrite existing files')}
+                  description={t('Replace a file in the save folder that already has the same name. When this is off, that file is kept and the new one isn\'t saved.')}
+                  value={renderRowNotice(notices.specific['overwriteOutput'])}
+                  controlId="export-overwrite"
+                >
+                  <Switch id="export-overwrite" checked={enableOverwriteOutput} onCheckedChange={setEnableOverwriteOutput} />
+                </SettingRow>
+              </div>
 
-              {mergedFileName != null && (
-                <section className={[styles['summaryCard'], styles['summaryCardWide'], styles['summaryFieldCard']].join(' ')}>
-                  {mergedFileName}
-                </section>
-              )}
-            </div>
+              {!isSizeLimited && (areWeCutting || isEncoding || lossyMode != null) && (
+                <div className={settingsStyles['settingsGroup']}>
+                  <h3 className={settingsStyles['groupTitle']}>{t('Cutting')}</h3>
 
-            <div className={styles['advancedHeader']}>
-              <div className={styles['sectionHeading']}>{t('Full export controls')}</div>
-            </div>
-          </>
-        )}
+                  {areWeCutting && !isEncoding && (
+                    <SettingRow
+                      label={t('Keyframe cut mode')}
+                      description={t('On: cuts at the nearest keyframe before the start you set, which works for most files. Off: a normal cut, where you may have to set the start a few frames before the next keyframe to get a precise cut.')}
+                      value={renderRowNotice(notices.specific['cutMode'])}
+                      controlId="export-keyframe-cut"
+                    >
+                      <Switch id="export-keyframe-cut" checked={keyframeCut} onCheckedChange={() => toggleKeyframeCut()} />
+                    </SettingRow>
+                  )}
 
-        {shouldRenderAdvancedTable && (
-          <div className={styles['advancedTableWrap']}>
-            <table className={styles['options']}>
-              <colgroup>
-                <col style={{ width: '32%' }} />
-                <col />
-                <col style={{ width: '1.7em' }} />
-              </colgroup>
-              <tbody>
-                {segmentsOrInverse.selected.length
-                  !== segmentsOrInverse.all.length && (
-                  <tr>
-                    <td colSpan={2}>
-                      <FaRegCheckCircle size={12} style={{ marginRight: 3 }} />
-                      {t(
-                        '{{selectedSegments}} of {{nonFilteredSegments}} segments selected',
-                        {
-                          selectedSegments: segmentsOrInverse.selected.length,
-                          nonFilteredSegments: segmentsOrInverse.all.length,
-                        },
+                  {areWeCutting && (
+                    <SettingRow
+                      label={t('Smart cut (experimental)')}
+                      description={t('Re-encodes only the part from the cut to the next keyframe, for an exact cut. It only works on some files: best with some H.264 ones, and with few H.265 ones.')}
+                      value={renderRowNotice(notices.specific['smartCut'])}
+                      controlId="export-smart-cut"
+                    >
+                      <Switch id="export-smart-cut" checked={enableSmartCut} onCheckedChange={() => setEnableSmartCut((v) => !v)} />
+                    </SettingRow>
+                  )}
+
+                  {isEncoding && (
+                    <SettingRow label={t('Smart cut auto detect bitrate')} controlId="export-smart-cut-bitrate">
+                      {encBitrate != null && (
+                        <div className={styles['sizeInput']}>
+                          <TextInput value={encBitrate} onChange={handleEncBitrateChange} aria-label={t('kbit/s')} style={{ width: '5.5em', textAlign: 'right' }} />
+                          <span className={styles['unit']}>{t('kbit/s')}</span>
+                        </div>
                       )}
-                    </td>
-                    <td />
-                  </tr>
-                )}
+                      <Switch id="export-smart-cut-bitrate" checked={encBitrate == null} onCheckedChange={handleEncBitrateToggle} />
+                    </SettingRow>
+                  )}
 
-                {!simpleMode && (
-                  <tr>
-                    <td>{t('Export type')}</td>
-                    <td>
-                      <Select
-                        value={exportEncodeMode}
-                        onChange={withBlur((e) => handleExportEncodeModeChange(
-                            e.target.value as ExportEncodeMode,
-                        ))}
-                        style={{ height: '1.8em' }}
+                  {areWeCutting && (
+                    <>
+                      <SettingRow
+                        label={t('Shift all start times')}
+                        description={t('Moves the start of every segment later by this many frames before cutting. Helps when an export starts from the wrong (earlier) keyframe.')}
+                        controlId="export-shift-start"
                       >
-                        <option value="lossless">
-                          {t('Lossless export')}
-                        </option>
-                        <option value="size_limited">
-                          {t('Limit file size')}
-                        </option>
-                      </Select>
-                    </td>
-                    <td>
-                      <HelpIcon onClick={onExportEncodeModeHelpPress} />
-                    </td>
-                  </tr>
-                )}
+                        <ShiftTimes id="export-shift-start" values={adjustCutFromValues} num={cutFromAdjustmentFrames} setNum={setCutFromAdjustmentFrames} />
+                      </SettingRow>
+                      <SettingRow label={t('Shift all end times')} controlId="export-shift-end">
+                        <ShiftTimes id="export-shift-end" values={adjustCutToValues} num={cutToAdjustmentFrames} setNum={setCutToAdjustmentFrames} />
+                      </SettingRow>
+                    </>
+                  )}
 
-                {isSizeLimited && !simpleMode && (
-                  <>
-                    {!simpleMode && (
-                      <tr>
-                        <td>{t('Target file size')}</td>
-                        <td>
-                          <div
-                            style={{
-                              display: 'inline-flex',
-                              justifyContent: 'flex-end',
-                              alignItems: 'center',
-                              gap: '.4em',
-                              width: '100%',
-                            }}
-                          >
-                            <SizeLimitMbInput
-                              value={sizeLimitMb}
-                              onChange={setSizeLimitMb}
-                              style={{
-                                width: '6em',
-                                flexGrow: 0,
-                                textAlign: 'right',
-                              }}
-                            />
-                            <span>{t('MB')}</span>
-                          </div>
-                        </td>
-                        <td>
-                          <HelpIcon onClick={onTargetSizeHelpPress} />
-                        </td>
-                      </tr>
-                    )}
-
-                    <tr>
-                      <td>{t('Controls')}</td>
-                      <td>
-                        <Select
-                          value={sizeLimitControlMode}
-                          onChange={withBlur((e) => setSizeLimitControlMode(
-                              e.target.value as SizeLimitControlMode,
-                          ))}
-                          style={{ height: '1.8em' }}
-                        >
-                          <option value="simple">
-                            {t('Simple')}
-                          </option>
-                          <option value="advanced">
-                            {t('Advanced')}
-                          </option>
-                        </Select>
-                      </td>
-                      <td>
-                        <HelpIcon onClick={onSizeLimitedControlModeHelpPress} />
-                      </td>
-                    </tr>
-
-                    <tr>
-                      <td>
-                        {sizeLimitControlMode === 'simple'
-                          ? t('Preset')
-                          : t('Encoder')}
-                      </td>
-                      <td>
-                        {sizeLimitControlMode === 'simple' ? (
-                          <>
-                            <Select
-                              value={sizeLimitPreset}
-                              onChange={withBlur((e) => setSizeLimitPreset(
-                                  e.target.value as SizeLimitPreset,
-                              ))}
-                              style={{ height: '1.8em' }}
-                            >
-                              <option value="max_quality">
-                                {t('Max Quality')}
-                              </option>
-                              <option value="quality">
-                                {t('Quality')}
-                              </option>
-                              <option value="fast">
-                                {t('Fast')}
-                              </option>
-                            </Select>
-                            <div
-                              style={{
-                                marginTop: '.35em',
-                                fontSize: '.88em',
-                                color: 'var(--gray-11)',
-                              }}
-                            >
-                              {presetDescription}
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <Select
-                              value={sizeLimitAdvancedEncoder}
-                              onChange={withBlur((e) => setSizeLimitAdvancedEncoder(
-                                  e.target.value as SizeLimitAdvancedEncoder,
-                              ))}
-                              style={{ height: '1.8em' }}
-                            >
-                              <option
-                                value="av1_cpu"
-                                disabled={
-                                  encoderCapabilities != null
-                                  && !encoderCapabilities.libsvtav1
-                                }
-                              >
-                                {t('AV1 CPU (SVT-AV1)')}
-                              </option>
-                              <option
-                                value="av1_nvenc"
-                                disabled={encoderCapabilities != null && gpuAv1Encoder == null}
-                              >
-                                {gpuAv1Encoder != null ? t('AV1 GPU ({{vendor}})', { vendor: gpuVendorLabels[gpuAv1Encoder.vendor] }) : t('AV1 GPU')}
-                              </option>
-                              <option value="hevc_cpu" disabled={encoderCapabilities != null && encoderCapabilities.libx265 !== true}>
-                                {t('HEVC CPU (x265)')}
-                              </option>
-                              <option value="hevc_nvenc" disabled={encoderCapabilities != null && gpuHevcEncoder == null}>
-                                {gpuHevcEncoder != null ? t('HEVC GPU ({{vendor}})', { vendor: gpuVendorLabels[gpuHevcEncoder.vendor] }) : t('HEVC GPU')}
-                              </option>
-                              <option
-                                value="h264_cpu"
-                                disabled={
-                                  encoderCapabilities != null
-                                  && !encoderCapabilities.libx264
-                                }
-                              >
-                                {t('H.264 CPU (x264)')}
-                              </option>
-                              <option
-                                value="h264_nvenc"
-                                disabled={encoderCapabilities != null && gpuH264Encoder == null}
-                              >
-                                {gpuH264Encoder != null ? t('H.264 GPU ({{vendor}})', { vendor: gpuVendorLabels[gpuH264Encoder.vendor] }) : t('H.264 GPU')}
-                              </option>
-                            </Select>
-                            {advancedEncoderUnavailableMessage != null && (
-                              <div
-                                style={{
-                                  marginTop: '.35em',
-                                  fontSize: '.88em',
-                                  color: warningColor,
-                                }}
-                              >
-                                {advancedEncoderUnavailableMessage}
-                              </div>
-                            )}
-                            {advancedH264TargetWarningMessage != null && (
-                              <div
-                                style={{
-                                  marginTop:
-                                    advancedEncoderUnavailableMessage != null
-                                      ? '.2em'
-                                      : '.35em',
-                                  fontSize: '.88em',
-                                  color: warningColor,
-                                }}
-                              >
-                                {advancedH264TargetWarningMessage}
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </td>
-                      <td>
-                        <HelpIcon
-                          onClick={
-                            sizeLimitControlMode === 'simple'
-                              ? onSizeLimitedPresetHelpPress
-                              : onSizeLimitedAdvancedEncoderHelpPress
-                          }
-                        />
-                      </td>
-                    </tr>
-
-                    <tr>
-                      <td>{t('Resolution')}</td>
-                      <td>
-                        <Select
-                          value={selectedSizeLimitedResolution}
-                          onChange={withBlur((e) => handleSizeLimitedResolutionChange(
-                              e.target.value as SizeLimitSimpleResolution,
-                          ))}
-                          style={{ height: '1.8em' }}
-                        >
-                          {sizeLimitedResolutionOptions.map((value) => (
-                            <option key={value} value={value}>
-                              {
-                                {
-                                  auto: t('Auto (recommended)'),
-                                  source: t('Keep source'),
-                                  '720p': '720p',
-                                  '1080p': '1080p',
-                                  '1440p': '1440p',
-                                }[value]
-                              }
-                            </option>
-                          ))}
-                        </Select>
-                        <div
-                          style={{
-                            marginTop: '.35em',
-                            fontSize: '.88em',
-                            color: 'var(--gray-11)',
-                          }}
-                        >
-                          {sizeLimitedResolutionDescription}
-                        </div>
-                      </td>
-                      <td>
-                        <HelpIcon onClick={onSizeLimitedResolutionHelpPress} />
-                      </td>
-                    </tr>
-
-                    <tr>
-                      <td>{t('FPS')}</td>
-                      <td>
-                        <Select
-                          value={selectedSizeLimitedFps}
-                          onChange={withBlur((e) => handleSizeLimitedFpsChange(
-                              e.target.value as SizeLimitSimpleFps,
-                          ))}
-                          style={{ height: '1.8em' }}
-                        >
-                          {sizeLimitedFpsOptions.map((value) => (
-                            <option key={value} value={value}>
-                              {
-                                {
-                                  auto: t('Auto (recommended)'),
-                                  source: t('Keep source'),
-                                  '30fps': t('30 fps'),
-                                }[value]
-                              }
-                            </option>
-                          ))}
-                        </Select>
-                        <div
-                          style={{
-                            marginTop: '.35em',
-                            fontSize: '.88em',
-                            color: 'var(--gray-11)',
-                          }}
-                        >
-                          {sizeLimitedFpsDescription}
-                        </div>
-                      </td>
-                      <td>
-                        <HelpIcon onClick={onSizeLimitedFpsHelpPress} />
-                      </td>
-                    </tr>
-
-                    {sizeLimitControlMode === 'advanced' && (
-                      <tr>
-                        <td>{t('2-pass')}</td>
-                        <td>
-                          <Switch
-                            checked={sizeLimitAdvancedTwoPass}
-                            onCheckedChange={setSizeLimitAdvancedTwoPass}
-                          />
-                        </td>
-                        <td>
-                          <HelpIcon
-                            onClick={onSizeLimitedAdvancedTwoPassHelpPress}
-                          />
-                        </td>
-                      </tr>
-                    )}
-
-                    {sizeLimitControlMode === 'advanced' && (
-                      <tr>
-                        <td>{t('Preset')}</td>
-                        <td>
-                          <Select
-                            value={advancedPresetValue}
-                            onChange={withBlur((e) => handleAdvancedPresetChange(e.target.value))}
-                            style={{ height: '1.8em' }}
-                          >
-                            {advancedPresetOptions.map(({ value, label }) => (
-                              <option key={value} value={value}>
-                                {label}
-                              </option>
-                            ))}
-                          </Select>
-                        </td>
-                        <td>
-                          <HelpIcon
-                            onClick={onSizeLimitedAdvancedPresetHelpPress}
-                          />
-                        </td>
-                      </tr>
-                    )}
-                  </>
-                )}
-
-                {!simpleMode && (
-                  <tr>
-                    <td>
-                      {segmentsOrInverse.selected.length > 1
-                        ? t('Export mode for {{segments}} segments', {
-                          segments: segmentsOrInverse.selected.length,
-                        })
-                        : t('Export mode')}
-                      {renderNotice(notices.specific['exportMode'], {})}
-                    </td>
-                    <td>
-                      <ExportModeButton
-                        selectedSegments={segmentsOrInverse.selected}
-                        style={{ height: '1.8em' }}
-                        allowSegmentsToChapters={!isSizeLimited}
-                      />
-                    </td>
-                    <td>
-                      {renderNoticeIcon(
-                        notices.specific['exportMode'],
-                        rightIconStyle,
-                      ) ?? <HelpIcon onClick={onExportModeHelpPress} />}
-                    </td>
-                  </tr>
-                )}
-
-                <tr>
-                  <td>{t('Output container format:')}</td>
-                  <td>
-                    {isSizeLimited ? (
-                      <HighlightedText>mp4 - MPEG-4 Part 14</HighlightedText>
-                    ) : (
-                      renderOutFmt({ height: '1.8em', maxWidth: 150 })
-                    )}
-                  </td>
-                  <td>
-                    <HelpIcon onClick={onOutFmtHelpPress} />
-                  </td>
-                </tr>
-
-                {!simpleMode && (
-                  <>
-                    <tr>
-                      <td>
-                        <Trans>Input has {{ numStreamsTotal }} tracks</Trans>
-                        {renderNotice(notices.specific['problematicStreams'], {})}
-                      </td>
-                      <td>
-                        <HighlightedText
-                          style={{ cursor: 'pointer' }}
-                          onClick={onShowStreamsSelectorClick}
-                        >
-                          <Trans>Keeping {{ numStreamsToCopy }} tracks</Trans>
-                        </HighlightedText>
-                      </td>
-                      <td>
-                        {renderNoticeIcon(
-                          notices.specific['problematicStreams'],
-                          rightIconStyle,
-                        ) ?? <HelpIcon onClick={onTracksHelpPress} />}
-                      </td>
-                    </tr>
-
-                    <tr>
-                      <td>{t('Save output to path:')}</td>
-                      <td>
-                        <OutDirSelector>
-                          <HighlightedText
-                            role="button"
-                            style={{ wordBreak: 'break-all', cursor: 'pointer' }}
-                          >
-                            {outputDir}
-                          </HighlightedText>
-                        </OutDirSelector>
-                      </td>
-                      <td />
-                    </tr>
-
-                    {canEditSegTemplate && (
-                      <tr>
-                        <td colSpan={2}>
-                          {isSizeLimited
-                          && sizeLimitSeparateNamingMode === 'auto'
-                          && generateAutoCutFileNames != null ? (
-                            <AutoNamePreview
-                              title={t('Output name(s):', {
-                                count: segmentsToExport.length,
-                              })}
-                              generateFileNames={generateAutoCutFileNames}
-                              onCustomize={enableSizeLimitedSeparateCustomNaming}
-                              currentSegIndexSafe={currentSegIndexSafe}
-                            />
-                            ) : (
-                              <FileNameTemplateEditor
-                                mode="separate"
-                                template={
-                                isSizeLimited
-                                  ? (sizeLimitCutFileTemplate
-                                    ?? defaultSizeLimitedCutFileTemplate)
-                                  : (cutFileTemplate ?? defaultCutFileTemplate)
-                              }
-                                setTemplate={isSizeLimited ? setSizeLimitCutFileTemplate : setCutFileTemplate}
-                                defaultTemplate={
-                                isSizeLimited
-                                  ? defaultSizeLimitedCutFileTemplate
-                                  : defaultCutFileTemplate
-                              }
-                                generateFileNames={generateCutFileNames}
-                                currentSegIndexSafe={currentSegIndexSafe}
-                                onReset={
-                                isSizeLimited
-                                  ? () => setSizeLimitSeparateNamingMode('auto')
-                                  : undefined
-                              }
-                                resetLabel={
-                                isSizeLimited ? t('Use auto naming') : undefined
-                              }
-                              />
-                            )}
-                        </td>
-                        <td>
-                          <HelpIcon onClick={onCutFileTemplateHelpPress} />
-                        </td>
-                      </tr>
-                    )}
-
-                    {willMerge && (
-                      <tr>
-                        <td colSpan={2}>
-                          {isSizeLimited
-                          && sizeLimitMergedNamingMode === 'auto'
-                          && generateAutoCutMergedFileNames != null ? (
-                            <AutoNamePreview
-                              title={t('Merged output file name:')}
-                              generateFileNames={generateAutoCutMergedFileNames}
-                              onCustomize={enableSizeLimitedMergedCustomNaming}
-                            />
-                            ) : (
-                              <FileNameTemplateEditor
-                                mode="merge-segments"
-                                template={
-                                isSizeLimited
-                                  ? (sizeLimitCutMergedFileTemplate
-                                    ?? defaultSizeLimitedCutMergedFileTemplate)
-                                  : (cutMergedFileTemplate
-                                    ?? defaultCutMergedFileTemplate)
-                              }
-                                setTemplate={isSizeLimited ? setSizeLimitCutMergedFileTemplate : setCutMergedFileTemplate}
-                                defaultTemplate={
-                                isSizeLimited
-                                  ? defaultSizeLimitedCutMergedFileTemplate
-                                  : defaultCutMergedFileTemplate
-                              }
-                                generateFileNames={generateCutMergedFileNames}
-                                onReset={
-                                isSizeLimited
-                                  ? () => setSizeLimitMergedNamingMode('auto')
-                                  : undefined
-                              }
-                                resetLabel={
-                                isSizeLimited ? t('Use auto naming') : undefined
-                              }
-                              />
-                            )}
-                        </td>
-                        <td>
-                          <HelpIcon onClick={onCutMergedFileTemplateHelpPress} />
-                        </td>
-                      </tr>
-                    )}
-                  </>
-                )}
-
-                <tr>
-                  <td>
-                    {t('Overwrite existing files')}
-                    {renderNotice(notices.specific['overwriteOutput'], {})}
-                  </td>
-                  <td>
-                    <Switch
-                      checked={enableOverwriteOutput}
-                      onCheckedChange={setEnableOverwriteOutput}
-                    />
-                  </td>
-                  <td>
-                    {renderNoticeIcon(
-                      notices.specific['overwriteOutput'],
-                      rightIconStyle,
-                    ) ?? (
-                      <HelpIcon
-                        onClick={() => showHelpText({
-                          text: t(
-                            'Overwrite files when exporting, if a file with the same name as the output file name exists?',
-                          ),
-                        })}
-                      />
-                    )}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+                  {lossyMode != null && (
+                    <SettingRow label={t('Lossy mode')} value={lossyMode.videoEncoder}>
+                      <Switch disabled checked aria-label={t('Lossy mode')} />
+                    </SettingRow>
+                  )}
+                </div>
+              )}
 
               {!isSizeLimited && (
-              <>
-                <h3 style={{ marginBottom: '.5em' }}>
-                  {t('Advanced options')}
-                </h3>
+                <div className={settingsStyles['settingsGroup']}>
+                  <h3 className={settingsStyles['groupTitle']}>{t('Chapters and metadata')}</h3>
 
-                <table className={styles['options']}>
-                  <colgroup>
-                    <col style={{ width: '32%' }} />
-                    <col />
-                    <col style={{ width: '1.7em' }} />
-                  </colgroup>
-                  <tbody>
-                    <tr>
-                      <td
-                        style={{
-                          paddingTop: '.5em',
-                          color: 'var(--gray-11)',
-                          fontSize: '.9em',
-                        }}
-                        colSpan={2}
-                      >
-                        {t(
-                          'Depending on your specific file/player, you may have to try different options for best results.',
-                        )}
-                      </td>
-                      <td />
-                    </tr>
-                    {areWeCutting && (
-                      <>
-                        <AnimatedTr>
-                          <td>{t('Shift all start times')}</td>
-                          <td>
-                            <ShiftTimes
-                              values={adjustCutFromValues}
-                              num={cutFromAdjustmentFrames}
-                              setNum={setCutFromAdjustmentFrames}
-                            />
-                          </td>
-                          <td>
-                            <HelpIcon
-                              onClick={onCutFromAdjustmentFramesHelpPress}
-                            />
-                          </td>
-                        </AnimatedTr>
-                        <AnimatedTr>
-                          <td>{t('Shift all end times')}</td>
-                          <td>
-                            <ShiftTimes
-                              values={adjustCutToValues}
-                              num={cutToAdjustmentFrames}
-                              setNum={setCutToAdjustmentFrames}
-                            />
-                          </td>
-                          <td />
-                        </AnimatedTr>
-                      </>
-                    )}
+                  <SettingRow label={t('Preserve chapters')} description={t('Whether to preserve chapters from source file.')} controlId="export-chapters">
+                    <Switch id="export-chapters" checked={preserveChapters} onCheckedChange={togglePreserveChapters} />
+                  </SettingRow>
 
-                    {isMov && (
-                      <>
-                        <AnimatedTr>
-                          <td>{t('Enable MOV Faststart?')}</td>
-                          <td>
-                            <Switch
-                              checked={movFastStart}
-                              onCheckedChange={toggleMovFastStart}
-                            />
-                            {renderNotice(notices.specific['movFastStart'], {})}
-                          </td>
-                          <td>
-                            {renderNoticeIcon(
-                              notices.specific['movFastStart'],
-                              rightIconStyle,
-                            ) ?? <HelpIcon onClick={onMovFastStartHelpPress} />}
-                          </td>
-                        </AnimatedTr>
+                  {willMerge && (
+                    <SettingRow
+                      label={t('Create chapters from merged segments')}
+                      description={t('Adds a chapter to the merged file for each segment. This can make the export much slower.')}
+                      controlId="export-segment-chapters"
+                    >
+                      <Switch id="export-segment-chapters" checked={segmentsToChapters} onCheckedChange={toggleSegmentsToChapters} />
+                    </SettingRow>
+                  )}
 
-                        <AnimatedTr>
-                          <td>
-                            {t('Preserve all MP4/MOV metadata?')}
-                            {renderNotice(
-                              notices.specific['preserveMovData'],
-                              {},
-                            )}
-                          </td>
-                          <td>
-                            <Switch
-                              checked={preserveMovData}
-                              onCheckedChange={togglePreserveMovData}
-                            />
-                          </td>
-                          <td>
-                            {renderNoticeIcon(
-                              notices.specific['preserveMovData'],
-                              rightIconStyle,
-                            ) ?? (
-                              <HelpIcon onClick={onPreserveMovDataHelpPress} />
-                            )}
-                          </td>
-                        </AnimatedTr>
-                      </>
-                    )}
+                  <SettingRow
+                    label={t('Preserve metadata')}
+                    description={t('Default copies the metadata of the file, its tracks and its chapters. Non-global copies only that of the tracks and chapters. None copies nothing.')}
+                    controlId="export-metadata"
+                  >
+                    <Select id="export-metadata" value={preserveMetadata} onChange={withBlur((e) => setPreserveMetadata(e.target.value as PreserveMetadata))}>
+                      <option value="default">{t('Default')}</option>
+                      <option value="none">{t('None')}</option>
+                      <option value="nonglobal">{t('Non-global')}</option>
+                    </Select>
+                  </SettingRow>
 
-                    <AnimatedTr>
-                      <td>{t('Preserve chapters')}</td>
-                      <td>
-                        <Switch
-                          checked={preserveChapters}
-                          onCheckedChange={togglePreserveChapters}
-                        />
-                      </td>
-                      <td>
-                        <HelpIcon onClick={onPreserveChaptersPress} />
-                      </td>
-                    </AnimatedTr>
+                  {willMerge && (
+                    <SettingRow
+                      label={t('Preserve original metadata when merging')}
+                      description={t('Copies the metadata of the recording to the merged file too. This can make the export much slower.')}
+                      controlId="export-merge-metadata"
+                    >
+                      <Switch id="export-merge-metadata" checked={preserveMetadataOnMerge} onCheckedChange={togglePreserveMetadataOnMerge} />
+                    </SettingRow>
+                  )}
 
-                    <AnimatedTr>
-                      <td>{t('Preserve metadata')}</td>
-                      <td>
-                        <Select
-                          value={preserveMetadata}
-                          onChange={(e) => setPreserveMetadata(
-                              e.target.value as PreserveMetadata,
-                          )}
-                          style={{ height: 20, marginLeft: 5 }}
-                        >
-                          <option value="default">
-                            {t('Default')}
-                          </option>
-                          <option value="none">
-                            {t('None')}
-                          </option>
-                          <option value="nonglobal">
-                            {t('Non-global')}
-                          </option>
-                        </Select>
-                      </td>
-                      <td>
-                        <HelpIcon onClick={onPreserveMetadataHelpPress} />
-                      </td>
-                    </AnimatedTr>
-
-                    {willMerge && (
-                      <>
-                        <AnimatedTr>
-                          <td>
-                            {t('Create chapters from merged segments? (slow)')}
-                          </td>
-                          <td>
-                            <Switch
-                              checked={segmentsToChapters}
-                              onCheckedChange={toggleSegmentsToChapters}
-                            />
-                          </td>
-                          <td>
-                            <HelpIcon onClick={onSegmentsToChaptersHelpPress} />
-                          </td>
-                        </AnimatedTr>
-
-                        <AnimatedTr>
-                          <td>
-                            {t(
-                              'Preserve original metadata when merging? (slow)',
-                            )}
-                          </td>
-                          <td>
-                            <Switch
-                              checked={preserveMetadataOnMerge}
-                              onCheckedChange={togglePreserveMetadataOnMerge}
-                            />
-                          </td>
-                          <td>
-                            <HelpIcon
-                              onClick={onPreserveMetadataOnMergeHelpPress}
-                            />
-                          </td>
-                        </AnimatedTr>
-                      </>
-                    )}
-
-                    {areWeCutting && (
-                      <>
-                        <AnimatedTr>
-                          <td>
-                            {t('Smart cut (experimental):')}
-                            {renderNotice(notices.specific['smartCut'], {})}
-                          </td>
-                          <td>
-                            <Switch
-                              checked={enableSmartCut}
-                              onCheckedChange={() => setEnableSmartCut((v) => !v)}
-                            />
-                          </td>
-                          <td>
-                            {renderNoticeIcon(
-                              notices.specific['smartCut'],
-                              rightIconStyle,
-                            ) ?? <HelpIcon onClick={onSmartCutHelpPress} />}
-                          </td>
-                        </AnimatedTr>
-
-                        {!isEncoding && (
-                          <AnimatedTr>
-                            <td>
-                              {t('Keyframe cut mode')}
-                              {renderNotice(notices.specific['cutMode'], {})}
-                            </td>
-                            <td>
-                              <Switch
-                                checked={keyframeCut}
-                                onCheckedChange={() => toggleKeyframeCut()}
-                              />
-                            </td>
-                            <td>
-                              {renderNoticeIcon(
-                                notices.specific['cutMode'],
-                                rightIconStyle,
-                              ) ?? (
-                                <HelpIcon onClick={onKeyframeCutHelpPress} />
-                              )}
-                            </td>
-                          </AnimatedTr>
-                        )}
-                      </>
-                    )}
-
-                    {isEncoding && (
-                      <AnimatedTr>
-                        <td>{t('Smart cut auto detect bitrate')}</td>
-                        <td>
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'flex-end',
-                            }}
-                          >
-                            {encBitrate != null && (
-                              <>
-                                <TextInput
-                                  value={encBitrate}
-                                  onChange={handleEncBitrateChange}
-                                  style={{
-                                    width: '4em',
-                                    flexGrow: 0,
-                                    marginRight: '.3em',
-                                  }}
-                                />
-                                <span style={{ marginRight: '.3em' }}>
-                                  {t('kbit/s')}
-                                </span>
-                              </>
-                            )}
-                            <span>
-                              <Switch
-                                checked={encBitrate == null}
-                                onCheckedChange={handleEncBitrateToggle}
-                              />
-                            </span>
-                          </div>
-                        </td>
-                        <td />
-                      </AnimatedTr>
-                    )}
-
-                    {lossyMode != null && (
-                      <AnimatedTr>
-                        <td>{t('Lossy mode')}</td>
-                        <td>
-                          <Switch disabled checked={lossyMode != null} />
-                          <div>{lossyMode.videoEncoder}</div>
-                        </td>
-                        <td />
-                      </AnimatedTr>
-                    )}
-
-                    {!isEncoding && (
-                      <AnimatedTr>
-                        <td>
-                          &quot;ffmpeg&quot;{' '}
-                          <code className="highlighted">avoid_negative_ts</code>
-                          {renderNotice(
-                            notices.specific['avoidNegativeTs'],
-                            {},
-                          )}
-                        </td>
-                        <td>
-                          <Select
-                            value={avoidNegativeTs}
-                            onChange={(e) => setAvoidNegativeTs(
-                                e.target.value as AvoidNegativeTs,
-                            )}
-                            style={{ height: 20, marginLeft: 5 }}
-                          >
-                            <option value="auto">
-                              auto
-                            </option>
-                            <option value="make_zero">
-                              make_zero
-                            </option>
-                            <option value="make_non_negative">
-                              make_non_negative
-                            </option>
-                            <option value="disabled">
-                              disabled
-                            </option>
-                          </Select>
-                        </td>
-                        <td>
-                          {renderNoticeIcon(
-                            notices.specific['avoidNegativeTs'],
-                            rightIconStyle,
-                          ) ?? (
-                            <HelpIcon onClick={onAvoidNegativeTsHelpPress} />
-                          )}
-                        </td>
-                      </AnimatedTr>
-                    )}
-
-                    <AnimatedTr>
-                      <td>{t('"ffmpeg" experimental flag')}</td>
-                      <td>
-                        <Switch
-                          checked={ffmpegExperimental}
-                          onCheckedChange={setFfmpegExperimental}
-                        />
-                      </td>
-                      <td>
-                        <HelpIcon onClick={onFfmpegExperimentalHelpPress} />
-                      </td>
-                    </AnimatedTr>
-
-                    <AnimatedTr>
-                      <td>{t('More settings')}</td>
-                      <td>
-                        <IoIosSettings
-                          size={24}
-                          role="button"
-                          tabIndex={0}
-                          aria-label={t('Settings')}
-                          className={styles['iconButton']}
-                          onClick={toggleSettings}
-                          onKeyDown={onIconButtonKeyDown(toggleSettings)}
-                          style={{ marginLeft: 5, cursor: 'pointer' }}
-                        />
-                      </td>
-                      <td />
-                    </AnimatedTr>
-                  </tbody>
-                </table>
-              </>
+                  {isMov && (
+                    <SettingRow
+                      label={t('Preserve all MP4/MOV metadata')}
+                      description={t('Keeps every tag of the recording, such as EXIF and GPS position. Some players, like iTunes and other Apple software, have trouble with such files.')}
+                      value={renderRowNotice(notices.specific['preserveMovData'])}
+                      controlId="export-mov-metadata"
+                    >
+                      <Switch id="export-mov-metadata" checked={preserveMovData} onCheckedChange={togglePreserveMovData} />
+                    </SettingRow>
+                  )}
+                </div>
               )}
-          </div>
+
+              {!isSizeLimited && (
+                <div className={settingsStyles['settingsGroup']}>
+                  <h3 className={settingsStyles['groupTitle']}>FFmpeg</h3>
+
+                  {!isEncoding && (
+                    <SettingRow
+                      label={<code>avoid_negative_ts</code>}
+                      description={avoidNegativeTsDescription}
+                      value={renderRowNotice(notices.specific['avoidNegativeTs'])}
+                      controlId="export-avoid-negative-ts"
+                    >
+                      <Select id="export-avoid-negative-ts" value={avoidNegativeTs} onChange={withBlur((e) => setAvoidNegativeTs(e.target.value as AvoidNegativeTs))}>
+                        {(['auto', 'make_zero', 'make_non_negative', 'disabled'] as const).map((value) => <option key={value} value={value}>{value}</option>)}
+                      </Select>
+                    </SettingRow>
+                  )}
+
+                  <SettingRow label={t('Experimental flag')} description={t('Lets ffmpeg use its experimental features.')} controlId="export-experimental">
+                    <Switch id="export-experimental" checked={ffmpegExperimental} onCheckedChange={setFfmpegExperimental} />
+                  </SettingRow>
+                </div>
+              )}
+            </AnimatedHeight>
+
+            <div>
+              <Button size="sm" onClick={toggleSettings}><FiSettings aria-hidden /> {t('More settings')}</Button>
+            </div>
+          </>
         )}
       </div>
     </ExportSheet>
