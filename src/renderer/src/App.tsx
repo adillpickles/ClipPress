@@ -2549,7 +2549,7 @@ function App() {
   // In advanced mode a loaded batch list has its own next file, which the shortcut opens.
   const offeredNextClip = simpleMode || batchFiles.length === 0 ? nextClip : undefined;
   // The start screen's newest clips from the clips folder, and the recorder folder to offer while none is linked.
-  const onStartScreen = filePath == null && simpleMode;
+  const onStartScreen = filePath == null;
   const clipsFolderClips = useClipsFolder({ folder: clipsFolder, exports: shelfExports, caseInsensitive: isWindows || isMac, active: onStartScreen });
   // Recent leaves out a recording exported and then deleted (RecentFiles), from the same export list.
   const exportedSourceKeys = useMemo(() => new Set(shelfExports.map(({ source }) => shelfPathKey(source, isWindows || isMac))), [shelfExports]);
@@ -8316,8 +8316,8 @@ function App() {
     thumbnails: shelf.thumbnails,
     requestThumbnail: shelf.requestThumbnail,
     // Without automatic saving, opening the others would drop the open recording's unsaved edits.
-    onExportEdited: simpleMode && autoSaveProjectFile ? startEditedBatch : undefined,
-  }), [autoSaveProjectFile, chooseShelfFolder, filePath, nextClip?.path, openShelfClip, setShelfOrder, shelf.queue, shelf.requestThumbnail, shelf.thumbnails, shelfFolder, shelfOrder, simpleMode, startEditedBatch]);
+    onExportEdited: autoSaveProjectFile ? startEditedBatch : undefined,
+  }), [autoSaveProjectFile, chooseShelfFolder, filePath, nextClip?.path, openShelfClip, setShelfOrder, shelf.queue, shelf.requestThumbnail, shelf.thumbnails, shelfFolder, shelfOrder, startEditedBatch]);
   // The audio track's one Track volume is "the whole recording, in the export": with a second track in the recording
   // (OBS's game + mic, say) that only plays in the export, it changes that one too, not just the track you hear.
   const setTrackVolume = useCallback((streamId: number, audioGainDb: number) => {
@@ -8411,7 +8411,7 @@ function App() {
         <SegColorsContext.Provider value={segColorsContext}>
           <UserSettingsContext.Provider value={userSettingsContext}>
             <div ref={appDropRef} className={rootClass} style={rootStyle} id="app-root">
-              <AppChrome keyBindingByAction={keyBindingByAction} onGoHome={simpleMode && isFileOpened ? goHome : undefined} />
+              <AppChrome keyBindingByAction={keyBindingByAction} onGoHome={isFileOpened ? goHome : undefined} />
 
               {isFileOpened && (
                 <TopMenu
@@ -8477,23 +8477,21 @@ function App() {
                             onOpen={openShelfClip}
                           />
                         )}
-                        {simpleMode && (
-                          <ClipsFolderList
-                            folder={clipsFolder}
-                            clips={clipsFolderClips.clips}
-                            thumbnails={thumbnailStore.thumbnails}
-                            requestThumbnail={thumbnailStore.requestThumbnail}
-                            onOpen={openShelfClip}
-                            offer={recorderFolderOffer}
-                            // Taken once is enough: unlinking it later in Settings doesn't bring the offer back.
-                            onTakeOffer={() => {
-                              if (recorderFolderOffer == null) return;
-                              setClipsFolder(recorderFolderOffer.path);
-                              setClipsFolderOfferDismissed(true);
-                            }}
-                            onDismissOffer={() => setClipsFolderOfferDismissed(true)}
-                          />
-                        )}
+                        <ClipsFolderList
+                          folder={clipsFolder}
+                          clips={clipsFolderClips.clips}
+                          thumbnails={thumbnailStore.thumbnails}
+                          requestThumbnail={thumbnailStore.requestThumbnail}
+                          onOpen={openShelfClip}
+                          offer={recorderFolderOffer}
+                          // Taken once is enough: unlinking it later in Settings doesn't bring the offer back.
+                          onTakeOffer={() => {
+                            if (recorderFolderOffer == null) return;
+                            setClipsFolder(recorderFolderOffer.path);
+                            setClipsFolderOfferDismissed(true);
+                          }}
+                          onDismissOffer={() => setClipsFolderOfferDismissed(true)}
+                        />
                         <RecentFiles
                           files={recentFiles}
                           customOutDir={customOutDir}

@@ -1084,7 +1084,6 @@ function SegmentList({
             </div>
 
             <div className={styles['headerActions']}>
-              {simpleMode && (
               <button
                 type="button"
                 className={styles['headerClose']}
@@ -1094,7 +1093,7 @@ function SegmentList({
                   at: e.currentTarget,
                   keyboard: e.detail === 0,
                   items: [
-                    { label: t('Include all clips'), click: () => onSelectAllSegments() },
+                    { label: simpleMode ? t('Include all clips') : t('Select all segments'), click: () => onSelectAllSegments() },
                     { type: 'separator' },
                     // Asked in place (Ctrl+Z, and a backup copy of the saved edits, still bring it all back).
                     { label: t('Start over'), confirm: t('Really start over?'), danger: true, click: onStartOver },
@@ -1103,7 +1102,6 @@ function SegmentList({
               >
                 <FiMoreHorizontal aria-hidden />
               </button>
-              )}
               {/* It moves off to the right: the tab at the window's edge brings it back. */}
               <button type="button" className={styles['headerClose']} title={t('Hide the clips panel')} data-tip-keys={togglePanelKeys} onClick={toggleSegmentsList}>
                 <LuPanelRightClose aria-hidden />
