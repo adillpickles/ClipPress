@@ -215,14 +215,6 @@ code.highlighted {
   background-color: var(--gray-10);
 }
 
-.swal2-losslesscut-radio {
-  font-size: 0.8em;
-  flex-direction: column;
-  /* !important is important: https://github.com/mifi/lossless-cut/issues/541#issuecomment-750003650 */
-  align-items: flex-start !important;
-  text-align: left;
-}
-
 .segment-list-entry .selected {
   display: none;
 }
