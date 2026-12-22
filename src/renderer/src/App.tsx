@@ -299,7 +299,7 @@ import useTimecode from './hooks/useTimecode';
 import useSegmentsAutoSave from './hooks/useSegmentsAutoSave';
 import { encodeLlcProjectFile, getProjectSegmentsToLoad, getProjectSounds, isUntouchedInitialSegment, noProjectSounds, withMediaDuration } from './llcProject';
 import { canAddVideoAfter, getJoinedName } from './addVideoAfter';
-import makeClipsAFewAtATime from './clipsSideBySide';
+import makeClipsAFewAtATime, { gpuClipsAtOnce } from './clipsSideBySide';
 import type { ProjectSounds } from './llcProject';
 import type { ProjectSession } from './projectAutoSave';
 import saveBeforeClose from './saveBeforeClose';
@@ -380,9 +380,6 @@ import {
 import type { UndoableSetOptions } from './undoableHistory';
 
 const electron = window.require('electron');
-
-/** Clips of a Fit a file size export made at once, once the GPU's encoder is seen to work (clipsSideBySide.ts). */
-const sizeLimitedClipsAtOnce = 3;
 
 /** An export file smaller than this is empty: an MP4 header alone is a few hundred bytes, a second of sound several KB. */
 const emptyExportBytes = 1024;
@@ -4647,7 +4644,7 @@ function App() {
           try {
             await makeClipsAFewAtATime({
               count: sizeLimitedSegmentsForExport.length,
-              atOnce: sizeLimitedClipsAtOnce,
+              atOnce: gpuClipsAtOnce,
               signal: exportAbort.signal,
               makeClip: exportClip,
               isProof: wasEncodedOnGpu,

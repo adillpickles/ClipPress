@@ -357,7 +357,7 @@ export async function runWithGpuFallbacks<T>({ videoStream, ...args }: Omit<Para
 }
 
 /** {@link runWithGpuFallbacks} for a clip made beside others: one try, no fallbacks and nothing remembered. */
-async function runOnceSideBySide<T>({ hardwareDecode, run }: Pick<Parameters<typeof runWithGpuFallbacks<T>>[0], 'hardwareDecode' | 'run'>): Promise<T> {
+export async function runOnceSideBySide<T>({ hardwareDecode, run }: Pick<Parameters<typeof runWithGpuFallbacks<T>>[0], 'hardwareDecode' | 'run'>): Promise<T> {
   try {
     return await run(hardwareDecode);
   } catch (error) {

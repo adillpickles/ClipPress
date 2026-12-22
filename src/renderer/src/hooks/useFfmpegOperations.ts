@@ -13,12 +13,13 @@ import { attachedPicDisposition, getEffectiveAvoidNegativeTs, getKeyframeCutSeek
 import type { ClipVolume } from '../util/audioGain';
 import { combineAudioGain, getVolumeFilter } from '../util/audioGain';
 import { needsSmartCut, getCodecParams } from '../smartcut';
+import makeClipsAFewAtATime, { gpuClipsAtOnce } from '../clipsSideBySide';
 import { getGuaranteedSegments, isDurationValid } from '../segments';
 import { getOverlayFontSize, getRotatedVideoDimensions, renderTextOverlayPng } from '../textOverlays';
 import { buildAddedAudioInputArgs, buildAudioMixFilter, buildMagnifySteps, buildOverlayImageInputArgs, chainSteps, getMagnifyAssets, getRelativeSegmentOverlapWindow, getSegmentMagnifyWindows, planOneRunJoin, streamReachesTime } from '../exportSegmentMath';
 import type { MagnifyAsset, MixedAudioTrack } from '../exportSegmentMath';
 import { getFrameDropFilter, getGpuFramesFilter, getHardwareDecodeArgs, getRegularExportVideoArgs, maxGpuH264Side, pickGpuEncoder } from '../gpuEncoders';
-import { canUseHardwareDecode, getConcatFilter, getKeptGpuFramesFormat, getMergeInputArgs, getSizeLimitedEncoderCapabilities, markGpuEncoderBasicOnly, markGpuEncoderFailed, runKeepingFramesOnGpu, runWithGpuFallbacks } from '../sizeLimitedExport';
+import { canUseHardwareDecode, getConcatFilter, getKeptGpuFramesFormat, getMergeInputArgs, getSizeLimitedEncoderCapabilities, markGpuEncoderBasicOnly, markGpuEncoderFailed, runKeepingFramesOnGpu, runOnceSideBySide, runWithGpuFallbacks } from '../sizeLimitedExport';
 import { getCropOutputSize, getSegmentCropFilter, getSegmentsCropRatio } from '../segmentCrop';
 import { getSizeLimitedRotationArgs } from '../sizeLimitedFfmpegArgs';
 import { getAudioTempoFilter, getSegmentOutputDuration, getSegmentPlaybackRate, getVideoTimingFilter } from '../segmentSpeed';
@@ -720,8 +721,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     /** For merges: encode every clip's sound, so the pieces match and none brings cut-off sound along (#53). */
     encodeAllAudio: boolean,
     onProgress: (progress: number) => void,
-    /** Cancel: stops the clip being made, and none starts after it. */
-    signal?: AbortSignal | undefined,
+    /** Cancel: stops the clips being made, and none starts after them. */
+    signal: AbortSignal,
     /** Each clip file this call wrote, as it's put in place (not one it skipped). */
     onClipWritten?: ((path: string) => void) | undefined,
   }) => {
@@ -814,21 +815,23 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         // Not above 4096 on a side, which no GPU's H.264 encoder takes (the CPU's does).
         const fitsGpuH264 = (videoWidth ?? 0) <= maxGpuH264Side && (videoHeight ?? 0) <= maxGpuH264Side;
         let gpuH264 = exportGpuAcceleration && fitsGpuH264 ? await pickRegularExportH264(signal) : undefined;
-        const hardwareDecode = canUseHardwareDecode({ videoStream: videoFormat, enabled: exportGpuAcceleration, inputCount: 1, width: videoWidth, height: videoHeight });
+        // Asked for each clip: the one before may have found that the GPU can't decode this recording.
+        const canDecodeOnGpu = () => canUseHardwareDecode({ videoStream: videoFormat, enabled: exportGpuAcceleration, inputCount: 1, width: videoWidth, height: videoHeight });
         // MP4 and MOV play at a constant frame rate, so a sped-up clip keeps only one frame in `rate`: those are picked
         // right after its speed (on the GPU when they can stay there, as Fit a file size does), and the crop, text and
         // the copy off the GPU skip the rest. Matroska keeps every frame (a variable frame rate), so it's left as it is.
         const constantFrameRate = outFormat === 'mp4' || outFormat === 'mov';
 
-        return await pMap(segments, async (segment, index) => {
-          signal?.throwIfAborted();
+        const makeClip = async (index: number, sideBySide: boolean, clipSignal: AbortSignal) => {
+          clipSignal.throwIfAborted();
+          const segment: SegmentToExport = segments[index]!;
           const { start, end } = segment;
           const segmentRate = getSegmentPlaybackRate(segment, outputPlaybackRate);
           const finalOutPath = join(outputDir, cutFileNames[index]!);
           await assertOutPathIsNotSource(finalOutPath, copyFileStreams.map((source) => source.path));
           if (await shouldSkipExistingFile(finalOutPath)) {
             onSingleProgress(index, 1);
-            return { path: finalOutPath, created: false };
+            return { path: finalOutPath, created: false, onGpu: false };
           }
 
           await maybeMkDeepOutDir({ outputDir, fileOutPath: finalOutPath });
@@ -915,31 +918,37 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
             ];
           };
 
+          const encode = async (useHardwareDecode: boolean, gpuFramesFormat: string | undefined) => {
+            const ffmpegArgs = getFfmpegArgs(useHardwareDecode, gpuFramesFormat);
+            appendFfmpegCommandLog(ffmpegArgs);
+            const result = await runFfmpegWithProgress({
+              ffmpegArgs,
+              duration: segmentDuration,
+              onProgress: (progress) => onSingleProgress(index, progress),
+              signal: clipSignal,
+            });
+            logStdoutStderr(result);
+          };
+
           try {
-            await runWithGpuFallbacks({
+            // Beside others: one try. If it fails, the clip is made again on its own, with every fallback.
+            await (sideBySide ? runOnceSideBySide({
+              hardwareDecode: canDecodeOnGpu(),
+              run: async (useHardwareDecode) => encode(useHardwareDecode, getGpuFramesFormat(useHardwareDecode)),
+            }) : runWithGpuFallbacks({
               videoStream: videoFormat,
-              hardwareDecode,
+              hardwareDecode: canDecodeOnGpu(),
               run: async (useHardwareDecode) => runKeepingFramesOnGpu({
                 videoStream: videoFormat,
                 gpuFramesFormat: getGpuFramesFormat(useHardwareDecode),
-                run: async (gpuFramesFormat) => {
-                  const ffmpegArgs = getFfmpegArgs(useHardwareDecode, gpuFramesFormat);
-                  appendFfmpegCommandLog(ffmpegArgs);
-                  const result = await runFfmpegWithProgress({
-                    ffmpegArgs,
-                    duration: segmentDuration,
-                    onProgress: (progress) => onSingleProgress(index, progress),
-                    signal,
-                  });
-                  logStdoutStderr(result);
-                },
+                run: async (gpuFramesFormat) => encode(useHardwareDecode, gpuFramesFormat),
               }),
               onGpuEncoderFailed: async (error) => {
                 if (gpuH264 == null) return false;
-                gpuH264 = await getNextRegularExportH264(gpuH264, error, signal);
+                gpuH264 = await getNextRegularExportH264(gpuH264, error, clipSignal);
                 return true;
               },
-            });
+            }));
             await moveExportWithRetry(partialPath, finalOutPath, enableOverwriteOutput);
             onClipWritten?.(finalOutPath);
           } finally {
@@ -957,8 +966,13 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
           });
 
           onSingleProgress(index, 1);
-          return { path: finalOutPath, created: true };
-        }, { concurrency: 1 });
+          return { path: finalOutPath, created: true, onGpu: gpuH264 != null };
+        };
+
+        // One clip, then the rest a few at a time once the GPU is seen to make them, as Fit a file size does.
+        const made: (Awaited<ReturnType<typeof makeClip>> | undefined)[] = [];
+        await makeClipsAFewAtATime({ count: segments.length, atOnce: gpuClipsAtOnce, signal, makeClip, isProof: ({ onGpu }) => onGpu, results: made });
+        return made.map((clip) => ({ path: clip!.path, created: clip!.created }));
       } finally {
         await tryDeleteFiles(preparedOverlayAssets.map((overlayAsset) => overlayAsset.imagePath));
       }

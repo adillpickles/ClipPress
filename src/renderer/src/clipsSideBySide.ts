@@ -5,6 +5,9 @@ import pMap from 'p-map';
 // failure for that reason looks like any other. So nothing is concluded from a clip that fails beside others: it's
 // made again on its own, the way every clip was made before.
 
+/** Clips made at once on the GPU, once its encoder is seen to work. */
+export const gpuClipsAtOnce = 3;
+
 /**
  * A clip made while other clips were being made failed in a way that may be the others' doing. Nothing was concluded
  * from it about the GPU: the clip is to be made again on its own.
