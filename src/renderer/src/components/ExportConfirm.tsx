@@ -1851,7 +1851,7 @@ function ExportConfirm({
                     ? t('A file size limit always makes an MP4, so it plays almost everywhere.')
                     : t('The same as the recording unless you pick another: the tracks are copied into it as they are. Not every format can hold every track; Matroska, MP4 and MOV hold the most.')}
                 >
-                  {isSizeLimited ? <div className={styles['fieldValue']}>MP4</div> : renderOutFmt({})}
+                  {isSizeLimited ? <div className={styles['fieldValue']}>MP4</div> : renderOutFmt({ maxWidth: '100%' })}
                 </SettingRow>
 
                 {!isSizeLimited && isMov && (
