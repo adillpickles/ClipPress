@@ -1,6 +1,6 @@
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { describe, expect, test } from 'vitest';
-import { parseFfmpegProgressLine } from './progress';
+import { createProgressFilter, parseFfmpegProgressLine } from './progress';
 
 describe('parseFfmpegProgressLine', () => {
   test('parse video', () => {
@@ -25,5 +25,28 @@ describe('parseFfmpegProgressLine', () => {
   });
   test.each(['5', '50', '500', '500000'])('parses fractional seconds with %s digits', (fraction) => {
     expect(parseFfmpegProgressLine({ line: `size=0kB time=00:00:01.${fraction} bitrate=N/A `, duration: 3 })).toBe(0.5);
+  });
+});
+
+describe('createProgressFilter', () => {
+  const send = (reports: number[]) => reports.filter(createProgressFilter());
+
+  test('sends every report that moves the bar, and the end', () => {
+    expect(send([0.01, 0.02, 0.0202, 0.5, 0.99999, 1])).toEqual([0.01, 0.02, 0.0202, 0.5, 0.99999, 1]);
+  });
+  test('leaves out what changes nothing', () => {
+    expect(send([0, 0, 0.01, 0.01, 0.01003, 1, 1])).toEqual([0.01, 1]);
+  });
+  test('never falls behind by more than it leaves out at once', () => {
+    let shown = 0;
+    const isVisible = createProgressFilter();
+    for (let i = 1; i <= 100000; i += 1) {
+      const progress = i / 100000;
+      if (isVisible(progress)) shown = progress;
+      expect(Math.abs(progress - shown)).toBeLessThan(0.0001);
+    }
+  });
+  test('sends a step back', () => {
+    expect(send([0.5, 0.2])).toEqual([0.5, 0.2]);
   });
 });
