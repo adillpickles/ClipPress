@@ -31,6 +31,7 @@ import useFfmpegOperations, {
   OutputNotWritableError,
 } from './hooks/useFfmpegOperations';
 import useKeyframes from './hooks/useKeyframes';
+import useClipStartKeyframes from './hooks/useClipStartKeyframes';
 import useWaveform from './hooks/useWaveform';
 import useKeyboard from './hooks/useKeyboard';
 import useFileFormatState from './hooks/useFileFormatState';
@@ -2582,8 +2583,8 @@ function App() {
     keyframeByNumber,
     readAllKeyframes,
   } = useKeyframes({
-    // Simple mode doesn't show keyframes, so they're read once the recording has opened.
-    keyframesEnabled: keyframesEnabled && !openWorkPending,
+    // The simple editor doesn't show them: it only needs the ones before the clips, below.
+    keyframesEnabled: keyframesEnabled && !simpleMode,
     filePath,
     timeStore,
     videoStream: activeVideoStream,
@@ -2594,6 +2595,12 @@ function App() {
     setWorking,
     setMaxKeyframes,
     handleError,
+  });
+  const { clipStartKeyframes, findClipStartKeyframe } = useClipStartKeyframes({
+    enabled: simpleMode && keyframesEnabled && exportConfirmOpen,
+    filePath,
+    videoStream: activeVideoStream,
+    clips: segmentsToExport,
   });
   const { waveforms, overviewWaveform, renderOverviewWaveform } = useWaveform({
     filePath,
@@ -9111,8 +9118,8 @@ function App() {
                 toggleSettings={toggleSettings}
                 outputPlaybackRate={outputPlaybackRate}
                 lossyMode={lossyMode}
-                neighbouringKeyFrames={neighbouringKeyFrames}
-                findNearestKeyFrameTime={findNearestKeyFrameTime}
+                neighbouringKeyFrames={simpleMode ? clipStartKeyframes : neighbouringKeyFrames}
+                findNearestKeyFrameTime={simpleMode ? findClipStartKeyframe : findNearestKeyFrameTime}
                 sizeLimitedSourceVideoStream={sizeLimitedStreams.videoStream != null ? getShapedVideoStream(sizeLimitedStreams.videoStream, cropRatio, effectiveRotation) : undefined}
                 sizeLimitedSourceFps={sizeLimitedSourceFps}
                 sizeLimitedSourceRotation={effectiveRotation}

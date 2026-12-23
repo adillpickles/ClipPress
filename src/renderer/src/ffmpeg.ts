@@ -4,6 +4,7 @@ import i18n from 'i18next';
 import type { FRAMERATE } from 'smpte-timecode';
 import Timecode from 'smpte-timecode';
 import minBy from 'lodash/minBy';
+import chunk from 'lodash/chunk';
 import invariant from 'tiny-invariant';
 import { z } from 'zod';
 import { AudioPeaksReader, getPeaksArgs, getPeaksBucketSeconds, getPeaksSampleRate } from './audioPeaks';
@@ -16,6 +17,7 @@ import { getStdioString, isAbortedError, isExecaError, readFileSize } from './ut
 import { isDurationValid } from './segments';
 import type { FFprobeChapter, FFprobeFormat, FFprobeProbeResult, FFprobeStream } from '../../common/ffprobe';
 import { parseSrt, parseSrtToSegments } from './edlFormats';
+import { getIntervalsBefore } from './util/ffprobePackets';
 import { classifyFfprobeFailure, getFfprobeFailureDetail } from './util/ffprobeFailure';
 import { UnsupportedFileError, UserFacingError } from '../errors';
 import mainApi from './mainApi';
@@ -125,13 +127,9 @@ export interface Frame {
   keyframe: boolean
 }
 
-export async function readFrames({ filePath, from, to, streamIndex }: {
-  filePath: string,
-  from?: number | undefined,
-  to?: number | undefined,
-  streamIndex: number,
-}) {
-  const intervalsArgs = from != null && to != null ? ['-read_intervals', `${from}%${to}`] : [];
+/** `intervals` as ffprobe's -read_intervals takes them; the whole recording without. */
+async function readFramesInIntervals({ filePath, intervals, streamIndex }: { filePath: string, intervals: string | undefined, streamIndex: number }) {
+  const intervalsArgs = intervals != null ? ['-read_intervals', intervals] : [];
   const { stdout } = await runFfprobe(['-v', 'error', ...intervalsArgs, '-show_packets', '-select_streams', String(streamIndex), '-show_entries', 'packet=pts_time,flags', '-of', 'json', filePath], { logCli: false });
   const createdAt = new Date();
   const packetsFiltered: Frame[] = (JSON.parse(decodeText(stdout)).packets as { flags: string, pts_time: string }[])
@@ -143,6 +141,22 @@ export async function readFrames({ filePath, from, to, streamIndex }: {
     .filter((p) => !Number.isNaN(p.time));
 
   return sortBy(packetsFiltered, 'time');
+}
+
+export async function readFrames({ filePath, from, to, streamIndex }: {
+  filePath: string,
+  from?: number | undefined,
+  to?: number | undefined,
+  streamIndex: number,
+}) {
+  return readFramesInIntervals({ filePath, intervals: from != null && to != null ? `${from}%${to}` : undefined, streamIndex });
+}
+
+/** Keyframes up to each of these times, at least the last one before each. */
+export async function readKeyframesBefore({ filePath, streamIndex, times }: { filePath: string, streamIndex: number, times: readonly number[] }) {
+  // One run for all of them, unless there are so many that the command would get too long.
+  const frames = await pMap(chunk(getIntervalsBefore(times), 200), async (part) => readFramesInIntervals({ filePath, intervals: part.join(','), streamIndex }), { concurrency: 2 });
+  return frames.flat().filter((frame) => frame.keyframe);
 }
 
 export interface Packet {
