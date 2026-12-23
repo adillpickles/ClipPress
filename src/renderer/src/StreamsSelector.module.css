@@ -1,131 +1,191 @@
-.table {
-  font-size: .8em;
-  width: 100%;
-  border-collapse: collapse;
-
-  th {
-    padding-bottom: .3em;
-  }
-
-  th, td {
-    vertical-align: top;
-    padding-left: .2em;
-    padding-right: .2em;
-  }
+/* The advanced editor's Tracks: a file's name and actions, then a card per track. The card itself is the switch, as in the
+   simple editor's (blue is in the export, grey is left out). */
+.file {
+  margin-bottom: 1.25rem;
 }
 
-.simpleList {
-  display: flex;
-  flex-direction: column;
-  gap: .75rem;
-}
-
-.simpleStreamButton {
-  width: 100%;
+.fileHeading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: .95rem 1rem;
-  border-radius: 1rem;
-  border: 1px solid color-mix(in srgb, var(--gray-8) 32%, transparent);
-  background: color-mix(in srgb, var(--gray-2) 84%, transparent);
-  color: var(--gray-12);
-  cursor: pointer;
-  text-align: left;
-  transition:
-    border-color .15s ease,
-    background-color .15s ease,
-    box-shadow .15s ease,
-    transform .15s ease;
 }
 
-.simpleStreamButton:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--gray-9) 42%, transparent);
-}
-
-/* The app's rounded teal ring instead of the browser's white one (the dialog focuses the first row when it opens). */
-.simpleStreamButton:focus-visible {
-  outline: none;
-  box-shadow: var(--cp-focus-ring);
-}
-
-.simpleStreamButtonActive {
-  border-color: color-mix(in srgb, var(--accent-8) 48%, transparent);
-  background: color-mix(in srgb, var(--accent-4) 16%, transparent);
-}
-
-.simpleStreamButtonInactive {
-  border-color: color-mix(in srgb, var(--red-8) 28%, transparent);
-  background: color-mix(in srgb, var(--red-4) 10%, transparent);
-}
-
-.simpleStreamMain {
-  display: flex;
-  align-items: center;
-  gap: .75rem;
+.fileText {
   min-width: 0;
 }
 
-.simpleStreamIcon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: .8rem;
-  background: color-mix(in srgb, var(--gray-3) 84%, transparent);
-  color: var(--gray-12);
-  flex-shrink: 0;
-}
-
-.simpleStreamButtonActive .simpleStreamIcon {
-  background: color-mix(in srgb, var(--accent-5) 22%, transparent);
-  color: var(--accent-11);
-}
-
-.simpleStreamButtonInactive .simpleStreamIcon {
-  background: color-mix(in srgb, var(--red-5) 18%, transparent);
-  color: var(--red-11);
-}
-
-.simpleStreamLabel {
-  min-width: 0;
+.fileName {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: .98rem;
-  font-weight: 700;
-  line-height: 1.2;
+  color: var(--cp-text);
+  font-size: .875rem;
+  font-weight: 600;
 }
 
-.simpleStreamState {
-  display: inline-flex;
+.fileMeta {
+  margin-top: .1rem;
+  color: var(--cp-text-muted);
+  font-size: .8125rem;
+}
+
+.fileActions {
+  flex-shrink: 0;
+  display: flex;
+  gap: .35rem;
+}
+
+.tracks {
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+}
+
+.track {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 9.5rem 2rem;
   align-items: center;
-  justify-content: center;
-  min-width: 5.6rem;
-  padding: .35rem .65rem;
-  border-radius: 999px;
+  gap: .5rem;
+  padding-right: .5rem;
+  border-radius: var(--cp-radius-lg);
+  border: 1px solid var(--cp-line);
+  transition: background-color .12s ease, border-color .12s ease;
+}
+
+.track:has(.trackToggle:hover) {
+  border-color: var(--cp-line-strong);
+}
+
+.track:has(.trackToggle:focus-visible) {
+  box-shadow: var(--cp-focus-ring);
+}
+
+.trackOn,
+.trackOn:has(.trackToggle:hover) {
+  border-color: var(--accent-9);
+  background: var(--cp-accent-soft);
+}
+
+/* Over the dropdowns' column: lines up with .track's. */
+.columnName {
+  width: 9.5rem;
+  margin: .35rem calc(3rem + 1px) .2rem auto;
+  color: var(--cp-text-subtle);
+  font-size: .75rem;
+  font-weight: 600;
+}
+
+.trackToggle {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  min-width: 0;
+  min-height: 3rem;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .4rem 0 .4rem .8rem;
+  color: var(--cp-text);
+}
+
+/* Left out: greyed, the name struck through. */
+.track:not(.trackOn) .trackToggle {
+  opacity: .55;
+}
+
+.track:not(.trackOn) .trackName {
+  text-decoration: line-through;
+}
+
+.trackIcon {
+  flex-shrink: 0;
+}
+
+.trackOn .trackIcon {
+  color: var(--cp-accent-text);
+}
+
+.trackNum {
+  flex-shrink: 0;
+  min-width: 1.1rem;
+  color: var(--cp-text-muted);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.trackText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .1rem;
+}
+
+.trackName,
+.trackDetails {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trackName {
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.trackDetails {
+  color: var(--cp-text-muted);
   font-size: .78rem;
-  font-weight: 800;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  border: 1px solid color-mix(in srgb, var(--gray-8) 28%, transparent);
-  background: color-mix(in srgb, var(--gray-3) 86%, transparent);
-  color: var(--gray-10);
+  font-variant-numeric: tabular-nums;
 }
 
-.simpleStreamStateActive {
-  border-color: color-mix(in srgb, var(--accent-8) 42%, transparent);
-  background: color-mix(in srgb, var(--accent-4) 18%, transparent);
-  color: var(--accent-11);
+.track select {
+  width: 100%;
+  min-width: 0;
 }
 
-.simpleStreamStateInactive {
-  border-color: color-mix(in srgb, var(--red-8) 36%, transparent);
-  background: color-mix(in srgb, var(--red-4) 18%, transparent);
-  color: var(--red-11);
+.fileOptions {
+  margin-top: .75rem;
+}
+
+/* Editing a track: its gain, and the tags' heading. */
+.gain {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+}
+
+.gain input {
+  width: 9rem;
+}
+
+.gainValue {
+  min-width: 3.4rem;
+  text-align: right;
+  color: var(--cp-text);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tagsTitle {
+  margin-top: .75rem;
+}
+
+@media (max-width: 760px) {
+  .fileHeading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: .5rem;
+  }
+
+  .track {
+    grid-template-columns: minmax(0, 1fr) 7rem 2rem;
+  }
+
+  .columnName {
+    width: 7rem;
+  }
 }
 
 /* The simple editor's Tracks: rows like Settings' (a name, a switch at the right), grouped by file. */

@@ -81,7 +81,7 @@ export function openSendReportDialog({ err, message, state }: {
 
         <p style={{ marginBottom: 0 }}><Trans>Include the following text:</Trans> <CopyClipboardButton text={text} /></p>
 
-        {!isStoreBuild && <p style={{ marginTop: '.2em', fontSize: '.8em', opacity: 0.7 }}><Trans>You might want to redact any sensitive information like paths.</Trans></p>}
+        {!isStoreBuild && <p className="fine-print" style={{ marginTop: '.2em', fontSize: '.8em' }}><Trans>You might want to redact any sensitive information like paths.</Trans></p>}
 
         <div style={{ fontWeight: 600, fontSize: '.75em', fontFamily: 'monospace', whiteSpace: 'pre-wrap', color: 'var(--gray-11)', backgroundColor: 'var(--gray-3)', padding: '.3em' }} contentEditable suppressContentEditableWarning>
           {text}

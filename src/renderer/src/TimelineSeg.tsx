@@ -137,8 +137,8 @@ function Segment({
   const { t } = useTranslation();
   const { name } = seg;
   const speed = getSegmentSpeed(seg);
-  // Simple mode draws the speed controls as a band along the bottom of the block (Timeline), which also shows the %.
-  const speedBand = simpleMode && speedControlsVisible && !invertCutSegments;
+  // The speed controls are a band along the bottom of the block (Timeline), which also shows the %.
+  const speedBand = speedControlsVisible && !invertCutSegments;
 
   const backgroundColor = useMemo(() => {
     // Same hue at a fixed tone, so every clip reads clearly whatever its palette colour. Excluded
@@ -191,8 +191,9 @@ function Segment({
     };
   }, [getTimePercent, seg.end, seg.start, darkMode, excluded, isActive, speedBand]);
 
-  // Simple mode (keeping clips): the clip shows its own frames in full colour (see TimelineSeg.module.css).
-  const simpleLook = simpleMode && !invertCutSegments;
+  // Keeping clips: the clip shows its own frames in full colour (see TimelineSeg.module.css). Cutting them away, the
+  // faint block of the clip that's removed.
+  const simpleLook = !invertCutSegments;
   const clipTiles = useMemo(() => (simpleLook ? getClipTiles(filmTiles, seg.start, seg.end, toLanePercent, lanePx) : []), [filmTiles, lanePx, seg.end, seg.start, simpleLook, toLanePercent]);
 
 
@@ -219,10 +220,10 @@ function Segment({
       at: point,
       items: [
         { label: t('Speed controls'), type: 'checkbox', checked: speedControlsVisible, click: () => onToggleSpeedControls(seg.segId) },
-        { label: t('Change speed…'), click: () => onEditSpeed(segNum) },
+        { label: t('Change speed…'), keys: speedKeys, click: () => onEditSpeed(segNum) },
         { label: t('Remove speed change'), enabled: speed !== 1 || speedControlsVisible, click: () => onRemoveSpeed(seg.segId) },
         { type: 'separator' },
-        { label: t('Zoom / Crop…'), click: () => onEditCrop(segNum) },
+        { label: t('Zoom / Crop…'), keys: cropKeys, click: () => onEditCrop(segNum) },
         ...(onEditVolume != null ? [{ label: getClipVolumeMenuLabel(seg, t), click: () => onEditVolume(segNum, point) }] : []),
       ],
     });
@@ -348,7 +349,7 @@ function SegmentOrMarker({
   /** The filmstrip is still being made: its tiles fade in as they show up. */
   filmLoading: boolean,
   lanePx: number,
-  /** Simple mode: start dragging an edge of the active clip. */
+  /** Start dragging an edge of the active clip. */
   onTrimHandleMouseDown?: ((edge: 'start' | 'end') => (event: ReactMouseEvent<HTMLElement>) => void) | undefined,
   /** Simple mode's clip menu: remove the clip (and the keys that do it, for the menu). */
   onRemove?: ((index: number, wholeSegment?: true) => void) | undefined,

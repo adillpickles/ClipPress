@@ -49,7 +49,16 @@ const neutralButtonColor = 'var(--gray-9)';
 
 /** Edits a clip's name in place: Enter or leaving the field saves, Escape cancels. */
 /** The shortcuts of the card menu's items (key strings, as in the key bindings). */
-export interface ClipMenuKeys { rename?: string | undefined, duplicate?: string | undefined, remove?: string | undefined }
+export interface ClipMenuKeys {
+  rename?: string | undefined,
+  duplicate?: string | undefined,
+  remove?: string | undefined,
+  /** Advanced mode's footer buttons. */
+  add?: string | undefined,
+  removeCutpoint?: string | undefined,
+  split?: string | undefined,
+  invertSelection?: string | undefined,
+}
 
 function ClipNameInput({ name, placeholder, maxLength, onDone }: {
   name: string,
@@ -752,14 +761,15 @@ function SegmentList({
   const onReorderSegs = useCallback(async (index: number) => {
     if (cutSegments.length < 2) return;
     const { value } = await getSwal().Swal.fire({
-      title: `${t('Change order of segment')} ${index + 1}`,
-      text: t('Please enter a number from 1 to {{n}} to be the new order for the current segment', { n: cutSegments.length }),
+      title: t('Move segment {{num}}', { num: index + 1 }),
+      text: t('Its new place, from 1 to {{n}}', { n: cutSegments.length }),
       input: 'text',
       inputValue: index + 1,
       showCancelButton: true,
+      confirmButtonText: t('Move'),
       inputValidator: (v) => {
         const parsed = parseInt(v, 10);
-        return Number.isNaN(parsed) || parsed > cutSegments.length || parsed < 1 ? t('Invalid number entered') : undefined;
+        return Number.isNaN(parsed) || parsed > cutSegments.length || parsed < 1 ? t('Type a number from 1 to {{n}}', { n: cutSegments.length }) : undefined;
       },
     });
 
@@ -778,7 +788,9 @@ function SegmentList({
               size={24}
               style={{ ...buttonBaseStyle, background: nextSegmentColor }}
               role="button"
-              title={t('Add segment')}
+              data-tip={t('Add segment')}
+              aria-label={t('Add segment')}
+              data-tip-keys={menuKeys?.add}
               onClick={addSegment}
             />
 
@@ -786,7 +798,9 @@ function SegmentList({
               size={24}
               style={{ ...buttonBaseStyle, ...(cutSegments.length > 0 ? { backgroundColor: currentSegColor } : disabledButtonStyle) }}
               role="button"
-              title={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })}
+              data-tip={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })}
+              aria-label={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })}
+              data-tip-keys={menuKeys?.removeCutpoint}
               onClick={() => removeSegment(currentSegIndex)}
             />
 
@@ -794,7 +808,8 @@ function SegmentList({
               <>
                 <FaSortNumericDown
                   size={16}
-                  title={t('Change segment order')}
+                  data-tip={t('Change segment order')}
+                  aria-label={t('Change segment order')}
                   role="button"
                   style={{ ...buttonBaseStyle, padding: 4, ...(cutSegments.length >= 2 ? { backgroundColor: currentSegColor } : disabledButtonStyle) }}
                   onClick={() => onReorderSegs(currentSegIndex)}
@@ -802,7 +817,9 @@ function SegmentList({
 
                 <FaTag
                   size={16}
-                  title={t('Label segment')}
+                  data-tip={t('Label segment')}
+                  aria-label={t('Label segment')}
+                  data-tip-keys={menuKeys?.rename}
                   role="button"
                   style={{ ...buttonBaseStyle, padding: 4, ...(cutSegments.length > 0 ? { backgroundColor: currentSegColor } : disabledButtonStyle) }}
                   onClick={() => onLabelSegment(currentSegIndex)}
@@ -812,7 +829,9 @@ function SegmentList({
 
             <AiOutlineSplitCells
               size={22}
-              title={t('Split segment at cursor')}
+              data-tip={t('Split segment at cursor')}
+              aria-label={t('Split segment at cursor')}
+              data-tip-keys={menuKeys?.split}
               role="button"
               style={{ ...buttonBaseStyle, padding: 1, ...(firstSegmentAtCursor ? { backgroundColor: segAtCursorColor } : disabledButtonStyle) }}
               onClick={splitCurrentSegment}
@@ -821,7 +840,9 @@ function SegmentList({
             {!invertCutSegments && (
               <FaRegCheckCircle
                 size={22}
-                title={t('Invert segment selection')}
+                data-tip={t('Invert segment selection')}
+                aria-label={t('Invert segment selection')}
+                data-tip-keys={menuKeys?.invertSelection}
                 role="button"
                 style={{ ...buttonBaseStyle, padding: 1, ...(cutSegments.length > 0 ? { backgroundColor: neutralButtonColor } : disabledButtonStyle) }}
                 onClick={onInvertSelectedSegments}
@@ -1034,10 +1055,7 @@ function SegmentList({
             <TagEditor customTags={editingSegmentTags} editingTag={editingTag} setEditingTag={setEditingTag} onTagsChange={onTagsChange} onTagReset={onTagReset} addTagTitle={t('Add segment tag')} />
 
             <Dialog.ButtonRow>
-              <DialogButton onClick={onSegmentTagsConfirm} disabled={editingTag != null} primary>
-                <FaSave style={{ verticalAlign: 'baseline', fontSize: '.8em', marginRight: '.3em' }} />
-                {t('Save')}
-              </DialogButton>
+              <DialogButton onClick={onSegmentTagsConfirm} disabled={editingTag != null} primary>{t('Save')}</DialogButton>
             </Dialog.ButtonRow>
 
             <Dialog.CloseButton />
@@ -1064,7 +1082,6 @@ function SegmentList({
             </div>
 
             <div className={styles['headerActions']}>
-              {simpleMode && (
               <button
                 type="button"
                 className={styles['headerClose']}
@@ -1074,7 +1091,7 @@ function SegmentList({
                   at: e.currentTarget,
                   keyboard: e.detail === 0,
                   items: [
-                    { label: t('Include all clips'), click: () => onSelectAllSegments() },
+                    { label: simpleMode ? t('Include all clips') : t('Select all segments'), click: () => onSelectAllSegments() },
                     { type: 'separator' },
                     // Asked in place (Ctrl+Z, and a backup copy of the saved edits, still bring it all back).
                     { label: t('Start over'), confirm: t('Really start over?'), danger: true, click: onStartOver },
@@ -1083,7 +1100,6 @@ function SegmentList({
               >
                 <FiMoreHorizontal aria-hidden />
               </button>
-              )}
               {/* It moves off to the right: the tab at the window's edge brings it back. */}
               <button type="button" className={styles['headerClose']} title={t('Hide the clips panel')} data-tip-keys={togglePanelKeys} onClick={toggleSegmentsList}>
                 <LuPanelRightClose aria-hidden />

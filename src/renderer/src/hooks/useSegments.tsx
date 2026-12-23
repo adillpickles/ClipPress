@@ -1,22 +1,20 @@
-import type { MutableRefObject, FormEvent } from 'react';
-import { useCallback, useRef, useMemo, useState, useEffect } from 'react';
+import type { MutableRefObject } from 'react';
+import { useCallback, useRef, useMemo, useState } from 'react';
 import i18n from 'i18next';
 import pMap from 'p-map';
 import invariant from 'tiny-invariant';
 import sortBy from 'lodash/sortBy';
-import { Trans, useTranslation } from 'react-i18next';
-import { FaLink } from 'react-icons/fa';
+import { useTranslation } from 'react-i18next';
 
-import TextInput from '../components/TextInput';
 import { fitCropToRatio } from '../segmentCrop';
 import type { SegmentCrop } from '../segmentCrop';
 import { detectSceneChanges as ffmpegDetectSceneChanges, readFrames, mapTimesToSegments, findKeyframeNearTime } from '../ffmpeg';
 import { getFileSize, shuffleArray } from '../util';
-import { errorToast } from '../swal';
+import getSwal, { errorToast } from '../swal';
 import { createNumSegments as createNumSegmentsDialog, createFixedByteSixedSegments as createFixedByteSixedSegmentsDialog, createRandomSegments as createRandomSegmentsDialog, labelSegmentDialog, askForShiftSegments, askForAlignSegments, selectSegmentsByLabelDialog, askForSegmentDuration, toastError } from '../dialogs';
 import { createSegment, sortSegments, invertSegments, combineOverlappingSegments as combineOverlappingSegments2, combineSelectedSegments as combineSelectedSegments2, isDurationValid, addSegmentColorIndex, filterNonMarkers, makeDurationSegments, isInitialSegment, clampSegments } from '../segments';
 import type { FfmpegDialog } from '../ffmpegParameters';
-import { parameters as allFfmpegParameters, getHint, getLabel } from '../ffmpegParameters';
+import { parameters as allFfmpegParameters } from '../ffmpegParameters';
 import { maxSegmentsAllowed } from '../util/constants';
 import { getNewClipEnd, snapCutEnd, snapCutStart } from '../clipEdgeSnap';
 import type { DefiniteSegmentBase, ParseTimecode, SegmentBase, SegmentToExport, StateSegment, UpdateSegAtIndex } from '../types';
@@ -26,11 +24,8 @@ import safeishEval from '../worker/eval';
 import type { FFprobeFormat, FFprobeStream } from '../../../common/ffprobe';
 import type { HandleError } from '../contexts';
 import type { ShowGenericDialog } from '../components/GenericDialog';
-import { useGenericDialogContext } from '../components/GenericDialog';
 import ExpressionDialog from '../components/ExpressionDialog';
-import Button, { DialogButton } from '../components/Button';
-import { ButtonRow } from '../components/Dialog';
-import * as Dialog from '../components/Dialog';
+import DetectionDialog from '../components/DetectionDialog';
 import { UserFacingError } from '../../errors';
 import { editSegmentByExpressionHelpUrl, selectSegmentByExpressionHelpUrl } from '../../../common/constants';
 import type { Segment as ScopeSegment } from '../../../common/userTypes';
@@ -39,11 +34,8 @@ import useUndoableState from './useUndoableState';
 import type { EditTracker } from '../editHistoryOrder';
 
 const remote = window.require('@electron/remote');
-const { shell } = remote;
 const { ffmpeg: { blackDetect, silenceDetect } } = remote.require('./index.js');
 
-
-type ParameterDialogParameters = Record<string, string>;
 
 const offsetSegments = (segments: DefiniteSegmentBase[], offset: number) => segments.map((s) => ({ start: s.start + offset, end: s.end + offset }));
 
@@ -182,6 +174,16 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     }, clampDuration, asOpened ? { merge: true } : undefined);
   }, [clearSegColorCounter, createIndexedSegment, safeSetCutSegments]);
 
+  const currentSegIndexSafe = Math.min(currentSegIndex, cutSegments.length - 1);
+
+  const currentCutSeg = useMemo(() => cutSegments[currentSegIndexSafe], [currentSegIndexSafe, cutSegments]);
+
+  const deleteCurrentCutSeg = useCallback(() => {
+    if (currentCutSeg == null) return;
+    safeSetCutSegments((existing) => existing.filter((s) => s !== currentCutSeg));
+  }, [currentCutSeg, safeSetCutSegments]);
+
+  /** Looks through the current segment (or everything) and puts what it finds in that segment's place. */
   const detectSegments = useCallback(async ({ name, workingText, errorText, fn }: {
     name: string,
     workingText: string,
@@ -194,20 +196,25 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
       setWorking({ text: workingText });
       setProgress(0);
 
+      let found = false;
       // todo throttle?
       const { ffmpegArgs } = await fn((detectedSegment) => {
         console.log('Detected', name, detectedSegment);
+        // Only once there is something to put in its place: a search that finds nothing, fails or is stopped leaves the segment.
+        if (!found) deleteCurrentCutSeg();
+        found = true;
         loadCutSegments({ segments: [detectedSegment], append: true, getNextCurrentSegIndex: (edl) => edl.length - 1, clampDuration: fileDuration });
         seekAbs(detectedSegment.start);
       });
       appendFfmpegCommandLog(ffmpegArgs);
+      if (!found) getSwal().toast.fire({ icon: 'info', text: i18n.t('Nothing found') });
     } catch (err) {
       if (!(err instanceof Error && err.name === 'AbortError')) handleError({ err, title: errorText });
     } finally {
       setWorking(undefined);
       setProgress(undefined);
     }
-  }, [filePath, workingRef, setWorking, setProgress, appendFfmpegCommandLog, loadCutSegments, fileDuration, seekAbs, handleError]);
+  }, [filePath, workingRef, setWorking, setProgress, appendFfmpegCommandLog, deleteCurrentCutSeg, loadCutSegments, fileDuration, seekAbs, handleError]);
 
   const getScopeSegment = useCallback((seg: Pick<StateSegment, 'name' | 'start' | 'end' | 'tags'>, index: number): ScopeSegment => {
     const { start, end, name, tags } = seg;
@@ -216,15 +223,6 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
   }, []);
 
   const haveInvalidSegs = useMemo(() => cutSegments.some((cutSegment) => cutSegment.end != null && cutSegment.start >= cutSegment.end), [cutSegments]);
-
-  const currentSegIndexSafe = Math.min(currentSegIndex, cutSegments.length - 1);
-
-  const currentCutSeg = useMemo(() => cutSegments[currentSegIndexSafe], [currentSegIndexSafe, cutSegments]);
-
-  const deleteCurrentCutSeg = useCallback(() => {
-    if (currentCutSeg == null) return;
-    safeSetCutSegments((existing) => existing.filter((s) => s !== currentCutSeg));
-  }, [currentCutSeg, safeSetCutSegments]);
 
   const currentCutSegOrWholeTimeline = useMemo(() => {
     const { start = 0, end = fileDurationNonZero } = currentCutSeg ?? {};
@@ -239,119 +237,53 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     return parameters;
   }, [ffmpegParameters]);
 
-  const showParametersDialog = useCallback(async ({ title, description, dialogType, parameters: parametersIn, docUrl }: {
-    title?: string,
-    description?: string,
+  const showParametersDialog = useCallback(async ({ title, dialogType, docUrl }: {
+    title: string,
     dialogType: FfmpegDialog,
-    parameters: ParameterDialogParameters,
     docUrl?: string,
-  }) => new Promise<ParameterDialogParameters | undefined>((resolve) => {
-    function ParametersDialog() {
-      const { onOpenChange } = useGenericDialogContext();
-
-      const firstInputRef = useRef<HTMLInputElement>(null);
-      const [parameters, setParameters] = useState(parametersIn);
-
-      const getParameter = (key: string) => parameters[key];
-
-      const handleChange = (key: string, value: string) => setParameters((existing) => ({ ...existing, [key]: value }));
-
-      const handleSubmit = useCallback((e: FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        resolve(parameters);
-        onOpenChange(false);
-      }, [onOpenChange, parameters]);
-
-      useEffect(() => {
-        firstInputRef.current?.focus();
-      }, []);
-
-      return (
-        <Dialog.Content aria-describedby={undefined} style={{ width: '80vw' }}>
-          <Dialog.Title>{title}</Dialog.Title>
-
-          <Dialog.Description>{description}</Dialog.Description>
-
-          {docUrl && <p><Button onClick={() => shell.openExternal(docUrl)}><FaLink style={{ fontSize: '.8em' }} /> {t('Read more')}</Button></p>}
-
-          <form onSubmit={handleSubmit}>
-            {Object.entries(parametersIn).map(([key, parameter], i) => {
-              const id = `parameter-${key}`;
-              return (
-                <div key={key} style={{ marginBottom: '.5em' }}>
-                  <label htmlFor={id} style={{ display: 'block', fontFamily: 'monospace', marginBottom: '.3em' }}>{getLabel(dialogType, parameter) || key}</label>
-                  <TextInput
-                    id={id}
-                    ref={i === 0 ? firstInputRef : undefined}
-                    value={getParameter(key)}
-                    onChange={(e) => handleChange(key, e.target.value)}
-                    style={{ marginBottom: '.2em' }}
-                  />
-                  {getHint(dialogType, key) && <div style={{ opacity: 0.6, fontSize: '0.8em' }}>{getHint(dialogType, key)}</div>}
-                </div>
-              );
-            })}
-
-            <ButtonRow>
-              <Dialog.Close asChild>
-                <DialogButton>{t('Cancel')}</DialogButton>
-              </Dialog.Close>
-
-              <DialogButton type="submit" primary>{t('Confirm')}</DialogButton>
-            </ButtonRow>
-          </form>
-        </Dialog.Content>
-      );
-    }
-
+  }) => new Promise<Record<string, string> | undefined>((resolve) => {
     showGenericDialog({
-      render: () => <ParametersDialog />,
+      render: () => <DetectionDialog title={title} dialogType={dialogType} initialParameters={getFfmpegParameters(dialogType)} docUrl={docUrl} onSubmit={resolve} />,
       onClose: () => resolve(undefined),
     });
-  }), [showGenericDialog, t]);
+  }), [getFfmpegParameters, showGenericDialog]);
 
   const detectBlackScenes = useCallback(async () => {
     const { start, end } = currentCutSegOrWholeTimeline;
     const dialogType = 'blackdetect';
-    const parameters = await showParametersDialog({ title: i18n.t('Enter parameters'), dialogType, parameters: getFfmpegParameters(dialogType), docUrl: 'https://ffmpeg.org/ffmpeg-filters.html#blackdetect' });
+    const parameters = await showParametersDialog({ title: i18n.t('Detect black scenes'), dialogType, docUrl: 'https://ffmpeg.org/ffmpeg-filters.html#blackdetect' });
     if (parameters == null) return;
-    // Only once the parameters are confirmed: Cancel leaves the clip where it was.
-    deleteCurrentCutSeg();
     const { mode, ...filterOptions } = parameters;
     setFfmpegParametersForDialog(dialogType, parameters);
     invariant(mode === '1' || mode === '2');
     invariant(filePath != null);
     await detectSegments({ name: 'blackScenes', workingText: i18n.t('Detecting black scenes'), errorText: i18n.t('Failed to detect black scenes'), fn: async (onSegmentDetected) => blackDetect({ filePath, streamId: activeVideoStreamIndex, filterOptions, boundingMode: mode === '1', onProgress: setProgress, onSegmentDetected, from: start, to: end, ffmpegHwaccel }) });
-  }, [currentCutSegOrWholeTimeline, deleteCurrentCutSeg, showParametersDialog, getFfmpegParameters, setFfmpegParametersForDialog, filePath, detectSegments, activeVideoStreamIndex, setProgress, ffmpegHwaccel]);
+  }, [currentCutSegOrWholeTimeline, showParametersDialog, setFfmpegParametersForDialog, filePath, detectSegments, activeVideoStreamIndex, setProgress, ffmpegHwaccel]);
 
   const detectSilentScenes = useCallback(async () => {
     const { start, end } = currentCutSegOrWholeTimeline;
     const dialogType = 'silencedetect';
-    const parameters = await showParametersDialog({ title: i18n.t('Enter parameters'), dialogType, parameters: getFfmpegParameters(dialogType), docUrl: 'https://ffmpeg.org/ffmpeg-filters.html#silencedetect' });
+    const parameters = await showParametersDialog({ title: i18n.t('Detect silent scenes'), dialogType, docUrl: 'https://ffmpeg.org/ffmpeg-filters.html#silencedetect' });
     if (parameters == null) return;
-    // Only once the parameters are confirmed: Cancel leaves the clip where it was.
-    deleteCurrentCutSeg();
     setFfmpegParametersForDialog(dialogType, parameters);
     const { mode, ...filterOptions } = parameters;
     invariant(mode === '1' || mode === '2');
     invariant(filePath != null);
     await detectSegments({ name: 'silentScenes', workingText: i18n.t('Detecting silent scenes'), errorText: i18n.t('Failed to detect silent scenes'), fn: async (onSegmentDetected) => silenceDetect({ filePath, streamId: [...activeAudioStreamIndexes][0], filterOptions, boundingMode: mode === '1', onProgress: setProgress, onSegmentDetected, from: start, to: end, ffmpegHwaccel }) });
-  }, [activeAudioStreamIndexes, currentCutSegOrWholeTimeline, deleteCurrentCutSeg, detectSegments, ffmpegHwaccel, filePath, getFfmpegParameters, setFfmpegParametersForDialog, setProgress, showParametersDialog]);
+  }, [activeAudioStreamIndexes, currentCutSegOrWholeTimeline, detectSegments, ffmpegHwaccel, filePath, setFfmpegParametersForDialog, setProgress, showParametersDialog]);
 
   const detectSceneChanges = useCallback(async () => {
     const { start, end } = currentCutSegOrWholeTimeline;
     const dialogType = 'sceneChange';
-    const parameters = await showParametersDialog({ title: i18n.t('Enter parameters'), dialogType, parameters: getFfmpegParameters(dialogType) });
+    const parameters = await showParametersDialog({ title: i18n.t('Detect scene changes'), dialogType });
     if (parameters == null) return;
-    // Only once the parameters are confirmed: Cancel leaves the clip where it was.
-    deleteCurrentCutSeg();
     setFfmpegParametersForDialog(dialogType, parameters);
     invariant(filePath != null);
     // eslint-disable-next-line prefer-destructuring
     const minChange = parameters['minChange'];
     invariant(minChange != null);
     await detectSegments({ name: 'sceneChanges', workingText: i18n.t('Detecting scene changes'), errorText: i18n.t('Failed to detect scene changes'), fn: async (onSegmentDetected) => ffmpegDetectSceneChanges({ filePath, streamId: activeVideoStreamIndex, minChange, onProgress: setProgress, onSegmentDetected, from: start, to: end, ffmpegHwaccel }) });
-  }, [activeVideoStreamIndex, currentCutSegOrWholeTimeline, deleteCurrentCutSeg, detectSegments, ffmpegHwaccel, filePath, getFfmpegParameters, setFfmpegParametersForDialog, setProgress, showParametersDialog]);
+  }, [activeVideoStreamIndex, currentCutSegOrWholeTimeline, detectSegments, ffmpegHwaccel, filePath, setFfmpegParametersForDialog, setProgress, showParametersDialog]);
 
   const createSegmentsFromKeyframes = useCallback(async () => {
     const { start, end } = currentCutSegOrWholeTimeline;
@@ -865,7 +797,8 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
             { name: i18n.t('Markers'), code: 'segment.end == null' },
           ]}
           title={i18n.t('Select segments by expression')}
-          description={<Trans>Enter a JavaScript expression which will be evaluated for each segment. Segments for which the expression evaluates to &quot;true&quot; will be selected. <button type="button" className="link-button" onClick={() => shell.openExternal(selectSegmentByExpressionHelpUrl)}>View available syntax.</button></Trans>}
+          description={i18n.t('Selects every segment the expression is true for.')}
+          helpUrl={selectSegmentByExpressionHelpUrl}
           variables={['segment.index', 'segment.label', 'segment.start', 'segment.end', 'segment.duration', 'segment.tags.*']}
         />
       ),
@@ -935,7 +868,8 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
             { name: i18n.t('Convert markers to segments'), code: '{ ...(segment.end == null && { end: segment.start + 5 }) }' },
           ]}
           title={i18n.t('Edit segments by expression')}
-          description={<Trans>Enter a JavaScript expression which will be evaluated for each selected segment. Returned properties will be edited. <button type="button" className="link-button" onClick={() => shell.openExternal(editSegmentByExpressionHelpUrl)}>View available syntax.</button></Trans>}
+          description={i18n.t('Runs for each selected segment and changes what it returns.')}
+          helpUrl={editSegmentByExpressionHelpUrl}
           variables={['segment.index', 'segment.label', 'segment.start', 'segment.end', 'segment.tags.*']}
         />
       ),

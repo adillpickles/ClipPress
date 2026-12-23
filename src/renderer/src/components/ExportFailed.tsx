@@ -9,7 +9,7 @@ import resultStyles from './ExportResult.module.css';
 import styles from './ExportFailed.module.css';
 
 /**
- * The simple editor's card for an export that didn't work: the "Exported" card's twin (ExportResult), with the clip's
+ * The card for an export that didn't work: the "Exported" card's twin (ExportResult), with the clip's
  * picture dimmed under a red cross, one plain line why, and the full message behind Details, to copy for a report.
  */
 export default function ExportFailed({ name, picture, reason, details, actions }: {

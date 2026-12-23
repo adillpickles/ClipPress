@@ -34,7 +34,7 @@ import type { MagnifyAsset, MixedAudioTrack } from './exportSegmentMath';
 import { getAudioTempoFilter, getSegmentOutputDuration, getSegmentPlaybackRate, getVideoTimingFilter } from './segmentSpeed';
 import type { OverlayClip, SegmentToExport, TextOverlayClip, SizeLimitedEncoderCapabilities, SizeLimitedExecutionResult, SizeLimitedProgressMetadata, SizeLimitedResolvedStrategy, SizeLimitedRetryStep } from './types';
 import type { SizeLimitedVideoTransformProfile } from './sizeLimitedResolution';
-import { isMutedAudioGain, isNeutralAudioGain } from './util/streams';
+import { getReadableSounds, isMutedAudioGain, isNeutralAudioGain } from './util/streams';
 import { assertFileExists, isAbortedError, isExecaError, isOutOfSpaceError, readFileSize, moveExportWithRetry, transferTimestamps, unlinkWithRetry } from './util';
 import { UserFacingError } from '../errors';
 import { assertOutPathsNotSource } from './util/sourceProtection';
@@ -1128,7 +1128,7 @@ function makeOutputPixelRate({ resolution, fps, videoStream, rotation, sourceFps
 
 export function pickSizeLimitedStreams(streams: FFprobeStream[]) {
   const videoStream = streams.find((stream) => stream.codec_type === 'video' && stream.disposition?.attached_pic !== 1);
-  const audioStream = streams.find((stream) => stream.codec_type === 'audio');
+  const [audioStream] = getReadableSounds(streams);
   return { videoStream, audioStream };
 }
 

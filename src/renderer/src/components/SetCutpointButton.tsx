@@ -6,14 +6,15 @@ import { mirrorTransform } from '../util';
 import type { SegmentColorIndex } from '../types';
 
 // constant side because we are mirroring
-const SetCutpointButton = ({ currentCutSeg, side, title, onClick, style }: {
+const SetCutpointButton = ({ currentCutSeg, side, title, tipKeys, onClick, style }: {
   currentCutSeg: SegmentColorIndex | undefined,
   side: 'start' | 'end',
   title?: string,
+  tipKeys?: string | undefined,
   onClick?: () => void,
   style?: CSSProperties,
 }) => (
-  <SegmentCutpointButton currentCutSeg={currentCutSeg} side="end" Icon={FaHandPointUp} onClick={onClick} title={title} style={{ transform: side === 'start' ? mirrorTransform : undefined, ...style }} />
+  <SegmentCutpointButton currentCutSeg={currentCutSeg} side="end" Icon={FaHandPointUp} onClick={onClick} title={title} tipKeys={tipKeys} style={{ transform: side === 'start' ? mirrorTransform : undefined, ...style }} />
 );
 
 export default SetCutpointButton;

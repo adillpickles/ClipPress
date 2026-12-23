@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest';
 
-import { getEffectiveAvoidNegativeTs, getKeyframeCutSeekCompensation, getMapStreamsArgs, getStreamIdsToCopy } from './streams';
+import { getEffectiveAvoidNegativeTs, getKeyframeCutSeekCompensation, getMapStreamsArgs, getReadableSounds, getStreamIdsToCopy, isSpareSound } from './streams';
 import type { FFprobeStreamDisposition } from '../../../common/ffprobe';
 import type { LiteFFprobeStream } from '../types';
 
@@ -225,4 +225,17 @@ test('getEffectiveAvoidNegativeTs, leaves other values alone', () => {
   expect(getEffectiveAvoidNegativeTs({ avoidNegativeTs: 'auto', allFilesMeta, copyFileStreams })).toBe('auto');
   expect(getEffectiveAvoidNegativeTs({ avoidNegativeTs: 'disabled', allFilesMeta, copyFileStreams })).toBe('disabled');
   expect(getEffectiveAvoidNegativeTs({ avoidNegativeTs: undefined, allFilesMeta, copyFileStreams })).toBe(undefined);
+});
+
+test('a sound FFmpeg can\'t decode is spare beside one it can, and otherwise the one there is', () => {
+  const video = { ...streams1[2]!, index: 0 };
+  const spatial = { ...streams1[1]!, index: 1, codec_name: 'apple_apac', undecodable: true };
+  const aac = { ...streams1[1]!, index: 2 };
+  expect(getReadableSounds([video, spatial, aac])).toEqual([aac]);
+  expect(isSpareSound(spatial, [video, spatial, aac])).toBe(true);
+  expect(isSpareSound(aac, [video, spatial, aac])).toBe(false);
+  expect(isSpareSound(spatial, [video, spatial])).toBe(false);
+  // Joining files takes the first sound that can be used.
+  expect(getStreamIdsToCopy({ streams: [video, spatial, aac], includeAllStreams: false }).streamIdsToCopy).toEqual([0, 2]);
+  expect(getStreamIdsToCopy({ streams: [video, spatial], includeAllStreams: false }).streamIdsToCopy).toEqual([0, 1]);
 });

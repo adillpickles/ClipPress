@@ -46,6 +46,12 @@
   box-shadow: var(--cp-focus-ring);
 }
 
+/* Advanced mode's bar has more in it: in a narrow window the file's name gets shorter, not this in two lines. */
+.nextClip {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .fileName,
 .fileNameInput {
   display: block;

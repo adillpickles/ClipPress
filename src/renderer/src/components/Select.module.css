@@ -53,11 +53,12 @@
     appearance: base-select;
   }
 
-  /* overflow: a long choice is cut at the field's edge rather than spilling past it (it can't wrap, see above). */
+  /* A long choice is cut before the arrow rather than running under it (it can't wrap, see above). */
   .select {
     display: inline-flex;
     align-items: center;
-    overflow: hidden;
+    overflow: clip;
+    overflow-clip-margin: content-box;
   }
 
   .select::picker-icon {

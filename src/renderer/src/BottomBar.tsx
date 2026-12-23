@@ -573,6 +573,7 @@ function BottomBar({
         style={segButtonStyle}
         role="button"
         title={`${direction > 0 ? t('Select next segment') : t('Select previous segment')} (${newIndex + 1})`}
+        data-tip-keys={shortcutKeys(direction > 0 ? 'jumpNextSegment' : 'jumpPrevSegment')}
         onClick={() => seg && setCurrentSegIndex(newIndex)}
       >
         {text}
@@ -679,7 +680,8 @@ function BottomBar({
             <FaStepBackward
               size={16}
               style={{ flexShrink: 0 }}
-              title={t('Jump to start of video')}
+              data-tip={t('Jump to start of video')}
+              aria-label={t('Jump to start of video')}
               data-tip-keys={shortcutKeys('jumpTimelineStart')}
               role="button"
               onClick={jumpTimelineStart}
@@ -693,7 +695,7 @@ function BottomBar({
               Icon={FaStepBackward}
               onClick={jumpCutStart}
               title={t("Jump to current segment's start time")}
-              data-tip-keys={shortcutKeys('jumpCutStart')}
+              tipKeys={shortcutKeys('jumpCutStart')}
               style={{ marginRight: 5 }}
             />
           </>
@@ -705,7 +707,7 @@ function BottomBar({
             side="start"
             onClick={setCutStart}
             title={t('Start current segment at current time')}
-            data-tip-keys={shortcutKeys('setCutStart')}
+            tipKeys={shortcutKeys('setCutStart')}
             style={{ marginRight: 5 }}
           />
           )}
@@ -729,7 +731,8 @@ function BottomBar({
           <IoMdKey
             size={25}
             role="button"
-            title={t('Seek previous keyframe')}
+            data-tip={t('Seek previous keyframe')}
+            aria-label={t('Seek previous keyframe')}
             data-tip-keys={shortcutKeys('seekBackwardsKeyframe')}
             style={{
               flexShrink: 0,
@@ -746,7 +749,8 @@ function BottomBar({
             style={{ flexShrink: 0, marginLeft: -6, marginRight: -4 }}
             size={28}
             role="button"
-            title={t('One frame back')}
+            data-tip={t('One frame back')}
+            aria-label={t('One frame back')}
             data-tip-keys={shortcutKeys('seekPreviousFrame')}
             onClick={() => shortStep(-1)}
           />
@@ -759,7 +763,8 @@ function BottomBar({
             style={{ flexShrink: 0, marginRight: -6, marginLeft: -4 }}
             size={28}
             role="button"
-            title={t('One frame forward')}
+            data-tip={t('One frame forward')}
+            aria-label={t('One frame forward')}
             data-tip-keys={shortcutKeys('seekNextFrame')}
             onClick={() => shortStep(1)}
           />
@@ -770,7 +775,8 @@ function BottomBar({
             style={{ flexShrink: 0, marginLeft: 2, ...keyframeStyle }}
             size={25}
             role="button"
-            title={t('Seek next keyframe')}
+            data-tip={t('Seek next keyframe')}
+            aria-label={t('Seek next keyframe')}
             data-tip-keys={shortcutKeys('seekForwardsKeyframe')}
             onClick={() => seekClosestKeyframe(1)}
           />
@@ -796,7 +802,7 @@ function BottomBar({
             side="end"
             onClick={setCutEnd}
             title={t('End current segment at current time')}
-            data-tip-keys={shortcutKeys('setCutEnd')}
+            tipKeys={shortcutKeys('setCutEnd')}
             style={{ marginLeft: 5 }}
           />
           )}
@@ -809,7 +815,7 @@ function BottomBar({
               Icon={FaStepForward}
               onClick={jumpCutEnd}
               title={t("Jump to current segment's end time")}
-              data-tip-keys={shortcutKeys('jumpCutEnd')}
+              tipKeys={shortcutKeys('jumpCutEnd')}
               style={{ marginLeft: 5 }}
             />
 
@@ -818,7 +824,8 @@ function BottomBar({
             <FaStepForward
               size={16}
               style={{ flexShrink: 0 }}
-              title={t('Jump to end of video')}
+              data-tip={t('Jump to end of video')}
+              aria-label={t('Jump to end of video')}
               data-tip-keys={shortcutKeys('jumpTimelineEnd')}
               role="button"
               onClick={jumpTimelineEnd}

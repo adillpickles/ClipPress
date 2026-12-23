@@ -1,51 +1,76 @@
 // eslint-disable-line unicorn/filename-case
 import i18n from 'i18next';
 
+interface Parameter {
+  value: string,
+  label: () => string,
+  hint: () => string,
+  /** The only values it can have. */
+  options?: () => { value: string, label: string }[],
+}
+
 const parametersRaw = {
   blackdetect: {
     black_min_duration: {
       value: '2.0',
-      hint: () => i18n.t('Set the minimum detected black duration expressed in seconds. It must be a non-negative floating point number.'),
+      label: () => i18n.t('Shortest black scene, in seconds'),
+      hint: () => i18n.t('Shorter ones are left out.'),
     },
     picture_black_ratio_th: {
       value: '0.98',
-      hint: () => i18n.t('Set the threshold for considering a picture "black".'),
+      label: () => i18n.t('Black picture threshold'),
+      hint: () => i18n.t('How much of a picture must be black, from 0 to 1.'),
     },
     pixel_black_th: {
       value: '0.10',
-      hint: () => i18n.t('Set the threshold for considering a pixel "black".'),
+      label: () => i18n.t('Black pixel threshold'),
+      hint: () => i18n.t('How dark a pixel must be to count as black, from 0 to 1. Higher counts more of them.'),
     },
     mode: {
       value: '1',
-      hint: () => i18n.t('Segment mode: "{{mode1}}" will create segments bounding the black sections. "{{mode2}}" will create segments that start/stop at the center of each black section.', { mode1: '1', mode2: '2' }),
+      label: () => i18n.t('Make segments of'),
+      hint: () => i18n.t('What lies between runs from the middle of one black scene to the middle of the next.'),
+      options: () => [
+        { value: '1', label: i18n.t('The black scenes') },
+        { value: '2', label: i18n.t('What lies between') },
+      ],
     },
   },
   silencedetect: {
     noise: {
       value: '-60dB',
-      hint: () => i18n.t('Set noise tolerance. Can be specified in dB (in case "dB" is appended to the specified value) or amplitude ratio. Default is -60dB, or 0.001.'),
+      label: () => i18n.t('Loudest noise to ignore'),
+      hint: () => i18n.t('In dB (such as -60dB), or as a ratio (such as 0.001). Quieter than this counts as silence.'),
     },
     duration: {
       value: '2.0',
-      hint: () => i18n.t('Set minimum silence duration that will be converted into a segment.'),
+      label: () => i18n.t('Shortest silence, in seconds'),
+      hint: () => i18n.t('Shorter ones are left out.'),
     },
     mode: {
       value: '1',
-      hint: () => i18n.t('Segment mode: "{{mode1}}" will create segments bounding the silent sections. "{{mode2}}" will create segments that start/stop at the center of each silent section.', { mode1: '1', mode2: '2' }),
+      label: () => i18n.t('Make segments of'),
+      hint: () => i18n.t('What lies between runs from the middle of one silence to the middle of the next.'),
+      options: () => [
+        { value: '1', label: i18n.t('The silences') },
+        { value: '2', label: i18n.t('What lies between') },
+      ],
     },
   },
   sceneChange: {
     minChange: {
       value: '0.3',
-      hint: () => i18n.t('Minimum change between two frames to be considered a new scene. A value between 0.3 and 0.5 is generally a sane choice.'),
+      label: () => i18n.t('Smallest change'),
+      hint: () => i18n.t('How different two frames must be to start a new scene, from 0 to 1. Between 0.3 and 0.5 works for most videos.'),
     },
   },
-};
+} satisfies Record<string, Record<string, Parameter>>;
 
 export type FfmpegDialog = keyof typeof parametersRaw;
 
 // widen types
-export const parameters: Record<FfmpegDialog, Record<string, { value: string, hint?: () => string, label?: string }>> = parametersRaw;
+export const parameters: Record<FfmpegDialog, Record<string, Parameter>> = parametersRaw;
 
-export const getHint = (dialogType: FfmpegDialog, param: string) => parameters[dialogType][param]?.hint?.();
-export const getLabel = (dialogType: FfmpegDialog, param: string) => parameters[dialogType][param]?.label;
+export const getHint = (dialogType: FfmpegDialog, param: string) => parameters[dialogType][param]?.hint();
+export const getLabel = (dialogType: FfmpegDialog, param: string) => parameters[dialogType][param]?.label();
+export const getOptions = (dialogType: FfmpegDialog, param: string) => parameters[dialogType][param]?.options?.();

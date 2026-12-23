@@ -1,0 +1,168 @@
+/* The file list, a card like the clips panel across from it. */
+.panel {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  color: var(--cp-text-muted);
+  background: var(--cp-panel);
+  border: 1px solid var(--cp-line);
+  border-radius: var(--cp-radius-lg);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .7rem .6rem .25rem .9rem;
+}
+
+.title {
+  color: var(--cp-text);
+  font-size: .9375rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.subtitle {
+  margin-top: .1rem;
+  color: var(--cp-text-subtle);
+  font-size: .75rem;
+  line-height: 1.35;
+}
+
+.actions {
+  display: flex;
+  gap: .35rem;
+  padding: .45rem .75rem .6rem;
+}
+
+.actions .grow {
+  flex: 1 1 auto;
+}
+
+.iconButton {
+  all: unset;
+  flex-shrink: 0;
+  width: 1.75rem;
+  height: 1.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--cp-radius-sm);
+  color: var(--cp-text-subtle);
+  cursor: pointer;
+  transition: color .12s ease, background-color .12s ease;
+}
+
+.iconButton:hover {
+  background: var(--cp-hover);
+  color: var(--cp-text);
+}
+
+.iconButton:focus-visible {
+  box-shadow: var(--cp-focus-ring);
+}
+
+.files {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 3px .5rem .5rem;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 2.1rem;
+  padding: 0 .25rem 0 .55rem;
+  border: 1px solid transparent;
+  border-radius: var(--cp-radius);
+  color: var(--cp-text);
+  font-size: .8125rem;
+  cursor: pointer;
+}
+
+.file:hover {
+  background: var(--cp-hover);
+}
+
+.fileSelected {
+  border-color: var(--cp-line-strong);
+}
+
+/* The one in the player. */
+.fileOpen,
+.fileOpen:hover {
+  border-color: var(--accent-9);
+  background: var(--cp-accent-soft);
+}
+
+.fileDragging,
+.fileDragging:hover {
+  background: var(--cp-raised);
+  border-color: var(--cp-line-strong);
+  box-shadow: var(--cp-shadow-popover);
+  cursor: grabbing;
+}
+
+.fileNum {
+  flex-shrink: 0;
+  min-width: 1rem;
+  color: var(--cp-text-subtle);
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cut at its start: recordings mostly differ at the end of their names (a date, a number). */
+.fileName {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.fileName > span {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.file:has(.fileName:focus-visible) {
+  box-shadow: var(--cp-focus-ring);
+}
+
+.file .remove {
+  opacity: 0;
+}
+
+.file:hover .remove,
+.file .remove:focus-visible {
+  opacity: 1;
+}
+
+.file .remove:hover {
+  color: var(--cp-danger);
+  background: var(--cp-danger-soft);
+}
+
+/* Drag the panel's right edge to make it wider. */
+.edge {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.edge:hover,
+.edge:active {
+  background: var(--cp-line-strong);
+}

@@ -26,7 +26,7 @@ function CopyClipboardButton({ text, style, children }: {
 
   return (
     <motion.span animate={animation} style={{ display: 'inline-block', cursor: 'pointer', ...style }}>
-      {children != null ? children({ onClick }) : <FaClipboard title={t('Copy to clipboard')} onClick={onClick} />}
+      {children != null ? children({ onClick }) : <FaClipboard data-tip={t('Copy to clipboard')} aria-label={t('Copy to clipboard')} role="button" onClick={onClick} />}
     </motion.span>
   );
 }

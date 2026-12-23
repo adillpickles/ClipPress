@@ -103,7 +103,9 @@ const defaults: Config = {
   invertTimelineScroll: undefined,
   storeWindowBounds: true,
   waveformMode: undefined,
-  thumbnailsEnabled: false,
+  // Replaces LosslessCut's thumbnail row (thumbnailsEnabled, off by default): the filmstrip is made once and cached, so
+  // it's on; advanced mode can still turn it off for a huge recording.
+  filmstripEnabled: true,
   keyframesEnabled: true,
   // Off unless turned on in Settings (Windows' own setting isn't followed).
   reducedMotion: 'never',
@@ -396,6 +398,10 @@ export async function init({ customConfigDir }: { customConfigDir: string | unde
     set('trashSourceAfterExport', true);
     set('cleanupChoices', { ...legacyCleanupChoices, trashSourceFile: false } as Config['cleanupChoices']);
   }
+
+  // LosslessCut's thumbnail row is the clips lane's filmstrip now (filmstripEnabled). conf stored the row's default, off,
+  // for everyone, so a stored "off" says nothing about what they'd want of the filmstrip.
+  if (storedKeys.has('thumbnailsEnabled')) deleteStored('thumbnailsEnabled');
 
   // Beta 5's "Store next to media file" (storeProjectInWorkingDir false) was a deliberate choice, as conf stored the
   // default true for everyone else: keep those edits beside the recordings rather than moving them into ClipPress's folder.

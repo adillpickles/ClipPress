@@ -17,8 +17,8 @@ export type AfterExportAction =
   | 'binTempAndProject'
   | 'closeAndBinTempAndProject';
 
-export default function getAfterExportAction(choices: CleanupChoicesType, simpleMode: boolean): AfterExportAction {
-  if (!choices.cleanupAfterExport) return simpleMode && choices.closeFile ? 'close' : 'nothing';
+export default function getAfterExportAction(choices: CleanupChoicesType): AfterExportAction {
+  if (!choices.cleanupAfterExport) return choices.closeFile ? 'close' : 'nothing';
   if (choices.askForCleanup) return 'ask';
 
   const temp = choices.trashTmpFiles;
@@ -28,6 +28,21 @@ export default function getAfterExportAction(choices: CleanupChoicesType, simple
   if (temp) return close ? 'closeAndBinTemp' : 'binTemp';
   if (project) return close ? 'closeAndBinProject' : 'binProject';
   return close ? 'close' : 'nothing';
+}
+
+/**
+ * Whether the recording closes once an export is done: "Close the recording" without the automatic clean-up (which
+ * closes it itself when it runs), and only after something was written and the recording is still open (moving the
+ * original to the Recycle Bin closed it already).
+ */
+export function shouldCloseAfterExport({ cleanupChoices, cleanupRan, closedForRecycling, exportedCount }: {
+  cleanupChoices: CleanupChoicesType,
+  /** The clean-up ran after this export (asked or automatically). */
+  cleanupRan: boolean,
+  closedForRecycling: boolean,
+  exportedCount: number,
+}) {
+  return !cleanupRan && !closedForRecycling && exportedCount > 0 && !cleanupChoices.cleanupAfterExport && cleanupChoices.closeFile;
 }
 
 /**

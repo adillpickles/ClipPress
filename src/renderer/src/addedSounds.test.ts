@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { addQuietStretch, getExportedClipTimes, getOutputTimeAt, getQuietFactorAt, getSoundFileTime, getSoundPieces, removeQuietStretchAt } from './addedSounds';
+import { addQuietStretch, getExportedClipTimes, getOutputTimeAt, getQuietFactorAt, getSoundFileTime, getSoundPieces, hasExportSounds, removeQuietStretchAt } from './addedSounds';
 
 const clips = getExportedClipTimes([
   { segId: 'a', start: 4, end: 14 },
@@ -59,5 +59,19 @@ describe('quiet stretches', () => {
     const quiet = addQuietStretch([{ start: 0, end: 10, muted: true }], { start: 6, end: 4, gainDb: -6 });
     expect(quiet).toEqual([{ start: 0, end: 4, muted: true }, { start: 4, end: 6, gainDb: -6 }, { start: 6, end: 10, muted: true }]);
     expect(removeQuietStretchAt(quiet, 5)).toEqual([{ start: 0, end: 4, muted: true }, { start: 6, end: 10, muted: true }]);
+  });
+});
+
+describe('sounds in an export', () => {
+  const sound = { soundId: 's', path: 'music.mp3', at: 0, start: 0, end: 5, duration: 5 };
+
+  test('go in for an added sound or a quiet stretch, whichever editor made them', () => {
+    expect(hasExportSounds({ added: [sound], recordingQuiet: [] }, false)).toBe(true);
+    expect(hasExportSounds({ added: [], recordingQuiet: [{ start: 1, end: 2, muted: true }] }, false)).toBe(true);
+    expect(hasExportSounds({ added: [], recordingQuiet: [] }, false)).toBe(false);
+  });
+
+  test('not when the clips are what is cut away', () => {
+    expect(hasExportSounds({ added: [sound], recordingQuiet: [{ start: 1, end: 2, muted: true }] }, true)).toBe(false);
   });
 });

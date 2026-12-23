@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createTimelineMap, getMaxScale, getRetimeAutoScrollStep, getSourceRanges, getWarpedImageSpans, getMovedSegments, getPlaybackPieces } from './timelineMap';
+import { createTimelineMap, getArrangedPlaybackPieces, getMaxScale, getRetimeAutoScrollStep, getSourceRanges, getWarpedImageSpans, getMovedSegments, getPlaybackPieces } from './timelineMap';
 
 describe('createTimelineMap', () => {
   it('is the identity without speed changes', () => {
@@ -148,5 +148,21 @@ describe('clips out of the recording\'s order (Beta 7)', () => {
   it('lists what plays, left to right', () => {
     const map = createTimelineMap([opening, clip3, clutch], 90, { arrange: true });
     expect(getPlaybackPieces(map)).toEqual([{ sourceStart: 0, sourceEnd: 71, segId: undefined }, { sourceStart: 31, sourceEnd: 44, segId: 'clutch' }, { sourceStart: 71, sourceEnd: 90, segId: undefined }]);
+  });
+});
+
+describe('getArrangedPlaybackPieces', () => {
+  const opening = { segId: 'opening', start: 4, end: 16 };
+  const clutch = { segId: 'clutch', start: 31, end: 44 };
+  const clip3 = { segId: 'clip3', start: 58, end: 71 };
+
+  it('plays clips put out of order where they are, in either editor', () => {
+    expect(getArrangedPlaybackPieces([opening, clip3, clutch], 90, false)).toEqual([{ sourceStart: 0, sourceEnd: 71, segId: undefined }, { sourceStart: 31, sourceEnd: 44, segId: 'clutch' }, { sourceStart: 71, sourceEnd: 90, segId: undefined }]);
+  });
+
+  it('leaves playing alone with the clips in order, cut away, or no length yet', () => {
+    expect(getArrangedPlaybackPieces([opening, clutch, clip3], 90, false)).toBeUndefined();
+    expect(getArrangedPlaybackPieces([opening, clip3, clutch], 90, true)).toBeUndefined();
+    expect(getArrangedPlaybackPieces([opening, clip3, clutch], Number.NaN, false)).toBeUndefined();
   });
 });

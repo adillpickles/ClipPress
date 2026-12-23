@@ -65,7 +65,7 @@ export default ({ detectedFps, timecodeFormat, showGenericDialog }: {
     return `${timeStr} (${frameCount ?? '0'})`;
   }, [detectedFps, timecodeFormat, getFrameCount]);
 
-  const promptTimecode = useCallback(async ({ initialValue, title, description, help, inputPlaceholder, allowRelative = false, parse, invalidMessage }: {
+  const promptTimecode = useCallback(async ({ initialValue, title, description, help, inputPlaceholder, allowRelative = false, parse, invalidMessage, confirmButtonText }: {
     initialValue?: string | undefined,
     title: string,
     description?: string | undefined,
@@ -76,6 +76,8 @@ export default ({ detectedFps, timecodeFormat, showGenericDialog }: {
     /** Reads what was typed. Defaults to the user's timecode format; simple mode passes its own clock format. */
     parse?: ((value: string) => number | undefined) | undefined,
     invalidMessage?: string | undefined,
+    /** Defaults to Go: most of these jump to the time. */
+    confirmButtonText?: string | undefined,
   }) => new Promise<{ duration: number, relDirection: number | undefined } | undefined>((resolve) => {
     function TimecodeDialog() {
       const { t } = useTranslation();
@@ -151,7 +153,7 @@ export default ({ detectedFps, timecodeFormat, showGenericDialog }: {
                 <DialogButton>{t('Cancel')}</DialogButton>
               </Dialog.Close>
 
-              <DialogButton type="submit" primary>{t('Go')}</DialogButton>
+              <DialogButton type="submit" primary>{confirmButtonText ?? t('Go')}</DialogButton>
             </ButtonRow>
           </form>
         </Dialog.Content>
