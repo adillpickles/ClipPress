@@ -1881,7 +1881,10 @@ function App() {
   // Where the playhead was last put: on a clip, or on the recording's strip (no segId). A moment can be in the timeline
   // twice (a clip shown out of order and the grey spot it left, or a copy), so its time alone doesn't tell.
   const playheadPlaceRef = useRef<PlayheadPlace>();
+  // Going from a clip to its copy may change no time and no selection, so this draws the playhead there.
+  const [playheadPlaceVersion, setPlayheadPlaceVersion] = useState(0);
   const placePlayhead = useCallback((segId: string | undefined, held?: boolean) => {
+    if (arrangedPiecesRef.current != null && playheadPlaceRef.current?.segId !== segId) setPlayheadPlaceVersion((version) => version + 1);
     playheadPlaceRef.current = { segId, selectedId: currentSegRef.current?.segId, held };
     playPieceRef.current = undefined;
   }, []);
@@ -1889,7 +1892,8 @@ function App() {
     if (arrangedPieces == null) return undefined;
     if (playingRef.current && playPieceRef.current != null) return arrangedPieces[playPieceRef.current]?.segId;
     return getPlayheadClip({ pieces: arrangedPieces, time, place: playheadPlaceRef.current, selectedId: currentCutSeg?.segId });
-  }, [arrangedPieces, commandedTimeRef, currentCutSeg?.segId, playingRef]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrangedPieces, commandedTimeRef, currentCutSeg?.segId, playheadPlaceVersion, playingRef]);
   const getPlayheadSegIdRef = useRef(getPlayheadSegId);
   useEffect(() => {
     getPlayheadSegIdRef.current = getPlayheadSegId;
