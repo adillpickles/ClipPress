@@ -21,7 +21,7 @@ import { darkModeTransition, getSegBadgeStyle, getSegColorVars } from './colors'
 import { useSegColors } from './contexts';
 import { getSegmentsTotalDuration, getSegmentTags } from './segments';
 import formatClockTime, { formatClipLength } from './util/clockTime';
-import { dbToPercent, getClipVolumeMenuLabel, isClipVolumeChanged } from './util/audioGain';
+import { getClipVolumeMenuLabel } from './util/audioGain';
 import IconButton from './components/IconButton';
 import TagEditor from './components/TagEditor';
 import type { ContextMenuTemplate, DefiniteSegmentBase, FormatTimecode, GetFrameCount, InverseCutSegment, SegmentBase, SegmentTags, StateSegment } from './types';
@@ -30,7 +30,7 @@ import * as Dialog from './components/Dialog';
 import { DialogButton } from './components/Button';
 import getSwal from './swal';
 import { getSegmentOutputDuration, getSegmentSpeed } from './segmentSpeed';
-import { hasSegmentCrop } from './segmentCrop';
+import getSegmentCardDetails from './segmentCardDetails';
 import { openMenu } from './components/Menu';
 import type { PickHow } from './clipPicking';
 import styles from './SegmentList.module.css';
@@ -376,41 +376,9 @@ const Segment = memo(({
   const name = 'name' in seg ? seg.name : '';
   const speed = getSegmentSpeed(seg);
   const speedStr = `${Math.round(speed * 100)}%`;
-  // Crop applies to one clip only, so say which ones have it (as speed does).
-  const cropped = hasSegmentCrop(seg);
   const sizeStr = estimatedSize != null ? prettyBytes(estimatedSize, { space: true, maximumFractionDigits: 1, minimumFractionDigits: 0 }) : undefined;
 
-  /** The lines under the title: one in the simple editor, two in advanced mode. */
-  function getDetails(): string[] {
-    if (simpleMode) {
-      return [[
-        ...(name ? [timeStr] : []),
-        ...(duration != null ? [formatClipLength(duration)] : []),
-        ...(speed !== 1 ? [speedStr] : []),
-        ...(cropped ? [t('Cropped')] : []),
-      ].join(' · ')];
-    }
-    let volume: string | undefined;
-    if ('audioGainDb' in seg || 'audioMuted' in seg) {
-      if (seg.audioMuted) volume = t('Muted');
-      else if (isClipVolumeChanged(seg)) volume = t('Volume {{percent}}%', { percent: dbToPercent(seg.audioGainDb ?? 0) });
-    }
-    return [
-      name ? timeStr : '',
-      duration != null ? [
-        formatTimecode({ seconds: duration, shorten: true }),
-        t('{{frames}} frames', { frames: getFrameCount(duration) ?? '?' }),
-        ...(sizeStr != null ? [`~${sizeStr}`] : []),
-      ].join(' · ') : '',
-      [
-        ...(speed !== 1 ? [t('Speed {{percent}}%', { percent: Math.round(speed * 100) })] : []),
-        ...(cropped ? [t('Cropped')] : []),
-        ...(volume != null ? [volume] : []),
-      ].join(' · '),
-    ];
-  }
-
-  const details = getDetails().filter((line) => line !== '');
+  const details = getSegmentCardDetails({ seg, simpleMode, timeStr, duration, frameCount: duration != null ? getFrameCount(duration) : undefined, sizeStr, formatTimecode, t });
   const tooltip = [
     ...(name ? [name] : []),
     timeStr,
