@@ -21,6 +21,7 @@ import mitt from 'mitt';
 import logger, { flushFileLogger, loadFileLogger } from './logger.js';
 import menu from './menu.js';
 import * as configStore from './configStore.js';
+import peekAllowMultipleInstances from './severalWindows.js';
 import { isLinux, isWindows, isMac, platform, arch, pathExists } from './util.js';
 import { appName } from './common.js';
 import isDev from './isDev.js';
@@ -572,18 +573,7 @@ function reportPreservedCorruptConfig() {
 async function init() {
   try {
     logger.info('ClipPress version', app.getVersion(), { isDev });
-    await configStore.init({ customConfigDir: argv['configDir'] });
-    logger.info('Initialized config store');
-
-    const allowMultipleInstances = configStore.get('allowMultipleInstances');
-    const language = configStore.get('language');
-
-    if (!allowMultipleInstances && !safeRequestSingleInstanceLock({ argv: process.argv })) {
-      logger.info('Found running instance, quitting');
-      await flushFileLogger().catch(() => undefined);
-      app.quit();
-      return;
-    }
+    const customConfigDir = argv['configDir'];
 
     // On macOS, the system enforces single instance automatically when users try to open a second instance of your app in Finder, and the open-file and open-url events will be emitted for that.
     // However when users start your app in command line, the system's single instance mechanism will be bypassed, and you have to use this method to ensure single instance.
@@ -613,6 +603,28 @@ async function init() {
         openFilesEventually(argv2._.map((arg) => resolvePath(workingDirectory, String(arg))));
       }
     });
+
+    const isAlreadyRunning = async () => {
+      if (safeRequestSingleInstanceLock({ argv: process.argv })) return false;
+      logger.info('Found running instance, quitting');
+      await flushFileLogger().catch(() => undefined);
+      // Not app.quit(): this early, Chromium may still be starting, and quitting then once took over 15 s.
+      app.exit(0);
+      return true;
+    };
+
+    // Before the settings are prepared, which a launch that only passes its files on doesn't need. After the listener
+    // above, so that nothing a later launch passes on meanwhile is lost.
+    const allowsSeveralWindows = await peekAllowMultipleInstances({ customConfigDir });
+    if (allowsSeveralWindows === false && await isAlreadyRunning()) return;
+
+    await configStore.init({ customConfigDir });
+    logger.info('Initialized config store');
+
+    // It couldn't be told before the settings were prepared (a first run, say).
+    if (allowsSeveralWindows == null && !configStore.get('allowMultipleInstances') && await isAlreadyRunning()) return;
+
+    const language = configStore.get('language');
 
     // Quit when all windows are closed.
     app.on('window-all-closed', () => {

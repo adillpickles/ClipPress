@@ -144,7 +144,7 @@ const configFileName = 'config.json'; // note: this is also hard-coded inside el
 // look for a config.json file next to the executable
 // For portable app: https://github.com/mifi/lossless-cut/issues/645
 // Not for an installed copy, whose executable's folder is replaced by every update (see init).
-async function lookForNeighbourConfigFile() {
+export async function lookForNeighbourConfigFile() {
   try {
     // https://github.com/mifi/lossless-cut/issues/645#issuecomment-1001363314
     // https://stackoverflow.com/questions/46307797/how-to-get-the-original-path-of-a-portable-electron-app

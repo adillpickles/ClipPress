@@ -6,7 +6,7 @@ import { getConfigFileState } from './configFileRecovery.js';
 
 const configFileName = 'config.json';
 /** A copy of the installation folder's settings file, in the app-data folder, while it is imported. */
-const importingPrefix = `${configFileName}.importing-`;
+export const importingPrefix = `${configFileName}.importing-`;
 /** The same copy once the import has finished (and the name the original gets in the installation folder). */
 const importedPrefix = `${configFileName}.imported-`;
 
