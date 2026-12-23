@@ -1,5 +1,5 @@
 import type { CSSProperties, MouseEventHandler, WheelEventHandler } from 'react';
-import { memo, useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { memo, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { FaExclamationCircle } from 'react-icons/fa';
 
 import { ffmpegExtractWindow } from '../util/constants';
@@ -25,10 +25,6 @@ function BigWaveform({ waveforms, timeStore, playing, fileDurationNonZero, zoom,
   const filtered = useMemo(() => waveforms.filter((waveform) => waveform.from >= windowStart && waveform.to <= windowEnd), [waveforms, windowEnd, windowStart]);
 
   const scaleFactor = zoom;
-
-  const [smoothTimeRaw, setSmoothTime] = useState<number | undefined>(relevantTime);
-
-  const smoothTime = smoothTimeRaw ?? relevantTime;
 
   const mouseDownRef = useRef<{ relevantTime: number, x: number }>();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -64,6 +60,18 @@ function BigWaveform({ waveforms, timeStore, playing, fileDurationNonZero, zoom,
   }, []);
 
 
+  // Where the slices are is written straight to them, every frame while playing, instead of drawing all this again.
+  const smoothTimeRef = useRef<number>();
+  const placeSlicesRef = useRef<(time: number) => void>();
+  useLayoutEffect(() => {
+    placeSlicesRef.current = (time) => filtered.forEach((waveform, i) => {
+      const slice = containerRef.current?.children[i];
+      if (slice instanceof HTMLElement) slice.style.left = `${(0.5 + ((waveform.from - time) / windowSize) * scaleFactor) * 100}%`;
+    });
+    if (!playing) smoothTimeRef.current = undefined;
+    placeSlicesRef.current(smoothTimeRef.current ?? relevantTime);
+  }, [filtered, playing, relevantTime, scaleFactor, windowSize]);
+
   useEffect(() => {
     const startTime = Date.now();
 
@@ -72,7 +80,8 @@ function BigWaveform({ waveforms, timeStore, playing, fileDurationNonZero, zoom,
       // eslint-disable-next-line no-inner-declarations
       function render() {
         raf = window.requestAnimationFrame(() => {
-          setSmoothTime(relevantTime + (Date.now() - startTime) / 1000);
+          smoothTimeRef.current = relevantTime + (Date.now() - startTime) / 1000;
+          placeSlicesRef.current?.(smoothTimeRef.current);
           render();
         });
       }
@@ -80,10 +89,6 @@ function BigWaveform({ waveforms, timeStore, playing, fileDurationNonZero, zoom,
       render();
       return () => window.cancelAnimationFrame(raf);
     }
-
-    // todo
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSmoothTime(undefined);
 
     return undefined;
   }, [relevantTime, playing]);
@@ -100,9 +105,7 @@ function BigWaveform({ waveforms, timeStore, playing, fileDurationNonZero, zoom,
       onWheel={handleWheel}
     >
       {filtered.map((waveform) => {
-        const left = 0.5 + ((waveform.from - smoothTime) / windowSize) * scaleFactor;
         const width = ((waveform.to - waveform.from) / windowSize) * scaleFactor;
-        const leftPercent = `${left * 100}%`;
         const widthPercent = `${width * 100}%`;
 
         const style: CSSProperties = {
@@ -110,7 +113,6 @@ function BigWaveform({ waveforms, timeStore, playing, fileDurationNonZero, zoom,
           position: 'absolute',
           height: '100%',
           width: widthPercent,
-          left: leftPercent,
           borderLeft: waveform.from === 0 ? '1px solid var(--gray-11)' : undefined,
           borderRight: waveform.to >= fileDurationNonZero || isDev ? '1px solid var(--gray-11)' : undefined,
           filter: darkMode ? undefined : 'invert(1)',
