@@ -1556,8 +1556,9 @@ function App() {
   // Finishes crop editing like its Done button (set by the crop editor while it's open).
   const cropFinishRef = useRef<() => void>();
   const editingCropSegment = !invertCutSegments && currentCutSeg?.segId === editingCropSegmentId ? currentCutSeg : undefined;
-  const previewSegment = useTimeSelector(timeStore, ({ relevantTime }) => (invertCutSegments ? undefined : getPreviewSegment(cutSegments, currentSegIndexSafe, relevantTime, fileDuration)));
-  const previewCrop = useMemo(() => fitCropToRatio((editingCropSegment ?? previewSegment)?.crop, cropRatio), [cropRatio, editingCropSegment, previewSegment]);
+  // Its zoom only, not the clip: a playhead crossing clips without one leaves the preview as it is.
+  const shownCrop = useTimeSelector(timeStore, ({ relevantTime }) => (editingCropSegment ?? (invertCutSegments ? undefined : getPreviewSegment(cutSegments, currentSegIndexSafe, relevantTime, fileDuration)))?.crop);
+  const previewCrop = useMemo(() => fitCropToRatio(shownCrop, cropRatio), [cropRatio, shownCrop]);
 
   const editSegmentCrop = useCallback((index: number) => {
     const segment = cutSegments[index];
@@ -2126,20 +2127,15 @@ function App() {
     [maybeCreateFullLengthSegment],
   );
 
-  const firstSegmentAtCursor = useTimeSelector(timeStore, ({ commandedTime }) => cutSegments[findSegmentsAtCursor(commandedTime)[0] ?? -1]);
-
-  const segmentAtCursorRef = useRef<StateSegment>();
-  useEffect(() => {
-    segmentAtCursorRef.current = firstSegmentAtCursor;
-  }, [firstSegmentAtCursor]);
+  // For the colour of the advanced Segments panel's split button; the simple editor doesn't show it.
+  const firstSegmentAtCursor = useTimeSelector(timeStore, ({ commandedTime }) => (simpleMode ? undefined : cutSegments[findSegmentsAtCursor(commandedTime)[0] ?? -1]));
 
   // Simple mode's Split button: the playhead has to be inside a clip, not on its edge, where splitting does nothing.
   // Uses the same time and clip as splitCurrentSegment.
-  const canSplitAtPlayhead = useTimeSelector(timeStore, ({ relevantTime }) => {
-    if (!simpleMode) return false;
-    const segment = cutSegments[findSegmentsAtCursor(relevantTime)[0] ?? -1];
-    return segment?.end != null && relevantTime > segment.start && relevantTime < segment.end;
-  });
+  const canSplitAt = useCallback((time: number) => {
+    const segment = cutSegments[findSegmentsAtCursor(time)[0] ?? -1];
+    return segment?.end != null && time > segment.start && time < segment.end;
+  }, [cutSegments, findSegmentsAtCursor]);
 
   // Simple mode renames a clip in place in the Clips panel, as its pencil does, opening the panel if it's hidden.
   const labelCurrentSegment = useCallback(() => {
@@ -2623,7 +2619,9 @@ function App() {
     fileDuration,
   });
 
+  // For the colour of the advanced editor's keyframe buttons.
   const currentFrame = useTimeSelector(timeStore, ({ commandedTime }) => {
+    if (simpleMode) return undefined;
     const frameNum = getFrameCount(commandedTime);
     if (frameNum == null) return undefined;
     return keyframeByNumber[frameNum];
@@ -2944,8 +2942,9 @@ function App() {
       // If we are using a special playback mode, we might need to do more:
       if (playbackModeRef.current != null) {
         const selectedSegmentsWithoutMarkers = filterNonMarkers(selectedSegments);
+        const segmentAtCursor = cutSegments[findSegmentsAtCursor(commandedTimeRef.current)[0] ?? -1];
         const selectedSegmentAtCursor = selectedSegmentsWithoutMarkers.find(
-          (selectedSegment) => selectedSegment.segId === segmentAtCursorRef.current?.segId,
+          (selectedSegment) => selectedSegment.segId === segmentAtCursor?.segId,
         );
         const isSomeSegmentAtCursor = selectedSegmentAtCursor != null
           && commandedTimeRef.current != null
@@ -2984,6 +2983,7 @@ function App() {
       commandedTimeRef,
       currentCutSeg,
       cutSegments,
+      findSegmentsAtCursor,
       setCurrentSegIndex,
       seekAbs,
     ],
@@ -8882,7 +8882,7 @@ function App() {
                           cropEditing={editingCropSegmentId != null}
                           canEditSegmentCrop={!invertCutSegments && currentCutSeg?.end != null}
                           onSplitClip={splitCurrentSegment}
-                          canSplitClip={canSplitAtPlayhead}
+                          canSplitAt={canSplitAt}
                           timeStore={timeStore}
                           fileDuration={fileDuration}
                           goToTimecode={goToTimecode}

@@ -37,7 +37,7 @@ import Select from './components/Select';
 import Button from './components/Button';
 import styles from './BottomBar.module.css';
 import formatClockTime from './util/clockTime';
-import { useRelevantTime, type TimeStore } from './timeStore';
+import { useRelevantTime, useTimeSelector, type TimeStore } from './timeStore';
 import { useSegColors } from './contexts';
 
 import { withBlur, mirrorTransform } from './util';
@@ -337,6 +337,25 @@ function CurrentTime({ timeStore, format }: { timeStore: TimeStore, format: (sec
   return format(useRelevantTime(timeStore));
 }
 
+/** The simple editor's Split button. Its own component, so the playhead going in and out of clips renders only this. */
+function SplitButton({ timeStore, canSplitAt, onClick, keys }: { timeStore: TimeStore, canSplitAt: (time: number) => boolean, onClick: () => void, keys: string | undefined }) {
+  const { t } = useTranslation();
+  const canSplitClip = useTimeSelector(timeStore, ({ relevantTime }) => canSplitAt(relevantTime));
+  return (
+    <Button
+      size="sm"
+      className={styles['iconButton']}
+      onClick={onClick}
+      disabled={!canSplitClip}
+      title={canSplitClip ? t('Split the clip at the playhead') : t('Move the playhead onto the clip you want to split')}
+      aria-label={t('Split')}
+      data-tip-keys={canSplitClip ? keys : undefined}
+    >
+      <FiScissors aria-hidden />
+    </Button>
+  );
+}
+
 function BottomBar({
   zoom,
   setZoom,
@@ -388,7 +407,7 @@ function BottomBar({
   cropEditing = false,
   canEditSegmentCrop,
   onSplitClip,
-  canSplitClip,
+  canSplitAt,
   timeStore,
   fileDuration,
   goToTimecode,
@@ -447,7 +466,7 @@ function BottomBar({
   canEditSegmentCrop: boolean;
   /** Simple mode's Split button: splits the clip under the playhead in two. */
   onSplitClip: () => void;
-  canSplitClip: boolean;
+  canSplitAt: (time: number) => boolean;
   timeStore: TimeStore;
   fileDuration: number | undefined;
   goToTimecode: () => void;
@@ -838,17 +857,7 @@ function BottomBar({
         <div className={styles['transportRight']}>
           {/* The simple editor shows these as icons: the tooltip names each and its key. */}
           {simpleMode && isFileOpened && (
-            <Button
-              size="sm"
-              className={styles['iconButton']}
-              onClick={onSplitClip}
-              disabled={!canSplitClip}
-              title={canSplitClip ? t('Split the clip at the playhead') : t('Move the playhead onto the clip you want to split')}
-              aria-label={t('Split')}
-              data-tip-keys={canSplitClip ? shortcutKeys('splitCurrentSegment') : undefined}
-            >
-              <FiScissors aria-hidden />
-            </Button>
+            <SplitButton timeStore={timeStore} canSplitAt={canSplitAt} onClick={onSplitClip} keys={shortcutKeys('splitCurrentSegment')} />
           )}
           {hasVideo && (
             <Button
