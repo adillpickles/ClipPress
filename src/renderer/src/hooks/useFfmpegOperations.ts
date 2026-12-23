@@ -13,6 +13,7 @@ import { attachedPicDisposition, canDecodeSound, getEffectiveAvoidNegativeTs, ge
 import type { ClipVolume } from '../util/audioGain';
 import { combineAudioGain, getVolumeFilter } from '../util/audioGain';
 import { needsSmartCut, getCodecParams } from '../smartcut';
+import { createClipsProgress } from '../exportProgress';
 import makeClipsAFewAtATime, { gpuClipsAtOnce, makeClipsTogether } from '../clipsSideBySide';
 import { getGuaranteedSegments, isDurationValid } from '../segments';
 import { getOverlayFontSize, getRotatedVideoDimensions, renderTextOverlayPng } from '../textOverlays';
@@ -758,11 +759,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
     const segments = getGuaranteedSegments(segmentsIn, fileDuration);
     const chaptersPath = await writeChaptersFfmetadata(outputDir, chapters);
-    const singleProgresses: Record<number, number> = {};
-    const onSingleProgress = (segmentIndex: number, singleProgress: number) => {
-      singleProgresses[segmentIndex] = singleProgress;
-      onTotalProgress(sum(Object.values(singleProgresses)) / segments.length);
-    };
+    const onSingleProgress = createClipsProgress({ count: segments.length, onProgress: onTotalProgress });
 
     try {
       const { assets: preparedOverlayAssets, magnifyAssets } = await prepareTextOverlayAssets({
@@ -1069,6 +1066,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
       const dimensions = getRotatedVideoDimensions({ width, height, rotation });
       const trackGainDb = audioStream != null ? paramsByStreamId.get(filePath)?.get(audioStream.index)?.audioGainDb : undefined;
       let gpuH264 = exportGpuAcceleration && width <= maxGpuH264Side && height <= maxGpuH264Side ? await pickRegularExportH264(signal) : undefined;
+      // One encode, but it's made again when the GPU refuses it.
+      const onJoinProgress = createClipsProgress({ count: 1, onProgress });
 
       await runWithGpuFallbacks({
         videoStream,
@@ -1114,7 +1113,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
               '-y', partialPath,
             ];
             appendFfmpegCommandLog(ffmpegArgs);
-            const result = await runFfmpegWithProgress({ ffmpegArgs, duration: joinedDuration, onProgress, signal });
+            const result = await runFfmpegWithProgress({ ffmpegArgs, duration: joinedDuration, onProgress: (progress) => onJoinProgress(0, progress), signal });
             logStdoutStderr(result);
           },
         }),
@@ -1167,11 +1166,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     invariant(filePath != null);
     // No clip made: the whole recording, as the other cuts do.
     const segments = getGuaranteedSegments(segmentsIn, fileDuration);
-    const progresses: Record<number, number> = {};
-    const onSingleProgress = (index: number, progress: number) => {
-      progresses[index] = progress;
-      onTotalProgress(sum(Object.values(progresses)) / segments.length);
-    };
+    const onSingleProgress = createClipsProgress({ count: segments.length, onProgress: onTotalProgress });
     const makeClip = async (index: number, clipSignal: AbortSignal) => {
       clipSignal.throwIfAborted();
       const segment: SegmentToExport = segments[index]!;
@@ -1343,11 +1338,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
     const segments = getGuaranteedSegments(segmentsIn, fileDuration);
 
-    const singleProgresses: Record<number, number> = {};
-    function onSingleProgress(id: number, singleProgress: number) {
-      singleProgresses[id] = singleProgress;
-      return onTotalProgress((sum(Object.values(singleProgresses)) / segments.length));
-    }
+    const onSingleProgress = createClipsProgress({ count: segments.length, onProgress: onTotalProgress });
 
     invariant(filePath != null);
     await assertFileExists(filePath);

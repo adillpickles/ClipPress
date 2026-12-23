@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import createForwardJobProgress from './exportProgress';
+import createForwardJobProgress, { createClipsProgress } from './exportProgress';
 
 describe('createForwardJobProgress', () => {
   test('one encode fills 90%, then the job is done', () => {
@@ -46,5 +46,27 @@ describe('createForwardJobProgress', () => {
     const show = createForwardJobProgress();
     expect(show(-1, 1)).toBe(0);
     expect(show(2, 1)).toBeCloseTo(0.9);
+  });
+});
+
+describe('createClipsProgress', () => {
+  test('clips made side by side, one with a late line and one made again, never go back', () => {
+    const shown: number[] = [];
+    const onClip = createClipsProgress({ count: 4, onProgress: (progress) => shown.push(progress) });
+    onClip(0, 0.5);
+    onClip(0, 1);
+    // FFmpeg's last line, after the clip was done.
+    onClip(0, 0.98);
+    onClip(1, 0.6);
+    onClip(2, 0.4);
+    // Refused beside the others, and made again.
+    onClip(1, 0);
+    onClip(1, 0.3);
+    expect(shown.at(-1)).toBeCloseTo(0.5);
+    onClip(1, 1);
+    onClip(2, 1);
+    onClip(3, 1);
+    expect(shown.at(-1)).toBe(1);
+    expect(shown.every((progress, i) => i === 0 || progress >= shown[i - 1]!)).toBe(true);
   });
 });
