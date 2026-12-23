@@ -7261,8 +7261,9 @@ function App() {
           let openFileResponse: string | undefined;
           if (newFilePaths.length > 1) {
             if (!enableAskForFileOpenAction || !isFileOpened) {
-              // Without asking, several files go to the batch list, as they do when no file is open (LosslessCut #2894)
-              openFileResponse = 'addToBatch';
+              // Without asking, several files go to the batch list (LosslessCut #2894). With nothing open, the first opens too:
+              // the list is beside the open recording.
+              openFileResponse = isFileOpened ? 'addToBatch' : 'openFirstOfSeveral';
             } else {
               // Several files onto an open recording: the same question as for one. Open opens the first; the others wait
               // in the file list, as when several are opened with nothing open.
