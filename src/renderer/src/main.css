@@ -92,6 +92,9 @@ light values inside the dark theme.
   --cp-warning-icon: var(--orange-9);
   --cp-info-icon: var(--accent-10);
   --cp-playhead: var(--cp-accent);
+  /* The outline of a text field. */
+  --cp-field-edge: var(--cp-line-strong);
+  --cp-field-edge-hover: var(--gray-9);
   --cp-playhead-edge: rgb(0 0 0 / 35%);
 
   --cp-success: var(--green-11);
@@ -130,6 +133,11 @@ light values inside the dark theme.
   --cp-warning: color-mix(in srgb, var(--amber-11) 80%, var(--amber-12));
   --cp-warning-icon: var(--orange-10);
   --cp-info-icon: var(--accent-11);
+  --cp-field-edge: var(--gray-9);
+  --cp-field-edge-hover: var(--gray-10);
+  /* At the shared strength it can't be told from the control at rest. */
+  --cp-accent-soft-hover: color-mix(in srgb, var(--accent-9) 38%, transparent);
+  --cp-accent-text-hover: color-mix(in srgb, var(--accent-11) 50%, var(--accent-12));
   --cp-danger: color-mix(in srgb, var(--red-11) 75%, var(--red-12));
   /* A dark edge turns the thin line grey on light lanes; a light one keeps it blue, also over the frames. */
   --cp-playhead: color-mix(in srgb, var(--accent-9) 50%, var(--accent-11));

@@ -8,13 +8,13 @@
   font-size: .875rem;
   background-color: var(--cp-bg);
   color: var(--cp-text);
-  border: 1px solid var(--cp-line-strong);
+  border: 1px solid var(--cp-field-edge);
   appearance: none;
   transition: border-color .12s ease, box-shadow .12s ease;
 }
 
 .input:hover {
-  border-color: var(--gray-9);
+  border-color: var(--cp-field-edge-hover);
 }
 
 .input:focus,

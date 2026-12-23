@@ -425,7 +425,7 @@
   margin: calc(-.1rem - 1px) 0 calc(-.1rem - 1px) -.3rem;
   padding: .1rem .3rem;
   border-radius: var(--cp-radius-sm);
-  border: 1px solid var(--accent-8);
+  border: 1px solid var(--cp-focus-color);
   background: var(--cp-bg);
   color: var(--cp-text);
   font: inherit;

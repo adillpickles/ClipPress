@@ -40,7 +40,7 @@
   height: 1.05rem;
   margin: 1px 0 0;
   flex-shrink: 0;
-  border: 1.5px solid var(--gray-8);
+  border: 1.5px solid var(--cp-control-edge);
   border-radius: 50%;
   background: var(--cp-bg);
   cursor: pointer;

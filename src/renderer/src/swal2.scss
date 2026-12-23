@@ -327,7 +327,7 @@ $toast-tones: (
   font-family: var(--cp-font) !important;
   font-size: .9rem !important;
   border-radius: var(--cp-radius) !important;
-  border: 1px solid var(--cp-line-strong) !important;
+  border: 1px solid var(--cp-field-edge) !important;
   background: var(--cp-bg) !important;
   color: var(--cp-text) !important;
   box-shadow: none !important;
@@ -338,8 +338,8 @@ $toast-tones: (
 
 .swal2-popup .swal2-input:focus,
 .swal2-popup .swal2-textarea:focus {
-  border-color: var(--accent-8) !important;
-  box-shadow: 0 0 0 1px var(--accent-8) !important;
+  border-color: var(--cp-focus-color) !important;
+  box-shadow: 0 0 0 1px var(--cp-focus-color) !important;
 }
 
 .swal2-popup .swal2-close {
@@ -432,7 +432,7 @@ $toast-tones: (
     width: 1.05rem;
     height: 1.05rem;
     margin: 0;
-    border: 1.5px solid var(--gray-8);
+    border: 1.5px solid var(--cp-control-edge);
     border-radius: 50%;
     background: var(--cp-bg);
     cursor: pointer;
