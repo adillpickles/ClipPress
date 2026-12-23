@@ -477,8 +477,8 @@ export function useDialog() {
    * The clean-up choices. Opened to clean up (Clean up, or after an export) its button acts at once; opened from
    * Settings (`saveOnly`) it only stores what should happen later, so the button just saves.
    */
-  async function openCleanupFilesDialog(cleanupChoicesInitial: CleanupChoicesType, { saveOnly = false }: { saveOnly?: boolean | undefined } = {}) {
-    return new Promise<CleanupChoicesType | undefined>((resolve) => {
+  const openCleanupFilesDialog = useCallback(async (cleanupChoicesInitial: CleanupChoicesType, { saveOnly = false }: { saveOnly?: boolean | undefined } = {}) => (
+    new Promise<CleanupChoicesType | undefined>((resolve) => {
       function CleanupChoices() {
         const [choices, setChoices] = useState(cleanupChoicesInitial);
 
@@ -567,8 +567,8 @@ export function useDialog() {
         render: () => <CleanupChoices />,
         onClose: () => resolve(undefined),
       });
-    });
-  }
+    })
+  ), [showGenericDialog, t]);
 
   return {
     genericDialog,
