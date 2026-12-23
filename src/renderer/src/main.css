@@ -127,6 +127,15 @@ body {
   background: black;
 }
 
+/* What shows before the app has drawn (and behind a crash message). Main sets the window's theme to the app's
+   (applyTheme), so this follows the Theme setting, not Windows'. */
+@media (prefers-color-scheme: light) {
+  body {
+    color: var(--gray-12);
+    background: var(--gray-1);
+  }
+}
+
 button, input, select, textarea {
   font-family: inherit;
 }
