@@ -39,10 +39,10 @@ export default function useHtml5ify({ filePath, hasVideo, hasAudio, workingRef, 
   const [usingDummyVideo, setUsingDummyVideo] = useState(false);
   const [rememberConvertToSupportedFormat, setRememberConvertToSupportedFormat] = useState<Html5ifyMode>();
 
-  const html5ifyAndLoad = useCallback(async (cod: string | undefined, fp: string, speed: Html5ifyMode, hv: boolean, ha: boolean) => {
+  const html5ifyAndLoad = useCallback(async (cod: string | undefined, fp: string, speed: Html5ifyMode, hv: boolean, ha: boolean, duration?: number) => {
     try {
       setProgress(0);
-      const path = await html5ify({ customOutDir: cod, filePath: fp, speed, hasAudio: ha, hasVideo: hv, onProgress: setProgress });
+      const path = await html5ify({ customOutDir: cod, filePath: fp, duration, speed, hasAudio: ha, hasVideo: hv, onProgress: setProgress });
       if (!path) return;
 
       setPreviewFilePath(path);
@@ -239,10 +239,10 @@ export default function useHtml5ify({ filePath, hasVideo, hasAudio, workingRef, 
 
   const getConvertToSupportedFormat = useCallback((fallback: Html5ifyMode) => rememberConvertToSupportedFormat || fallback, [rememberConvertToSupportedFormat]);
 
-  const html5ifyAndLoadWithPreferences = useCallback(async (cod: string | undefined, fp: string, speed: Html5ifyMode, hv: boolean, ha: boolean) => {
+  const html5ifyAndLoadWithPreferences = useCallback(async (cod: string | undefined, fp: string, speed: Html5ifyMode, hv: boolean, ha: boolean, duration?: number) => {
     if (!enableAutoHtml5ify) return;
     setWorking({ text: i18n.t('Converting to supported format') });
-    await html5ifyAndLoad(cod, fp, getConvertToSupportedFormat(speed), hv, ha);
+    await html5ifyAndLoad(cod, fp, getConvertToSupportedFormat(speed), hv, ha, duration);
   }, [enableAutoHtml5ify, setWorking, html5ifyAndLoad, getConvertToSupportedFormat]);
 
   return { previewFilePath, setPreviewFilePath, usingDummyVideo, setUsingDummyVideo, userHtml5ifyCurrentFile, convertFormatBatch, html5ifyAndLoadWithPreferences };

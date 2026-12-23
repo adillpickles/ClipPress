@@ -4,6 +4,7 @@ import i18n from 'i18next';
 import type { FRAMERATE } from 'smpte-timecode';
 import Timecode from 'smpte-timecode';
 import minBy from 'lodash/minBy';
+import chunk from 'lodash/chunk';
 import invariant from 'tiny-invariant';
 import { z } from 'zod';
 import { AudioPeaksReader, getPeaksArgs, getPeaksBucketSeconds, getPeaksSampleRate } from './audioPeaks';
@@ -16,12 +17,14 @@ import { getStdioString, isAbortedError, isExecaError, isMuxNotSupported, isWind
 import { isDurationValid } from './segments';
 import type { FFprobeChapter, FFprobeFormat, FFprobeProbeResult, FFprobeStream } from '../../common/ffprobe';
 import { parseSrt, parseSrtToSegments } from './edlFormats';
+import { findKeyframesBefore, formatStretch, getStretchesBefore, parsePacketLines } from './util/ffprobePackets';
 import { classifyFfprobeFailure, getFfprobeFailureDetail } from './util/ffprobeFailure';
 import { hasUncheckedSound, markUndecodableSounds } from './util/undecodableSounds';
 import { UnsupportedFileError, UserFacingError } from '../errors';
 import lazyRemote from './lazyRemote';
 import mainApi from './mainApi';
 import { firstShelfThumbnail } from './shelfThumbnails';
+import { getExportedPictureArgs, getLastJpeg, hasNoPicture, parseExportedDuration } from './exportedFilePicture';
 import runCancellable from './util/ffmpegCancel';
 import getFirstPacketTime from './util/framecrc';
 import { loadProbeFromDisk, saveProbe } from './timelineCacheIo';
@@ -138,24 +141,30 @@ export interface Frame {
   keyframe: boolean
 }
 
+/** `intervals` as ffprobe's -read_intervals takes them; the whole recording without. */
+async function readFramesInIntervals({ filePath, intervals, streamIndex }: { filePath: string, intervals: string | undefined, streamIndex: number }) {
+  const intervalsArgs = intervals != null ? ['-read_intervals', intervals] : [];
+  const { stdout } = await runFfprobe(['-v', 'error', ...intervalsArgs, '-show_packets', '-select_streams', String(streamIndex), '-show_entries', 'packet=pts_time,flags', '-of', 'csv=p=0', filePath], { logCli: false });
+  const createdAt = new Date();
+  const packets: Frame[] = parsePacketLines(decodeText(stdout)).map((packet) => ({ ...packet, createdAt }));
+  return sortBy(packets, 'time');
+}
+
 export async function readFrames({ filePath, from, to, streamIndex }: {
   filePath: string,
   from?: number | undefined,
   to?: number | undefined,
   streamIndex: number,
 }) {
-  const intervalsArgs = from != null && to != null ? ['-read_intervals', `${from}%${to}`] : [];
-  const { stdout } = await runFfprobe(['-v', 'error', ...intervalsArgs, '-show_packets', '-select_streams', String(streamIndex), '-show_entries', 'packet=pts_time,flags', '-of', 'json', filePath], { logCli: false });
-  const createdAt = new Date();
-  const packetsFiltered: Frame[] = (JSON.parse(decodeText(stdout)).packets as { flags: string, pts_time: string }[])
-    .map((p) => ({
-      keyframe: p.flags[0] === 'K',
-      time: parseFloat(p.pts_time),
-      createdAt,
-    }))
-    .filter((p) => !Number.isNaN(p.time));
+  return readFramesInIntervals({ filePath, intervals: from != null && to != null ? `${from}%${to}` : undefined, streamIndex });
+}
 
-  return sortBy(packetsFiltered, 'time');
+/** The last keyframe before each of these times, by time; without the ones it can't tell. */
+export async function readKeyframesBefore({ filePath, formatName, streamIndex, times }: { filePath: string, formatName: string | undefined, streamIndex: number, times: readonly number[] }) {
+  // One run for all of them, unless there are so many that the command would get too long.
+  const intervals = getStretchesBefore(times, formatName).map((stretch) => formatStretch(stretch));
+  const frames = await pMap(chunk(intervals, 200), async (part) => readFramesInIntervals({ filePath, intervals: part.join(','), streamIndex }), { concurrency: 2 });
+  return findKeyframesBefore({ packets: frames.flat(), times, formatName });
 }
 
 export interface Packet {
@@ -209,17 +218,22 @@ function findKeyframe(keyframes: Frame[], time: number, mode: FindKeyframeMode) 
   }
 }
 
-export async function findKeyframeNearTime({ filePath, streamIndex, time, mode }: { filePath: string, streamIndex: number, time: number, mode: FindKeyframeMode }) {
-  let keyframes = await readKeyframesAroundTime({ filePath, streamIndex, aroundTime: time, window: 10 });
-  let nearByKeyframe = findKeyframe(keyframes, time, mode);
-
-  if (!nearByKeyframe) {
-    keyframes = await readKeyframesAroundTime({ filePath, streamIndex, aroundTime: time, window: 60 });
-    nearByKeyframe = findKeyframe(keyframes, time, mode);
+/** `windows`: how many seconds around the time to read, one after the other until a keyframe is found. */
+export async function findKeyframeNearTime({ filePath, streamIndex, time, mode, windows = [10, 60], readKeyframes = readKeyframesAroundTime }: {
+  filePath: string,
+  streamIndex: number,
+  time: number,
+  mode: FindKeyframeMode,
+  windows?: readonly number[] | undefined,
+  readKeyframes?: typeof readKeyframesAroundTime | undefined,
+}) {
+  for (const window of windows) {
+    // eslint-disable-next-line no-await-in-loop
+    const keyframes = await readKeyframes({ filePath, streamIndex, aroundTime: time, window });
+    const nearByKeyframe = findKeyframe(keyframes, time, mode);
+    if (nearByKeyframe) return nearByKeyframe.time;
   }
-
-  if (!nearByKeyframe) return undefined;
-  return nearByKeyframe.time;
+  return undefined;
 }
 
 // todo this is not in use
@@ -556,13 +570,8 @@ export async function readFileFfprobeMetaCached(filePath: string, stats: { size:
 }
 export type FileStream = FileFfprobeMeta['streams'][number];
 
-/**
- * A small frame for the shelf: the first keyframe a second in (or the first frame of a shorter video). Keyframes
- * only and one decoding thread: most of the time goes on starting FFmpeg and opening the file, and a single
- * thread skips setting up a pool per process when several run at once. Hardware decoding was slower here (its
- * set-up costs more than decoding one frame).
- */
-export async function renderShelfThumbnail(filePath: string, signal: AbortSignal, height = 72) {
+/** The ways to make a JPEG of a video for firstShelfThumbnail, in turn. */
+function getThumbnailAttempts(filePath: string, signal: AbortSignal, height: number) {
   const attempt = (seekArgs: string[]) => async () => {
     const { stdout } = await runFfmpeg([
       '-hide_banner',
@@ -572,7 +581,6 @@ export async function renderShelfThumbnail(filePath: string, signal: AbortSignal
       '-map', '0:v:0',
       '-an', '-sn', '-dn',
       '-frames:v', '1',
-      // By default twice the shelf's 36 px, for sharp thumbnails on a 2x display.
       '-vf', `scale=-2:${height}`,
       '-q:v', '6',
       '-f', 'image2',
@@ -589,7 +597,41 @@ export async function renderShelfThumbnail(filePath: string, signal: AbortSignal
     const duration: number | undefined = await getDuration(filePath);
     return duration != null && duration > 2 ? attempt(['-ss', (duration * 0.8).toFixed(3)])() : undefined;
   };
-  return firstShelfThumbnail([attempt(['-skip_frame', 'nokey', '-ss', '1']), attempt([]), lateTry], signal);
+  return { keyframe: attempt(['-skip_frame', 'nokey', '-ss', '1']), first: attempt([]), late: lateTry };
+}
+
+/**
+ * A small frame for the shelf: the first keyframe a second in (or the first frame of a shorter video). Keyframes
+ * only and one decoding thread: most of the time goes on starting FFmpeg and opening the file, and a single
+ * thread skips setting up a pool per process when several run at once. Hardware decoding was slower here (its
+ * set-up costs more than decoding one frame).
+ */
+export async function renderShelfThumbnail(filePath: string, signal: AbortSignal) {
+  // Twice the shelf's 36 px, for sharp thumbnails on a 2x display.
+  const { keyframe, first, late } = getThumbnailAttempts(filePath, signal, 72);
+  return firstShelfThumbnail([keyframe, first, late], signal);
+}
+
+/**
+ * An exported file's picture (a blob URL), as big as the card after an export shows it, and its length, from one FFmpeg
+ * run; only a file that gives no picture that way takes the shelf's other two. No length where only ffprobe can tell it.
+ */
+export async function readExportedFile(filePath: string, signal: AbortSignal) {
+  const height = 270;
+  let log = '';
+  const inOneRun = async () => {
+    try {
+      const { stdout, stderr } = await runFfmpeg(getExportedPictureArgs({ filePath, height }), { cancelSignal: signal }, { logCli: false });
+      log = getStdioString(stderr);
+      return stdout.length > 0 ? URL.createObjectURL(safeCreateBlob(getLastJpeg(stdout), { type: 'image/jpeg' })) : undefined;
+    } catch (err) {
+      if (isExecaError(err)) log = getStdioString(err.stderr) ?? '';
+      throw err;
+    }
+  };
+  const { first, late } = getThumbnailAttempts(filePath, signal, height);
+  const thumbnail = await firstShelfThumbnail([inOneRun, ...[first, late].map((attempt) => async () => (hasNoPicture(log) ? undefined : attempt()))], signal);
+  return { thumbnail, duration: parseExportedDuration(log) };
 }
 
 export async function extractSubtitleTrack(filePath: string, streamId: number) {

@@ -5,7 +5,7 @@ import { FaDiscord } from 'react-icons/fa';
 import { FiAlertTriangle, FiCheck, FiChevronDown, FiChevronRight, FiCopy, FiFilm, FiFolder } from 'react-icons/fi';
 
 import mainApi from '../mainApi';
-import { getDuration, renderShelfThumbnail } from '../ffmpeg';
+import { getDuration, readExportedFile } from '../ffmpeg';
 import { readFileSize, showItemInFolder } from '../util';
 import { runSelfFileDrag } from '../selfFileDrag';
 import { formatClipLength } from '../util/clockTime';
@@ -27,9 +27,10 @@ interface FileFacts {
   duration?: number | undefined,
 }
 
-/** Each exported file's picture, size and length, read once the dialog shows them. */
-function useFileFacts(paths: readonly string[]) {
-  const [facts, setFacts] = useState<Record<string, FileFacts>>({});
+/** Each exported file's picture, length and (where the export didn't say) size, read once the dialog shows them. */
+function useFileFacts(paths: readonly string[], sizes: ReadonlyMap<string, number> | undefined) {
+  const [facts, setFacts] = useState<Record<string, FileFacts>>(() => Object.fromEntries(paths.map((path) => [path, { size: sizes?.get(path) }])));
+  const sizesRef = useRef(sizes);
   const key = paths.join('\n');
   useEffect(() => {
     const abort = new AbortController();
@@ -37,23 +38,35 @@ function useFileFacts(paths: readonly string[]) {
     const update = (path: string, value: FileFacts) => {
       if (!abort.signal.aborted) setFacts((previous) => ({ ...previous, [path]: { ...previous[path], ...value } }));
     };
-    (async () => {
-      for (const path of key.split('\n').filter(Boolean)) {
-        readFileSize(path).then((size) => update(path, { size })).catch((err) => console.warn('Unable to read exported file size', err));
-        getDuration(path).then((duration: number | undefined) => update(path, { duration })).catch((err: unknown) => console.warn('Unable to read exported file length', err));
-        try {
-          // One at a time: a list of clips shouldn't start an FFmpeg for each at once.
-          // eslint-disable-next-line no-await-in-loop
-          const url = await renderShelfThumbnail(path, abort.signal, 270);
-          if (url != null) urls.push(url);
-          update(path, { thumbnail: url ?? null });
-        } catch (err) {
-          if (abort.signal.aborted) return;
-          console.warn('Unable to make a thumbnail of the exported file', err);
-          update(path, { thumbnail: null });
+    const read = async (path: string) => {
+      if (sizesRef.current?.get(path) == null) readFileSize(path).then((size) => update(path, { size })).catch((err) => console.warn('Unable to read exported file size', err));
+      let known: number | undefined;
+      try {
+        const { thumbnail, duration } = await readExportedFile(path, abort.signal);
+        if (thumbnail != null) {
+          if (abort.signal.aborted) URL.revokeObjectURL(thumbnail);
+          else urls.push(thumbnail);
         }
+        known = duration;
+        update(path, { thumbnail: thumbnail ?? null, ...(duration != null && { duration }) });
+      } catch (err) {
+        if (abort.signal.aborted) return;
+        console.warn('Unable to make a thumbnail of the exported file', err);
+        update(path, { thumbnail: null });
       }
-    })();
+      if (known != null || abort.signal.aborted) return;
+      await getDuration(path).then((duration: number | undefined) => update(path, { duration })).catch((err: unknown) => console.warn('Unable to read exported file length', err));
+    };
+    // A few at a time: a list of clips shouldn't start an FFmpeg for each at once. The first ones start right here, not
+    // through p-map, which starts them a moment later: that's after the page has drawn the card, half a second on.
+    const waiting = key.split('\n').filter(Boolean);
+    const readNext = async () => {
+      const path = waiting.shift();
+      if (path == null || abort.signal.aborted) return;
+      await read(path);
+      await readNext();
+    };
+    for (let i = 0; i < 3; i += 1) readNext();
     return () => {
       abort.abort();
       urls.forEach((url) => URL.revokeObjectURL(url));
@@ -253,9 +266,11 @@ function PasteKeys() {
  * The body of the dialog after an export: the exported video as a picture with its name, size and length; a click on
  * it copies the video file, and it can be dragged out. Real problems show plainly; everything else is under Details.
  */
-export default function ExportResult({ files, copyFiles, warnings, highlight, details, autoCopied, actions, originalPath }: {
+export default function ExportResult({ files, sizes, copyFiles, warnings, highlight, details, autoCopied, actions, originalPath }: {
   /** Every file the export made, the merged one last. Empty when nothing was written. */
   files: string[],
+  /** Their sizes in bytes, where the export knows them. */
+  sizes?: ReadonlyMap<string, number> | undefined,
   /** What a click on the main picture or Ctrl+C copies: the merged file when there is one, else every file. */
   copyFiles: string[],
   warnings: string[],
@@ -271,7 +286,7 @@ export default function ExportResult({ files, copyFiles, warnings, highlight, de
 }) {
   const { t } = useTranslation();
   const { cutRecyclesOriginal } = useUserSettings();
-  const facts = useFileFacts(files);
+  const facts = useFileFacts(files, sizes);
   const [canCopy, setCanCopy] = useState(false);
   // The last copy's outcome, for a moment, and the pictures a click's copy ticked (the files, as one key), each for its
   // own time: Discord's words stay longer than a tick.

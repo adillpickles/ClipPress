@@ -411,7 +411,7 @@ function migrateSettings(draft: SettingsDraft, storedKeys: ReadonlySet<string>) 
 
   // LosslessCut's thumbnail row is the clips lane's filmstrip now (filmstripEnabled). conf stored the row's default, off,
   // for everyone, so a stored "off" says nothing about what they'd want of the filmstrip.
-  if (storedKeys.has('thumbnailsEnabled')) deleteStored('thumbnailsEnabled');
+  if (storedKeys.has('thumbnailsEnabled')) draft.delete('thumbnailsEnabled');
 
   // Beta 5's "Store next to media file" (storeProjectInWorkingDir false) was a deliberate choice, as conf stored the
   // default true for everyone else: keep those edits beside the recordings rather than moving them into ClipPress's folder.
