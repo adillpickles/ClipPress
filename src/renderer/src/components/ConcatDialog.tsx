@@ -1,13 +1,11 @@
-import type { CSSProperties, Dispatch, SetStateAction } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import { memo, useState, useCallback, useEffect, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AiOutlineMergeCells } from 'react-icons/ai';
-import { FaQuestionCircle, FaExclamationTriangle, FaCog, FaCheck, FaNotEqual } from 'react-icons/fa';
+import { FaExclamationTriangle } from 'react-icons/fa';
 import { FiAlertTriangle, FiCheck, FiChevronDown, FiChevronRight } from 'react-icons/fi';
 import invariant from 'tiny-invariant';
 import pMap from 'p-map';
 
-import Checkbox from './Checkbox';
 import type { FileFfprobeMeta } from '../ffmpeg';
 import { readFileFfprobeMeta, getDefaultOutFormat, mapRecommendedDefaultFormat } from '../ffmpeg';
 import OutputFormatSelect from './OutputFormatSelect';
@@ -18,10 +16,9 @@ import type { FFprobeStream } from '../../../common/ffprobe';
 import Button, { DialogButton } from './Button';
 import type { GeneratedOutFileNames, GenerateMergedOutFileNames } from '../util/outputNameTemplate';
 import { defaultMergedFileTemplate } from '../util/outputNameTemplate';
-import { dangerColor, saveColor, warningColor } from '../colors';
+import { warningColor } from '../colors';
 import * as Dialog from './Dialog';
 import FileNameTemplateEditor from './FileNameTemplateEditor';
-import HighlightedText from './HighlightedText';
 import type { FileStats } from '../types';
 import OutDirSelector from './OutDirSelector';
 import AnimatedHeight from './AnimatedHeight';
@@ -33,16 +30,6 @@ import exportStyles from './ExportConfirm.module.css';
 
 const { basename } = window.require('path');
 
-
-const rowStyle: CSSProperties = {
-  margin: '.3em 0', overflowY: 'auto', whiteSpace: 'nowrap',
-};
-
-function Alert({ text }: { text: string }) {
-  return (
-    <div style={{ marginBottom: '1em' }}><FaExclamationTriangle style={{ color: warningColor, verticalAlign: 'middle', marginRight: '.2em' }} /> {text}</div>
-  );
-}
 
 type Problem = { index: number, type: 'extraneous' }
   | { index: number, type: 'parameter_mismatch', key: string, values: [string | number | undefined, string | number | undefined] };
@@ -113,7 +100,7 @@ function ConcatDialog({ isShown, onHide, paths, mergedFileTemplate, generateMerg
   onOutputFormatUserChange: (newFormat: string) => void,
 }) {
   const { t } = useTranslation();
-  const { preserveMovData, setPreserveMovData, segmentsToChapters, setSegmentsToChapters, preserveMetadataOnMerge, setPreserveMetadataOnMerge, customOutDir, setMergedFileTemplate, outFormatLocked, simpleMode } = useUserSettings();
+  const { preserveMovData, setPreserveMovData, segmentsToChapters, setSegmentsToChapters, preserveMetadataOnMerge, setPreserveMetadataOnMerge, customOutDir, setMergedFileTemplate, outFormatLocked } = useUserSettings();
 
   const [includeAllStreams, setIncludeAllStreams] = useState(false);
   const [allFilesMeta, setAllFilesMeta] = useState<Record<string, { ffprobeMeta: FileFfprobeMeta, stats: FileStats }>>({});
@@ -258,242 +245,110 @@ function ConcatDialog({ isShown, onHide, paths, mergedFileTemplate, generateMerg
     setAllFilesMeta({});
   }, []);
 
-  if (!simpleMode) {
-    const renderSwitch = (id: string, label: string, isOn: boolean, onChange: (turnOn: boolean) => void, description?: string, note?: string) => (
-      <SettingRow label={label} description={description} value={note} controlId={`${checkId}-${id}`}>
-        <Switch id={`${checkId}-${id}`} checked={isOn} onCheckedChange={onChange} />
-      </SettingRow>
-    );
-
-    return (
-      <Dialog.Root open={isShown} onOpenChange={(open) => !open && onHide()}>
-        <Dialog.Portal>
-          <Dialog.Overlay />
-          <Dialog.Content
-            style={{ width: '40rem', padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
-            // Focus the dialog itself: its first control is an "i", whose bubble would open with it.
-            onOpenAutoFocus={(e) => {
-              e.preventDefault();
-              (e.currentTarget as HTMLElement | null)?.focus({ preventScroll: true });
-            }}
-          >
-            <div className={styles['header']}>
-              <Dialog.Title>{t('Join files')}</Dialog.Title>
-              <Dialog.Description asChild>
-                <div className={styles['description']}>
-                  {t('One after the other, in this order.')}
-                  <HelpTip>
-                    <p>{t('The files should have the same codecs, resolution and frame rate.')}</p>
-                    <p>{t('To add an audio track to a video, use Tracks instead.')}</p>
-                  </HelpTip>
-                </div>
-              </Dialog.Description>
-            </div>
-
-            <div className={`consistent-scrollbar ${styles['body']}`}>
-              <div>
-                <ol className={`consistent-scrollbar ${styles['files']}`}>
-                  {paths.map((path, index) => (
-                    <li key={path} className={styles['file']} title={path}>
-                      <span className={styles['fileNum']}>{index + 1}</span>
-                      <span className={styles['fileName']}>{basename(path)}</span>
-                      {enableReadFileMeta && <FileCheck checked={matchingFilesMeta != null} failed={checkFailed} isFirst={index === 0} problems={problemsByFile[path]} />}
-                    </li>
-                  ))}
-                </ol>
-
-                <div>{renderSwitch('check', t('Check that the files match'), enableReadFileMeta, handleReadFileMetaCheckedChange, t('Compares every file with the first one. Files that differ can make a video that doesn\'t play properly.'), enableReadFileMeta ? undefined : t('Not checked: files that differ might not play properly.'))}</div>
-
-                <AnimatedHeight>
-                  {enableReadFileMeta && (checkFailed || Object.keys(problemsByFile).length > 0) && (
-                    <div className={[exportStyles['notice'], exportStyles['noticeWarning']].join(' ')}>
-                      <FaExclamationTriangle style={{ color: warningColor, flexShrink: 0, marginTop: '.15em' }} aria-hidden />
-                      <span>{checkFailed ? t('Not every file could be read.') : t('Some files differ from the first one. You can still join them, but the video might not play properly.')}</span>
-                    </div>
-                  )}
-                </AnimatedHeight>
-              </div>
-
-              <section className={exportStyles['section']}>
-                <div className={exportStyles['sectionHeading']}>{t('File')}</div>
-
-                {fileFormat != null && (
-                  <FileNameTemplateEditor mode="merge-files" template={mergedFileTemplate} setTemplate={setMergedFileTemplate} defaultTemplate={defaultMergedFileTemplate} generateFileNames={generateFileNames} />
-                )}
-
-                <div className={exportStyles['metaRows']}>
-                  <div className={exportStyles['metaRow']}>
-                    <div className={exportStyles['metaLabel']}>{t('Save to')}</div>
-                    <div className={exportStyles['metaValue']} title={outputDir}>{outputDir}</div>
-                    <OutDirSelector>
-                      <Button size="sm">{t('Change')}</Button>
-                    </OutDirSelector>
-                  </div>
-                  <div className={exportStyles['metaRow']}>
-                    <div className={exportStyles['metaLabel']}>{t('Format')}</div>
-                    <OutputFormatSelect disabled={fileFormat == null || detectedFileFormat == null} style={{ gridColumn: '2 / -1', width: '100%', minWidth: 0 }} detectedFileFormat={detectedFileFormat} fileFormat={fileFormat} onOutputFormatUserChange={onOutputFormatUserChange} />
-                  </div>
-                </div>
-              </section>
-
-              <div>
-                <div className={styles['moreOptions']}>
-                  <button type="button" className={exportStyles['disclosure']} onClick={() => setShowOptions((v) => !v)} aria-expanded={showOptions}>
-                    {showOptions ? <FiChevronDown aria-hidden /> : <FiChevronRight aria-hidden />}
-                    <span>{t('More options')}</span>
-                  </button>
-                  <HelpTip>{t('Joining also follows the other options of the export window.')}</HelpTip>
-                </div>
-
-                <AnimatedHeight>
-                  {showOptions && (
-                    <div className={styles['optionRows']}>
-                      {renderSwitch('all-tracks', t('Include all tracks'), includeAllStreams, setIncludeAllStreams, t('Every video, audio, subtitle and data track instead of just the main ones. Doesn\'t work with every kind of file.'))}
-                      {renderSwitch('metadata', t('Preserve original metadata'), preserveMetadataOnMerge, setPreserveMetadataOnMerge, t('Makes joining slower.'))}
-                      {fileFormat != null && isMov(fileFormat) && renderSwitch('mov', t('Preserve all MP4/MOV metadata'), preserveMovData, setPreserveMovData)}
-                      {renderSwitch('chapters', t('Create a chapter for each file'), segmentsToChapters, setSegmentsToChapters, t('Makes joining slower.'))}
-                      {renderSwitch('always', t('Open this window when I open several files'), alwaysConcatMultipleFiles, setAlwaysConcatMultipleFiles)}
-                      {renderSwitch('clear', t('Clear the file list after joining'), clearBatchFilesAfterConcat, setClearBatchFilesAfterConcat)}
-                    </div>
-                  )}
-                </AnimatedHeight>
-              </div>
-            </div>
-
-            <div className={styles['footer']}>
-              <DialogButton disabled={fileFormat == null} onClick={onConcatClick} primary>{t('Join files')}</DialogButton>
-            </div>
-
-            <Dialog.CloseButton />
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-    );
-  }
+  const renderSwitch = (id: string, label: string, isOn: boolean, onChange: (turnOn: boolean) => void, description?: string, note?: string) => (
+    <SettingRow label={label} description={description} value={note} controlId={`${checkId}-${id}`}>
+      <Switch id={`${checkId}-${id}`} checked={isOn} onCheckedChange={onChange} />
+    </SettingRow>
+  );
 
   return (
     <Dialog.Root open={isShown} onOpenChange={(open) => !open && onHide()}>
       <Dialog.Portal>
         <Dialog.Overlay />
-        <Dialog.Content style={{ width: '60em' }}>
-          <Dialog.Title>{t('Merge/concatenate files')}</Dialog.Title>
-          <Dialog.Description style={{ whiteSpace: 'pre-wrap' }}>{t('This dialog can be used to concatenate files in series, e.g. one after the other:\n[file1][file2][file3]\nIt can NOT be used for merging tracks in parallell (like adding an audio track to a video).\nMake sure all files are of the exact same codecs & codec parameters (fps, resolution etc).')}</Dialog.Description>
+        <Dialog.Content
+          style={{ width: '40rem', padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
+          // Focus the dialog itself: its first control is an "i", whose bubble would open with it.
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            (e.currentTarget as HTMLElement | null)?.focus({ preventScroll: true });
+          }}
+        >
+          <div className={styles['header']}>
+            <Dialog.Title>{t('Join files')}</Dialog.Title>
+            <Dialog.Description asChild>
+              <div className={styles['description']}>
+                {t('One after the other, in this order.')}
+                <HelpTip>
+                  <p>{t('The files should have the same format (codec), resolution and frame rate, like recordings made by the same app.')}</p>
+                  <p>{t('To add an audio track to a video, use Tracks instead.')}</p>
+                </HelpTip>
+              </div>
+            </Dialog.Description>
+          </div>
 
-          <div style={{ marginBottom: '1em', maxHeight: '30vh', overflowY: 'auto' }}>
-            {paths.map((path, index) => (
-              <div key={path} style={rowStyle} title={path}>
-                <div>
-                  <span style={{ opacity: 0.7, marginRight: '.4em' }}>{`${index + 1}.`}</span>
+          <div className={`consistent-scrollbar ${styles['body']}`}>
+            <div>
+              <ol className={`consistent-scrollbar ${styles['files']}`}>
+                {paths.map((path, index) => (
+                  <li key={path} className={styles['file']} title={path}>
+                    <span className={styles['fileNum']}>{index + 1}</span>
+                    <span className={styles['fileName']}>{basename(path)}</span>
+                    {enableReadFileMeta && <FileCheck checked={matchingFilesMeta != null} failed={checkFailed} isFirst={index === 0} problems={problemsByFile[path]} />}
+                  </li>
+                ))}
+              </ol>
 
-                  <span>{basename(path)}</span>
+              <div>{renderSwitch('check', t('Check that the files match'), enableReadFileMeta, handleReadFileMetaCheckedChange, t('Compares every file with the first one. Files that differ can make a video that doesn\'t play properly.'), enableReadFileMeta ? undefined : t('Not checked: files that differ might not play properly.'))}</div>
 
-                  {allFilesMeta[path] ? (
-                    problemsByFile[path] ? (
-                      <Dialog.Root>
-                        <Dialog.Trigger asChild>
-                          <Button title={t('Mismatches detected')} style={{ color: warningColor, marginLeft: '1em' }}><FaExclamationTriangle /></Button>
-                        </Dialog.Trigger>
+              <AnimatedHeight>
+                {enableReadFileMeta && (checkFailed || Object.keys(problemsByFile).length > 0) && (
+                  <div className={[exportStyles['notice'], exportStyles['noticeWarning']].join(' ')}>
+                    <FaExclamationTriangle style={{ color: warningColor, flexShrink: 0, marginTop: '.15em' }} aria-hidden />
+                    <span>{checkFailed ? t('Not every file could be read.') : t('Some files differ from the first one. You can still join them, but the video might not play properly.')}</span>
+                  </div>
+                )}
+              </AnimatedHeight>
+            </div>
 
-                        <Dialog.Portal>
-                          <Dialog.Overlay />
-                          <Dialog.Content aria-describedby={undefined}>
-                            <Dialog.Title>{t('Mismatches detected')}</Dialog.Title>
+            <section className={exportStyles['section']}>
+              <div className={exportStyles['sectionHeading']}>{t('File')}</div>
 
-                            <ul style={{ margin: '10px 0', textAlign: 'left' }}>
-                              {(problemsByFile[path] ?? []).map((problem) => (
-                                <li key={JSON.stringify(problem)}>
-                                  <span style={{ marginRight: '.5em', color: 'var(--gray-11)' }}>{t('Track {{num}}', { num: problem.index + 1 })}:</span>
+              {fileFormat != null && (
+                <FileNameTemplateEditor mode="merge-files" template={mergedFileTemplate} setTemplate={setMergedFileTemplate} defaultTemplate={defaultMergedFileTemplate} generateFileNames={generateFileNames} />
+              )}
 
-                                  {problem.type === 'extraneous' && t('Extraneous')}
-
-                                  {problem.type === 'parameter_mismatch' && (
-                                    <>
-                                      <span style={{ marginRight: '1em' }}>{problem.key}</span>
-                                      <span style={{ fontWeight: 'bold' }}>{problem.values[0] ?? t('N/A')}</span>
-                                      <FaNotEqual style={{ fontSize: '.7em', marginLeft: '.7em', marginRight: '.7em', color: dangerColor, fontWeight: 'bold' }} />
-                                      <span style={{ fontWeight: 'bold', color: dangerColor }}>{problem.values[1] ?? t('N/A')}</span>
-                                    </>
-                                  )}
-                                </li>
-                              ))}
-                            </ul>
-
-                            <Dialog.CloseButton />
-                          </Dialog.Content>
-                        </Dialog.Portal>
-                      </Dialog.Root>
-                    ) : (
-                      <FaCheck style={{ color: saveColor, verticalAlign: 'middle', marginLeft: '1em' }} />
-                    )
-                  ) : (
-                    <FaQuestionCircle style={{ color: warningColor, verticalAlign: 'middle', marginLeft: '1em' }} />
-                  )}
+              <div className={exportStyles['metaRows']}>
+                <div className={exportStyles['metaRow']}>
+                  <div className={exportStyles['metaLabel']}>{t('Save to')}</div>
+                  <div className={exportStyles['metaValue']} title={outputDir}>{outputDir}</div>
+                  <OutDirSelector>
+                    <Button size="sm">{t('Change')}</Button>
+                  </OutDirSelector>
+                </div>
+                <div className={exportStyles['metaRow']}>
+                  <div className={exportStyles['metaLabel']}>{t('Format')}</div>
+                  <OutputFormatSelect disabled={fileFormat == null || detectedFileFormat == null} style={{ gridColumn: '2 / -1', width: '100%', minWidth: 0 }} detectedFileFormat={detectedFileFormat} fileFormat={fileFormat} onOutputFormatUserChange={onOutputFormatUserChange} />
                 </div>
               </div>
-            ))}
-          </div>
+            </section>
 
-          <div style={{ marginBottom: '1em' }}>
-            {t('Save output to path:')}<br />
-            <OutDirSelector>
-              <HighlightedText role="button" style={{ wordBreak: 'break-all', cursor: 'pointer' }}>{outputDir}</HighlightedText>
-            </OutDirSelector>
-          </div>
+            <div>
+              <div className={styles['moreOptions']}>
+                <button type="button" className={exportStyles['disclosure']} onClick={() => setShowOptions((v) => !v)} aria-expanded={showOptions}>
+                  {showOptions ? <FiChevronDown aria-hidden /> : <FiChevronRight aria-hidden />}
+                  <span>{t('More options')}</span>
+                </button>
+                <HelpTip>{t('Joining also follows the other options of the export window.')}</HelpTip>
+              </div>
 
-          {fileFormat != null && (
-            <div style={{ marginBottom: '1em' }}>
-              <FileNameTemplateEditor mode="merge-files" template={mergedFileTemplate} setTemplate={setMergedFileTemplate} defaultTemplate={defaultMergedFileTemplate} generateFileNames={generateFileNames} />
+              <AnimatedHeight>
+                {showOptions && (
+                  <div className={styles['optionRows']}>
+                    {renderSwitch('all-tracks', t('Include all tracks'), includeAllStreams, setIncludeAllStreams, t('Every video, audio, subtitle and data track instead of just the main ones. Doesn\'t work with every kind of file.'))}
+                    {renderSwitch('metadata', t('Preserve original metadata'), preserveMetadataOnMerge, setPreserveMetadataOnMerge, t('Makes joining slower.'))}
+                    {fileFormat != null && isMov(fileFormat) && renderSwitch('mov', t('Preserve all MP4/MOV metadata'), preserveMovData, setPreserveMovData)}
+                    {renderSwitch('chapters', t('Create a chapter for each file'), segmentsToChapters, setSegmentsToChapters, t('Makes joining slower.'))}
+                    {renderSwitch('always', t('Open this window when I open several files'), alwaysConcatMultipleFiles, setAlwaysConcatMultipleFiles)}
+                    {renderSwitch('clear', t('Clear the file list after joining'), clearBatchFilesAfterConcat, setClearBatchFilesAfterConcat)}
+                  </div>
+                )}
+              </AnimatedHeight>
             </div>
-          )}
-
-          <div style={{ minHeight: '2.7em' }}>
-            {enableReadFileMeta && (!matchingFilesMeta || Object.values(problemsByFile).length > 0) && (
-              <Alert text={t('A mismatch was detected in at least one file. You may proceed, but the resulting file might not be playable.')} />
-            )}
-            {!enableReadFileMeta && (
-              <Alert text={t('File compatibility check is not enabled, so the merge operation might not produce a valid output. Enable "Check compatibility" below to check file compatibility before merging.')} />
-            )}
           </div>
 
-          <Dialog.ButtonRow>
-            <Checkbox checked={enableReadFileMeta} onCheckedChange={handleReadFileMetaCheckedChange} label={t('Check compatibility')} />
-
-            <Dialog.Root>
-              <Dialog.Trigger asChild>
-                <Button style={{ padding: '.3em .5em' }}><FaCog style={{ verticalAlign: 'middle', fontSize: '1.4em', marginRight: '.2em' }} /> {t('Options')}</Button>
-              </Dialog.Trigger>
-
-              <Dialog.Portal>
-                <Dialog.Overlay />
-                <Dialog.Content style={{ width: '40em' }} aria-describedby={undefined}>
-                  <Dialog.Title>{t('Merge options')}</Dialog.Title>
-
-                  <Checkbox checked={includeAllStreams} onCheckedChange={(checked) => setIncludeAllStreams(checked === true)} label={`${t('Include all tracks?')} - ${t('If this is checked, all audio/video/subtitle/data tracks will be included. This may not always work for all file types. If not checked, only default streams will be included.')}`} />
-
-                  <Checkbox checked={preserveMetadataOnMerge} onCheckedChange={(checked) => setPreserveMetadataOnMerge(checked === true)} label={t('Preserve original metadata when merging? (slow)')} />
-
-                  {fileFormat != null && isMov(fileFormat) && <Checkbox checked={preserveMovData} onCheckedChange={(checked) => setPreserveMovData(checked === true)} label={t('Preserve all MP4/MOV metadata?')} />}
-
-                  <Checkbox checked={segmentsToChapters} onCheckedChange={(checked) => setSegmentsToChapters(checked === true)} label={t('Create chapters from merged segments? (slow)')} />
-
-                  <Checkbox checked={alwaysConcatMultipleFiles} onCheckedChange={(checked) => setAlwaysConcatMultipleFiles(checked === true)} label={t('Always open this dialog when opening multiple files')} />
-
-                  <Checkbox checked={clearBatchFilesAfterConcat} onCheckedChange={(checked) => setClearBatchFilesAfterConcat(checked === true)} label={t('Clear batch file list after merge')} />
-
-                  <p>{t('Note that also other settings from the normal export dialog apply to this merge function. For more information about all options, see the export dialog.')}</p>
-
-                  <Dialog.CloseButton />
-                </Dialog.Content>
-              </Dialog.Portal>
-            </Dialog.Root>
-
-            <OutputFormatSelect disabled={fileFormat == null || detectedFileFormat == null} style={{ height: '2.1em', maxWidth: '20em' }} detectedFileFormat={detectedFileFormat} fileFormat={fileFormat} onOutputFormatUserChange={onOutputFormatUserChange} />
-
-            <DialogButton disabled={fileFormat == null} onClick={onConcatClick} primary>
-              <AiOutlineMergeCells style={{ fontSize: '1.3em', verticalAlign: 'middle', marginRight: '.3em' }} />
-              {t('Merge files')}
-            </DialogButton>
-          </Dialog.ButtonRow>
+          <div className={styles['footer']}>
+            <DialogButton disabled={fileFormat == null} onClick={onConcatClick} primary>{t('Join files')}</DialogButton>
+          </div>
 
           <Dialog.CloseButton />
         </Dialog.Content>

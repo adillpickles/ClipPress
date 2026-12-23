@@ -1,4 +1,4 @@
-/* The advanced editor's file list, a card like the Segments panel across from it. The simple editor keeps its own look. */
+/* The file list, a card like the clips panel across from it. */
 .panel {
   position: relative;
   flex-shrink: 0;
