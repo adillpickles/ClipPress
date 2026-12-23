@@ -5,6 +5,7 @@ import {
   getGpuFramesDownloadFormat,
   getFrameDropFilter,
   getGpuFramesFilter,
+  isPictureShownAsStored,
   getHardwareDecodeArgs,
   getQsvPreset,
   maxGpuFramesClips,
@@ -106,14 +107,14 @@ describe('frames kept on the GPU', () => {
     expect(getFrameDropFilter({ rate: 16, outputFps: undefined, duration: 0.0125, keptFps: 30 })).toBeUndefined();
     expect(getFrameDropFilter({ rate: 8, outputFps: undefined, duration: 0.125, keptFps: 2 })).toBeUndefined();
     expect(getFrameDropFilter({ rate: 4, outputFps: undefined, duration: 10, keptFps: undefined })).toBeUndefined();
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 16, duration: 0.0125 }], rotation: undefined, lowestFps: 30 })).toBe(false);
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 8, duration: 0.125 }], rotation: undefined, lowestFps: 2 })).toBe(false);
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 1, duration: 0.05 }], rotation: undefined, lowestFps: 30, mayLowerFps: true })).toBe(false);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 16, duration: 0.0125 }], rotation: undefined, lowestFps: 30 })).toBe(false);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 8, duration: 0.125 }], rotation: undefined, lowestFps: 2 })).toBe(false);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 1, duration: 0.05 }], rotation: undefined, lowestFps: 30, mayLowerFps: true })).toBe(false);
   });
 
   it('is for sped-up exports of up to three clips, not turned', () => {
     const clip = (rate: number, duration = 5) => ({ rate, duration });
-    const keep = (clips: { rate: number, duration: number }[], rotation?: number) => shouldKeepFramesOnGpu({ clips, rotation, lowestFps: 30 });
+    const keep = (clips: { rate: number, duration: number }[], rotation?: number) => shouldKeepFramesOnGpu({ videoStream: {}, clips, rotation, lowestFps: 30 });
     expect(keep([clip(4)])).toBe(true);
     expect(keep([clip(4), clip(1), clip(0.5)], 0)).toBe(true);
     expect(keep([clip(1)])).toBe(false);
@@ -125,13 +126,13 @@ describe('frames kept on the GPU', () => {
 
   it('leaves joins with a sped-up clip under two frames long to the old path', () => {
     const clips = [{ rate: 4, duration: 1 / 30 }, { rate: 1, duration: 5 }];
-    expect(shouldKeepFramesOnGpu({ clips, rotation: undefined, lowestFps: 30 })).toBe(false);
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 4, duration: 2 / 30 }, { rate: 1, duration: 1 / 30 }], rotation: undefined, lowestFps: 30 })).toBe(true);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips, rotation: undefined, lowestFps: 30 })).toBe(false);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 4, duration: 2 / 30 }, { rate: 1, duration: 1 / 30 }], rotation: undefined, lowestFps: 30 })).toBe(true);
     // One clip has no join to move (but under two frames its frames all go to the encoder).
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 4, duration: 2 / 30 }], rotation: undefined, lowestFps: 30 })).toBe(true);
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 4, duration: 1 / 30 }], rotation: undefined, lowestFps: 30 })).toBe(false);
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 4, duration: 5 }], rotation: undefined, lowestFps: undefined })).toBe(false);
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 4, duration: 5 }, { rate: 4, duration: 5 }], rotation: undefined, lowestFps: undefined })).toBe(false);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 4, duration: 2 / 30 }], rotation: undefined, lowestFps: 30 })).toBe(true);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 4, duration: 1 / 30 }], rotation: undefined, lowestFps: 30 })).toBe(false);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 4, duration: 5 }], rotation: undefined, lowestFps: undefined })).toBe(false);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 4, duration: 5 }, { rate: 4, duration: 5 }], rotation: undefined, lowestFps: undefined })).toBe(false);
   });
 
   it('copies every frame of a clip at normal speed or slower', () => {
@@ -139,11 +140,11 @@ describe('frames kept on the GPU', () => {
     // A single clip lowered to 30 fps drops the other half on the GPU too; at its own rate it only copies.
     expect(getGpuFramesFilter({ rate: 1, downloadFormat: 'nv12', outputFps: 30, dropToLoweredFps: true })).toBe('fps=30,hwdownload,format=nv12');
     expect(getGpuFramesFilter({ rate: 1, downloadFormat: 'nv12', outputFps: undefined, dropToLoweredFps: true })).toBe('hwdownload,format=nv12');
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 1, duration: 120 }], rotation: undefined, lowestFps: 30, mayLowerFps: true })).toBe(true);
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 1, duration: 120 }], rotation: undefined, lowestFps: 30 })).toBe(false);
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 1, duration: 120 }], rotation: 90, lowestFps: 30, mayLowerFps: true })).toBe(false);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 1, duration: 120 }], rotation: undefined, lowestFps: 30, mayLowerFps: true })).toBe(true);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 1, duration: 120 }], rotation: undefined, lowestFps: 30 })).toBe(false);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 1, duration: 120 }], rotation: 90, lowestFps: 30, mayLowerFps: true })).toBe(false);
     // Joins at their own speed keep their exact path.
-    expect(shouldKeepFramesOnGpu({ clips: [{ rate: 1, duration: 60 }, { rate: 1, duration: 60 }], rotation: undefined, lowestFps: 30, mayLowerFps: true })).toBe(false);
+    expect(shouldKeepFramesOnGpu({ videoStream: {}, clips: [{ rate: 1, duration: 60 }, { rate: 1, duration: 60 }], rotation: undefined, lowestFps: 30, mayLowerFps: true })).toBe(false);
     expect(getGpuFramesFilter({ rate: 0.5, downloadFormat: 'nv12', outputFps: undefined })).toBe('hwdownload,format=nv12');
   });
 });
@@ -213,5 +214,30 @@ describe('getSourceFormatKey', () => {
   it('tells a failing source format from other formats', () => {
     expect(getSourceFormatKey({ codec_name: 'hevc', pix_fmt: 'yuv420p10le' })).toBe('hevc/yuv420p10le');
     expect(getSourceFormatKey({ codec_name: 'hevc', pix_fmt: 'yuv420p' })).not.toBe(getSourceFormatKey({ codec_name: 'hevc', pix_fmt: 'yuv420p10le' }));
+  });
+});
+
+describe('isPictureShownAsStored', () => {
+  // As ffprobe writes it.
+  const matrix = (a: number, d: number) => [{ side_data_type: 'Display Matrix', rotation: 0, displaymatrix: `\n00000000: ${a} 0 0\n00000001: 0 ${d} 0\n00000002: 0 0 1073741824\n` }];
+
+  it('is true for a recording that says nothing about it, or has the plain matrix', () => {
+    expect(isPictureShownAsStored({})).toBe(true);
+    expect(isPictureShownAsStored({ side_data_list: [{ side_data_type: 'Content light level metadata' }] })).toBe(true);
+    expect(isPictureShownAsStored({ side_data_list: matrix(65536, 65536) })).toBe(true);
+  });
+
+  it('is false for a flip (its rotation says 0), a crop, and a matrix that is not known', () => {
+    expect(isPictureShownAsStored({ side_data_list: matrix(65536, -65536) })).toBe(false);
+    expect(isPictureShownAsStored({ side_data_list: matrix(-65536, 65536) })).toBe(false);
+    expect(isPictureShownAsStored({ side_data_list: [{ side_data_type: 'Frame Cropping' }] })).toBe(false);
+    expect(isPictureShownAsStored({ side_data_list: [{ side_data_type: 'Display Matrix', rotation: 0 }] })).toBe(false);
+  });
+
+  it('keeps such a recording out of the way that leaves frames on the GPU', () => {
+    for (const sideData of [matrix(65536, -65536), [{ side_data_type: 'Frame Cropping' }]]) {
+      expect(shouldKeepFramesOnGpu({ videoStream: { side_data_list: sideData }, clips: [{ rate: 4, duration: 5 }], rotation: 0, lowestFps: 30 })).toBe(false);
+      expect(shouldKeepFramesOnGpu({ videoStream: { side_data_list: sideData }, clips: [{ rate: 1, duration: 5 }], rotation: 0, lowestFps: 30, mayLowerFps: true })).toBe(false);
+    }
   });
 });

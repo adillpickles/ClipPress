@@ -1,4 +1,5 @@
 import type { SizeLimitAdvancedNvencPreset } from '../../common/types.js';
+import type { FFprobeStream } from '../../common/ffprobe';
 import type { EncoderSizeRules } from './sizeLimitedResolution';
 import type { SizeLimitedCodec, SizeLimitedEncoderCapabilities, SizeLimitedEncoderName, SizeLimitedGpuCapability, SizeLimitedHardwareTarget } from './sizeLimitedTypes';
 
@@ -199,13 +200,29 @@ export const maxGpuFramesClips = 3;
  */
 export const canDropFramesEarly = ({ duration, fps }: { duration: number, fps: number | undefined }) => fps != null && fps > 0 && duration * fps >= 2;
 
+const plainDisplayMatrix = [65536, 0, 0, 0, 65536, 0, 0, 0, 1_073_741_824];
+
+/**
+ * Whether the recording's picture is shown just as its frames are stored: not turned, flipped or cropped by what the
+ * file says about them. FFmpeg does those with CPU filters of its own, and leaves them out without a word for frames that
+ * stay on the GPU. The matrix itself, as a picture that is only flipped has a rotation of 0.
+ */
+export const isPictureShownAsStored = ({ side_data_list: sideData = [] }: Pick<FFprobeStream, 'side_data_list'>) => sideData.every(({ side_data_type: type, displaymatrix }) => {
+  if (type === 'Frame Cropping') return false;
+  if (type !== 'Display Matrix') return true;
+  // Three lines of three, each after its number: "00000000:        65536           0           0".
+  const values = (displaymatrix ?? '').split('\n').flatMap((line) => line.replace(/^\s*\d+:/u, '').trim().split(/\s+/u).filter((value) => value !== '').map(Number));
+  return values.length === plainDisplayMatrix.length && values.every((value, index) => value === plainDisplayMatrix[index]);
+});
+
 /**
  * Whether an export's frames can stay on the GPU until `fps` has dropped the ones it doesn't keep (given a source
  * format it can copy off): sped-up clips, and a single clip whose export may lower its frame rate (60 → 30 drops half:
  * 2-min 1080p60 to 720p30 measured 15.1 → 10.0 s in Quality, 14.5 → 9.0 s in Fast, the same frames). Kept there with
  * nothing to drop, a clip exports about as fast as with its frames copied as they're decoded (measured).
  */
-export function shouldKeepFramesOnGpu({ clips, rotation, lowestFps, mayLowerFps = false }: {
+export function shouldKeepFramesOnGpu({ videoStream, clips, rotation, lowestFps, mayLowerFps = false }: {
+  videoStream: Pick<FFprobeStream, 'side_data_list'>,
   /** Each clip's playback rate and length in the export, in the order they're joined. */
   clips: { rate: number, duration: number }[],
   rotation: number | undefined,
@@ -216,7 +233,7 @@ export function shouldKeepFramesOnGpu({ clips, rotation, lowestFps, mayLowerFps 
 }) {
   const spedUp = clips.some(({ rate }) => rate > 1);
   // A turned video isn't kept there: FFmpeg turns it with a CPU filter before ours.
-  if (clips.length > maxGpuFramesClips || ((rotation ?? 0) % 360) !== 0) return false;
+  if (clips.length > maxGpuFramesClips || ((rotation ?? 0) % 360) !== 0 || !isPictureShownAsStored(videoStream)) return false;
   if (clips.length === 1) return (spedUp || mayLowerFps) && canDropFramesEarly({ duration: clips[0]!.duration, fps: lowestFps });
   if (!spedUp) return false;
   // concat needs two frames to know a clip's length (one counts as no time), so a sped-up clip shorter than that

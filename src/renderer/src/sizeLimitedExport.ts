@@ -378,16 +378,16 @@ const gpuFramesFailed = new Set<string>();
  * unkept ones (`getGpuFramesFilter`); undefined when they're copied off as they're decoded.
  */
 export function getKeptGpuFramesFormat({ videoStream, ...keep }: Parameters<typeof shouldKeepFramesOnGpu>[0] & {
-  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt'>,
+  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'side_data_list'>,
 }) {
-  if (!shouldKeepFramesOnGpu(keep)) return undefined;
+  if (!shouldKeepFramesOnGpu({ videoStream, ...keep })) return undefined;
   if (gpuFramesFailed.has(getSourceFormatKey(videoStream))) return undefined;
   return getGpuFramesDownloadFormat(videoStream.pix_fmt);
 }
 
 /** {@link getKeptGpuFramesFormat} for a Fit a file size export. */
 function getGpuFramesFormat({ videoStream, clips, rotation, sourceFps }: {
-  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt'>,
+  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'side_data_list'>,
   clips: { rate: number, duration: number }[],
   rotation: number | undefined,
   sourceFps: number | undefined,
@@ -1199,7 +1199,7 @@ export async function exportSizeLimitedSegment({
   advancedH264NvencPreset: SizeLimitAdvancedNvencPreset,
   advancedHevcCpuPreset: SizeLimitAdvancedH264CpuPreset,
   advancedHevcNvencPreset: SizeLimitAdvancedNvencPreset,
-  videoStream: Pick<FFprobeStream, 'index' | 'width' | 'height' | 'codec_name' | 'pix_fmt'> & Partial<Pick<FFprobeStream, 'r_frame_rate'>>,
+  videoStream: Pick<FFprobeStream, 'index' | 'width' | 'height' | 'codec_name' | 'pix_fmt' | 'side_data_list'> & Partial<Pick<FFprobeStream, 'r_frame_rate'>>,
   audioStream: Pick<FFprobeStream, 'index' | 'codec_name'> | undefined,
   enableOverwriteOutput: boolean,
   ffmpegExperimental: boolean,
@@ -1578,7 +1578,7 @@ export async function exportSizeLimitedMerge({
   advancedH264NvencPreset: SizeLimitAdvancedNvencPreset,
   advancedHevcCpuPreset: SizeLimitAdvancedH264CpuPreset,
   advancedHevcNvencPreset: SizeLimitAdvancedNvencPreset,
-  videoStream: Pick<FFprobeStream, 'index' | 'width' | 'height' | 'codec_name' | 'pix_fmt'> & Partial<Pick<FFprobeStream, 'r_frame_rate'>>,
+  videoStream: Pick<FFprobeStream, 'index' | 'width' | 'height' | 'codec_name' | 'pix_fmt' | 'side_data_list'> & Partial<Pick<FFprobeStream, 'r_frame_rate'>>,
   audioStream: Pick<FFprobeStream, 'index'> | undefined,
   enableOverwriteOutput: boolean,
   ffmpegExperimental: boolean,

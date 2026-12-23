@@ -5073,7 +5073,7 @@ function App() {
         setExportWorking({ text: getCuttingText(segmentsToExport.length), detailText: withQuickExportLabel(undefined), phase: 'cutting' });
         // Read here, where they're known to be set: the closure below can't see that.
         const { index: videoStreamIndex, width: videoWidth, height: videoHeight } = textPicture;
-        const videoFormat: Pick<FFprobeStream, 'codec_name' | 'pix_fmt'> = textPicture;
+        const videoFormat: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'side_data_list'> = textPicture;
         const cutWithTexts = (segments: typeof segmentsToExport, names: string[], onClipWritten: ((path: string, index: number) => void) | undefined) => cutMultipleWithTextOverlays({
           outputDir,
           segments,
