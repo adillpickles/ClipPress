@@ -259,8 +259,8 @@ function ConcatDialog({ isShown, onHide, paths, mergedFileTemplate, generateMerg
   }, []);
 
   if (!simpleMode) {
-    const renderSwitch = (id: string, label: string, isOn: boolean, onChange: (turnOn: boolean) => void, description?: string) => (
-      <SettingRow label={label} description={description} controlId={`${checkId}-${id}`}>
+    const renderSwitch = (id: string, label: string, isOn: boolean, onChange: (turnOn: boolean) => void, description?: string, note?: string) => (
+      <SettingRow label={label} description={description} value={note} controlId={`${checkId}-${id}`}>
         <Switch id={`${checkId}-${id}`} checked={isOn} onCheckedChange={onChange} />
       </SettingRow>
     );
@@ -302,7 +302,7 @@ function ConcatDialog({ isShown, onHide, paths, mergedFileTemplate, generateMerg
                   ))}
                 </ol>
 
-                <div>{renderSwitch('check', t('Check that the files match'), enableReadFileMeta, handleReadFileMetaCheckedChange, t('Compares every file with the first one. Files that differ can make a video that doesn\'t play properly.'))}</div>
+                <div>{renderSwitch('check', t('Check that the files match'), enableReadFileMeta, handleReadFileMetaCheckedChange, t('Compares every file with the first one. Files that differ can make a video that doesn\'t play properly.'), enableReadFileMeta ? undefined : t('Not checked: files that differ might not play properly.'))}</div>
 
                 <AnimatedHeight>
                   {enableReadFileMeta && (checkFailed || Object.keys(problemsByFile).length > 0) && (
