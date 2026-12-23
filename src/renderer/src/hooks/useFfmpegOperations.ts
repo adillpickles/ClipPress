@@ -19,7 +19,7 @@ import { getOverlayFontSize, getRotatedVideoDimensions, renderTextOverlayPng } f
 import { buildAddedAudioInputArgs, buildAudioMixFilter, buildMagnifySteps, buildOverlayImageInputArgs, chainSteps, getMagnifyAssets, getRelativeSegmentOverlapWindow, getSegmentMagnifyWindows, planOneRunJoin, streamReachesTime } from '../exportSegmentMath';
 import type { MagnifyAsset, MixedAudioTrack } from '../exportSegmentMath';
 import { getFrameDropFilter, getGpuFramesFilter, getHardwareDecodeArgs, getRegularExportVideoArgs, maxGpuH264Side, pickGpuEncoder } from '../gpuEncoders';
-import { canUseHardwareDecode, getConcatFilter, getKeptGpuFramesFormat, getMergeInputArgs, getSizeLimitedEncoderCapabilities, markGpuEncoderBasicOnly, markGpuEncoderFailed, runKeepingFramesOnGpu, runOnceSideBySide, runWithGpuFallbacks } from '../sizeLimitedExport';
+import { canUseHardwareDecode, getConcatFilter, getKeptGpuFramesFormat, getMergeInputArgs, getSideBySideProofKey, getSizeLimitedEncoderCapabilities, markGpuEncoderBasicOnly, markGpuEncoderFailed, runKeepingFramesOnGpu, runOnceSideBySide, runWithGpuFallbacks } from '../sizeLimitedExport';
 import { getCropOutputSize, getSegmentCropFilter, getSegmentsCropRatio } from '../segmentCrop';
 import { getSizeLimitedRotationArgs } from '../sizeLimitedFfmpegArgs';
 import { getAudioTempoFilter, getSegmentOutputDuration, getSegmentPlaybackRate, getVideoTimingFilter } from '../segmentSpeed';
@@ -971,7 +971,15 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
         // One clip, then the rest a few at a time once the GPU is seen to make them, as Fit a file size does.
         const made: (Awaited<ReturnType<typeof makeClip>> | undefined)[] = [];
-        await makeClipsAFewAtATime({ count: segments.length, atOnce: gpuClipsAtOnce, signal, makeClip, isProof: ({ onGpu }) => onGpu, results: made });
+        await makeClipsAFewAtATime({
+          count: segments.length,
+          atOnce: gpuClipsAtOnce,
+          signal,
+          makeClip,
+          isProof: ({ onGpu }) => onGpu,
+          getProofKey: async () => getSideBySideProofKey({ gpuAcceleration: exportGpuAcceleration, videoStream: { ...videoFormat, width: videoWidth, height: videoHeight }, settings: 'drawn', signal }),
+          results: made,
+        });
         return made.map((clip) => ({ path: clip!.path, created: clip!.created }));
       } finally {
         await tryDeleteFiles(preparedOverlayAssets.map((overlayAsset) => overlayAsset.imagePath));
