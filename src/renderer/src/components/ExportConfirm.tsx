@@ -414,7 +414,7 @@ function ExportConfirm({
   toggleSettings: () => void;
   outputPlaybackRate: number;
   lossyMode: LossyMode | undefined;
-  neighbouringKeyFrames: Frame[];
+  neighbouringKeyFrames: readonly Pick<Frame, 'time'>[];
   findNearestKeyFrameTime: FindNearestKeyframeTime;
   sizeLimitedSourceVideoStream:
     | Pick<FFprobeStream, 'width' | 'height'>

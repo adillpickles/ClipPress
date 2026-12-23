@@ -17,7 +17,7 @@ import { getStdioString, isAbortedError, isExecaError, readFileSize } from './ut
 import { isDurationValid } from './segments';
 import type { FFprobeChapter, FFprobeFormat, FFprobeProbeResult, FFprobeStream } from '../../common/ffprobe';
 import { parseSrt, parseSrtToSegments } from './edlFormats';
-import { getIntervalsBefore, parsePacketLines } from './util/ffprobePackets';
+import { findKeyframesBefore, formatStretch, getStretchesBefore, parsePacketLines } from './util/ffprobePackets';
 import { classifyFfprobeFailure, getFfprobeFailureDetail } from './util/ffprobeFailure';
 import { UnsupportedFileError, UserFacingError } from '../errors';
 import mainApi from './mainApi';
@@ -146,11 +146,12 @@ export async function readFrames({ filePath, from, to, streamIndex }: {
   return readFramesInIntervals({ filePath, intervals: from != null && to != null ? `${from}%${to}` : undefined, streamIndex });
 }
 
-/** Keyframes up to each of these times, at least the last one before each. */
-export async function readKeyframesBefore({ filePath, streamIndex, times }: { filePath: string, streamIndex: number, times: readonly number[] }) {
+/** The last keyframe before each of these times, by time; without the ones it can't tell. */
+export async function readKeyframesBefore({ filePath, formatName, streamIndex, times }: { filePath: string, formatName: string | undefined, streamIndex: number, times: readonly number[] }) {
   // One run for all of them, unless there are so many that the command would get too long.
-  const frames = await pMap(chunk(getIntervalsBefore(times), 200), async (part) => readFramesInIntervals({ filePath, intervals: part.join(','), streamIndex }), { concurrency: 2 });
-  return frames.flat().filter((frame) => frame.keyframe);
+  const intervals = getStretchesBefore(times, formatName).map((stretch) => formatStretch(stretch));
+  const frames = await pMap(chunk(intervals, 200), async (part) => readFramesInIntervals({ filePath, intervals: part.join(','), streamIndex }), { concurrency: 2 });
+  return findKeyframesBefore({ packets: frames.flat(), times, formatName });
 }
 
 export interface Packet {

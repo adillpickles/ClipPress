@@ -2600,6 +2600,7 @@ function App() {
   const { clipStartKeyframes, findClipStartKeyframe } = useClipStartKeyframes({
     enabled: simpleMode && keyframesEnabled && exportConfirmOpen,
     filePath,
+    formatName: mainFileFormat?.format_name,
     videoStream: activeVideoStream,
     clips: segmentsToExport,
   });
