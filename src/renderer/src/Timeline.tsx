@@ -119,6 +119,9 @@ function Playhead({ playing, timeStore, getCurrentTime, calculateTimelinePos, la
   const ref = useRef<HTMLDivElement>(null);
   const calculateTimelinePosRef = useRef(calculateTimelinePos);
   const lanePxRef = useRef(lanePx);
+  // Where it was last put, in pixels. While playing, it's only written again once it has moved a quarter of a screen
+  // pixel: zoomed out it moves a few pixels a second, and each write costs the browser a style and compositing pass.
+  const writtenXRef = useRef<number>();
 
   useLayoutEffect(() => {
     calculateTimelinePosRef.current = calculateTimelinePos;
@@ -126,7 +129,9 @@ function Playhead({ playing, timeStore, getCurrentTime, calculateTimelinePos, la
     const el = ref.current;
     if (el == null) return;
     const pos = calculateTimelinePos(playing ? getCurrentTime() : commandedTime);
-    el.style.transform = `translateX(${(pos ?? 0) * lanePx}px)`;
+    const x = (pos ?? 0) * lanePx;
+    writtenXRef.current = x;
+    el.style.transform = `translateX(${x}px)`;
   }, [calculateTimelinePos, commandedTime, getCurrentTime, lanePx, playing]);
 
   useEffect(() => {
@@ -135,7 +140,11 @@ function Playhead({ playing, timeStore, getCurrentTime, calculateTimelinePos, la
       const el = ref.current;
       if (el != null) {
         const pos = calculateTimelinePosRef.current(getCurrentTime());
-        if (pos != null) el.style.transform = `translateX(${pos * lanePxRef.current}px)`;
+        const x = pos != null ? pos * lanePxRef.current : undefined;
+        if (x != null && (writtenXRef.current == null || Math.abs(x - writtenXRef.current) * window.devicePixelRatio >= 0.25)) {
+          writtenXRef.current = x;
+          el.style.transform = `translateX(${x}px)`;
+        }
       }
       frame = requestAnimationFrame(follow);
     });
