@@ -1,0 +1,143 @@
+/* Two sides on one line, or on two when the row is narrow. Everything folds by the row's own width (the `controls`
+   container, BottomBar.module.css), never by what's in it: a value that shows up while you work can't add a line and
+   resize the preview. Wrapping is only for languages with much longer words. */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .75rem;
+}
+
+.side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .75rem;
+}
+
+.sideWide {
+  flex: 1 0 auto;
+}
+
+.group {
+  display: inline-flex;
+  align-items: center;
+  gap: .125rem;
+}
+
+/* As the zoom beside it (TimelineZoom). */
+.pill {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  height: 1.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .125rem;
+  padding: 0 .1875rem;
+  border-radius: 999px;
+  border: 1px solid var(--cp-line);
+  background: var(--cp-raised);
+}
+
+.pillButton {
+  all: unset;
+  box-sizing: border-box;
+  min-width: 1.625rem;
+  height: 1.375rem;
+  padding: 0 .3rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  border-radius: 999px;
+  color: var(--cp-text-muted);
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease, box-shadow .14s ease;
+}
+
+.pillButton svg {
+  flex-shrink: 0;
+  font-size: .9375rem;
+}
+
+.pillButton:hover {
+  background: var(--cp-hover);
+  color: var(--cp-text);
+}
+
+.pillButton:active {
+  background: var(--cp-active);
+}
+
+.pillButton:focus-visible {
+  box-shadow: var(--cp-focus-ring);
+}
+
+.pillButtonOn {
+  color: var(--cp-accent-text);
+  background: var(--cp-accent-soft);
+}
+
+.pillButtonOn:hover {
+  color: var(--cp-accent-text);
+  background: color-mix(in srgb, var(--accent-9) 26%, transparent);
+}
+
+.divider {
+  width: 1px;
+  height: .9rem;
+  background: var(--cp-line-strong);
+}
+
+/* As wide as the longest of the three (JPEG, PNG, WEBP). */
+.format {
+  width: 2.7rem;
+}
+
+.speed {
+  flex: 1 0 2.75rem;
+  text-align: right;
+  color: var(--cp-text-muted);
+  font-size: .8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.speed span {
+  display: inline-block;
+}
+
+.label {
+  display: none;
+}
+
+@container controls (width >= 1040px) {
+  .label {
+    display: inline;
+  }
+
+  .pillButton:has(.label) {
+    padding: 0 .6rem 0 .5rem;
+  }
+}
+
+/* One line without the values: a changed frame rate or rotation still shows in the accent colour, and in its hint. */
+@container controls (640px <= width < 800px) {
+  .value {
+    display: none;
+  }
+
+  .row,
+  .side {
+    column-gap: .5rem;
+  }
+}
+
+@container controls (width < 640px) {
+  .side {
+    flex: 1 0 100%;
+  }
+}

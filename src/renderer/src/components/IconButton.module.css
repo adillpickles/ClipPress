@@ -1,0 +1,75 @@
+.button {
+  all: unset;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  min-width: 1.75rem;
+  height: 1.75rem;
+  padding: 0 .3rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  border-radius: var(--cp-radius-sm);
+  color: var(--cp-text-muted);
+  font-size: .8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease, box-shadow .14s ease;
+}
+
+.button svg {
+  flex-shrink: 0;
+  font-size: 1rem;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--cp-hover);
+  color: var(--cp-text);
+}
+
+.button:active:not(:disabled) {
+  background: var(--cp-active);
+}
+
+.button:focus-visible {
+  box-shadow: var(--cp-focus-ring);
+}
+
+.button:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+.small {
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding: 0 .2rem;
+  border-radius: 6px;
+}
+
+.small svg {
+  font-size: .875rem;
+}
+
+.on,
+.on:hover:not(:disabled) {
+  color: var(--cp-accent-text);
+  background: var(--cp-accent-soft);
+}
+
+.on:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-9) 26%, transparent);
+}
+
+.lit,
+.lit:hover:not(:disabled) {
+  color: var(--cp-accent-text);
+}
+
+/* Red only once the pointer is on it. */
+.danger:hover:not(:disabled) {
+  color: var(--cp-danger);
+  background: var(--cp-danger-soft);
+}

@@ -771,7 +771,6 @@ function App() {
     remove: keyBindingByAction['removeSelectedClips']?.keys,
     add: keyBindingByAction['addSegment']?.keys,
     removeCutpoint: keyBindingByAction['removeCurrentCutpoint']?.keys,
-    split: keyBindingByAction['splitCurrentSegment']?.keys,
     invertSelection: keyBindingByAction['invertSelectedSegments']?.keys,
   }), [keyBindingByAction]);
   const batchTipKeys = useMemo(() => ({
@@ -870,6 +869,7 @@ function App() {
   const {
     timecodePlaceholder,
     formatTimecode,
+    formatTime,
     formatTimeAndFrames,
     parseTimecode,
     getFrameCount,
@@ -2132,13 +2132,12 @@ function App() {
     segmentAtCursorRef.current = firstSegmentAtCursor;
   }, [firstSegmentAtCursor]);
 
-  // Simple mode's Split button: the playhead has to be inside a clip, not on its edge, where splitting does nothing.
-  // Uses the same time and clip as splitCurrentSegment.
-  const canSplitAtPlayhead = useTimeSelector(timeStore, ({ relevantTime }) => {
-    if (!simpleMode) return false;
-    const segment = cutSegments[findSegmentsAtCursor(relevantTime)[0] ?? -1];
-    return segment?.end != null && relevantTime > segment.start && relevantTime < segment.end;
-  });
+  // The Split button: the playhead has to be inside a clip, not on its edge, where splitting does nothing.
+  // Asked with the same time and clip as splitCurrentSegment.
+  const canSplitAt = useCallback((time: number) => {
+    const segment = cutSegments[findSegmentsAtCursor(time)[0] ?? -1];
+    return segment?.end != null && time > segment.start && time < segment.end;
+  }, [cutSegments, findSegmentsAtCursor]);
 
   // Simple mode renames a clip in place in the Clips panel, as its pencil does, opening the panel if it's hidden.
   const labelCurrentSegment = useCallback(() => {
@@ -8775,19 +8774,9 @@ function App() {
                         </div>
                         )}
 
-                        <div
-                          className="no-user-select"
-                          style={{
-                            position: 'absolute',
-                            right: 0,
-                            bottom: 0,
-                            marginBottom: 10,
-                            display: 'flex',
-                            alignItems: 'flex-end',
-                          }}
-                        >
-                          {/* The simple editor's sound controls are on its audio track; a recording without one has none. */}
-                          {!simpleMode && (
+                        {/* The simple editor's sound controls are on its audio track; a recording without one has none. */}
+                        {!simpleMode && (
+                        <div className={`no-user-select ${styles['previewButtons']}`}>
                           <VolumeControl
                             playbackVolume={playbackVolume}
                             setPlaybackVolume={setPlaybackVolume}
@@ -8795,9 +8784,8 @@ function App() {
                             audioGainControls={previewAudioGainControls}
                             onAudioGainChange={updateAudioGainForStream}
                           />
-                          )}
 
-                          {!simpleMode && shouldShowPlaybackStreamSelector && (
+                          {shouldShowPlaybackStreamSelector && (
                           <PlaybackStreamSelector
                             subtitleStreams={subtitleStreams}
                             videoStreams={videoStreams}
@@ -8817,6 +8805,7 @@ function App() {
                           />
                           )}
                         </div>
+                        )}
                       </div>
 
                       <div
@@ -8837,7 +8826,6 @@ function App() {
                           currentSegIndexSafe={currentSegIndexSafe}
                           cutSegments={cutSegments}
                           currentCutSeg={currentCutSeg}
-                          selectedSegments={selectedSegments}
                           setCutStart={setCutStart}
                           setCutEnd={setCutEnd}
                           setCurrentSegIndex={setCurrentSegIndex}
@@ -8861,24 +8849,24 @@ function App() {
                           detectedFps={detectedFps}
                           toggleLoopSelectedSegments={toggleLoopSelectedSegments}
                           isFileOpened={isFileOpened}
-                          darkMode={darkMode}
                           outputPlaybackRate={outputPlaybackRate}
                           setOutputPlaybackRate={setOutputPlaybackRate}
                           formatTimecode={formatTimecode}
                           parseTimecode={parseTimecode}
                           playbackRate={playbackRate}
-                          currentFrame={currentFrame}
+                          onKeyframe={currentFrame?.keyframe === true}
                           playbackMode={playbackMode}
                           onAddTextOverlay={addTextOverlayNow}
                           onEditSegmentCrop={editCurrentSegmentCrop}
                           cropEditing={editingCropSegmentId != null}
                           canEditSegmentCrop={!invertCutSegments && currentCutSeg?.end != null}
                           onSplitClip={splitCurrentSegment}
-                          canSplitClip={canSplitAtPlayhead}
+                          canSplitAt={canSplitAt}
                           timeStore={timeStore}
                           fileDuration={fileDuration}
                           goToTimecode={goToTimecode}
-                          formatTimeAndFrames={formatTimeAndFrames}
+                          formatTime={formatTime}
+                          getFrameCount={getFrameCount}
                           keyBindingByAction={keyBindingByAction}
                         />
 
@@ -8976,8 +8964,6 @@ function App() {
                       updateSegOrder={updateSegOrder}
                       updateSegOrders={updateSegOrders}
                       onLabelSegment={labelSegment}
-                      currentCutSeg={currentCutSeg}
-                      firstSegmentAtCursor={firstSegmentAtCursor}
                       addSegment={addSegment}
                       onDuplicateSegmentClick={duplicateSegment}
                       removeSegment={removeSegment}
@@ -8986,7 +8972,6 @@ function App() {
                       togglePanelKeys={keyBindingByAction['toggleSegmentsList']?.keys}
                       onRemovePicked={removeSelectedClips}
                       menuKeys={clipMenuKeys}
-                      splitCurrentSegment={splitCurrentSegment}
                       selectedSegments={segmentsOrInverse.selected}
                       fileDuration={fileDuration}
                       onSelectSingleSegment={selectOnlySegment}

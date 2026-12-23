@@ -273,6 +273,17 @@
     linear-gradient(180deg, rgb(17 17 17 / 15%), rgb(17 17 17 / 35%));
 }
 
+/* A keyframe: in the room under the clip blocks, so it's over no picture. */
+.keyframeTick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 5px;
+  margin-left: -.5px;
+  background: var(--gray-11);
+  pointer-events: none;
+}
+
 /* I or O locked onto a clip edge: a soft ClipPress-blue line there, fading out. */
 .edgeSnapCue {
   position: absolute;

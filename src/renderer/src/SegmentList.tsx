@@ -1,11 +1,9 @@
-import type { SetStateAction, Dispatch, MouseEventHandler, CSSProperties, KeyboardEventHandler, SyntheticEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { SetStateAction, Dispatch, MouseEventHandler, KeyboardEventHandler, SyntheticEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { memo, useMemo, useRef, useCallback, useState, useEffect } from 'react';
-import { FaYinYang, FaSave, FaPlus, FaMinus, FaTag, FaSortNumericDown, FaRegCheckCircle, FaRegCircle } from 'react-icons/fa';
-import { FiCheck, FiEdit2, FiMoreHorizontal } from 'react-icons/fi';
-import { LuPanelRightClose } from 'react-icons/lu';
-import { AiOutlineSplitCells } from 'react-icons/ai';
+import { FiCheck, FiEdit2, FiMinus, FiMoreHorizontal, FiPlus, FiTag } from 'react-icons/fi';
+import { LuListChecks, LuListOrdered, LuPanelRightClose } from 'react-icons/lu';
 import { motion, useReducedMotionConfig } from 'motion/react';
-import { useTranslation, Trans } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
 import type { DragEndEvent, DragStartEvent, UniqueIdentifier } from '@dnd-kit/core';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable';
@@ -19,13 +17,14 @@ import prettyBytes from 'pretty-bytes';
 import useContextMenu from './hooks/useContextMenu';
 import useUserSettings from './hooks/useUserSettings';
 import useStableHandlers from './hooks/useStableHandlers';
-import { saveColor, primaryTextColor, darkModeTransition, getSegBadgeStyle, getSegColorVars } from './colors';
+import { darkModeTransition, getSegBadgeStyle, getSegColorVars } from './colors';
 import { useSegColors } from './contexts';
 import { getSegmentsTotalDuration, getSegmentTags } from './segments';
 import formatClockTime, { formatClipLength } from './util/clockTime';
-import { getClipVolumeMenuLabel } from './util/audioGain';
+import { dbToPercent, getClipVolumeMenuLabel, isClipVolumeChanged } from './util/audioGain';
+import IconButton from './components/IconButton';
 import TagEditor from './components/TagEditor';
-import type { ContextMenuTemplate, DefiniteSegmentBase, FormatTimecode, GetFrameCount, InverseCutSegment, SegmentBase, SegmentColorIndex, SegmentTags, StateSegment } from './types';
+import type { ContextMenuTemplate, DefiniteSegmentBase, FormatTimecode, GetFrameCount, InverseCutSegment, SegmentBase, SegmentTags, StateSegment } from './types';
 import type { UseSegments } from './hooks/useSegments';
 import * as Dialog from './components/Dialog';
 import { DialogButton } from './components/Button';
@@ -37,17 +36,9 @@ import type { PickHow } from './clipPicking';
 import styles from './SegmentList.module.css';
 
 
-const buttonBaseStyle: CSSProperties = {
-  margin: '0 3px', borderRadius: 3, color: 'white', cursor: 'pointer', userSelect: 'none',
-};
-
 /** Room (px) kept around the rows for the selected card's glow and the focus rings; see also .rows. */
 const listEdgeRoom = 6;
 
-const disabledButtonStyle = { color: 'var(--gray-10)', backgroundColor: 'var(--gray-6)' };
-const neutralButtonColor = 'var(--gray-9)';
-
-/** Edits a clip's name in place: Enter or leaving the field saves, Escape cancels. */
 /** The shortcuts of the card menu's items (key strings, as in the key bindings). */
 export interface ClipMenuKeys {
   rename?: string | undefined,
@@ -56,13 +47,14 @@ export interface ClipMenuKeys {
   /** Advanced mode's footer buttons. */
   add?: string | undefined,
   removeCutpoint?: string | undefined,
-  split?: string | undefined,
   invertSelection?: string | undefined,
 }
 
-function ClipNameInput({ name, placeholder, maxLength, onDone }: {
+/** Edits a clip's name in place: Enter or leaving the field saves, Escape cancels. */
+function ClipNameInput({ name, placeholder, label, maxLength, onDone }: {
   name: string,
   placeholder: string,
+  label: string,
   maxLength: number,
   onDone: (newName: string | undefined) => void,
 }) {
@@ -98,7 +90,7 @@ function ClipNameInput({ name, placeholder, maxLength, onDone }: {
       value={value}
       placeholder={placeholder}
       maxLength={maxLength}
-      aria-label={t('Clip name')}
+      aria-label={label}
       title={t('Used in the file name when clips are exported as separate files')}
       onChange={(e) => setValue(e.target.value)}
       onKeyDown={handleKeyDown}
@@ -206,13 +198,13 @@ const Segment = memo(({
   onFinishRename: (segId: string, newName: string | undefined) => void,
   maxLabelLength: number,
 }) => {
-  const { invertCutSegments, darkMode, simpleMode } = useUserSettings();
+  const { invertCutSegments, simpleMode } = useUserSettings();
   const { t } = useTranslation();
   const { getSegColor } = useSegColors();
 
   const ref = useRef<HTMLDivElement | null>(null);
 
-  // Simple mode renames clips in place (#23).
+  // The pencil renames a clip in place (#23).
   const startRenaming = useCallback(() => onStartRename(seg.segId), [onStartRename, seg.segId]);
 
   const contextMenuTemplate = useMemo<ContextMenuTemplate>(() => {
@@ -300,49 +292,23 @@ const Segment = memo(({
         : `${formatClockTime(seg.start)}–${formatClockTime(seg.end)}`)
       : (seg.end == null
         ? formatTimecode({ seconds: seg.start })
-        : `${formatTimecode({ seconds: seg.start })} - ${formatTimecode({ seconds: seg.end })}`)
+        : `${formatTimecode({ seconds: seg.start })} – ${formatTimecode({ seconds: seg.end })}`)
   ), [formatTimecode, seg, simpleMode]);
 
-  const simpleSegColor = useMemo(() => {
-    if (!simpleMode || invertCutSegments || !('segColorIndex' in seg)) return undefined;
+  // Undefined for a part that's kept between the segments cut away: it has no colour of its own.
+  const segColor = useMemo(() => {
+    if (invertCutSegments || !('segColorIndex' in seg)) return undefined;
     return getSegColor(seg);
-  }, [getSegColor, invertCutSegments, seg, simpleMode]);
+  }, [getSegColor, invertCutSegments, seg]);
   // Same tone and readable digits as the clip's number on the timeline (getSegBadgeStyle).
-  const badgeStyle = useMemo(() => (simpleSegColor != null ? getSegBadgeStyle(simpleSegColor) : undefined), [simpleSegColor]);
+  const badgeStyle = useMemo(() => (segColor != null ? getSegBadgeStyle(segColor) : undefined), [segColor]);
   // The selected card is outlined and tinted in the clip's own colour (SegmentList.module.css).
-  const colorVars = useMemo(() => (simpleSegColor != null ? getSegColorVars(simpleSegColor) : undefined), [simpleSegColor]);
-
-  function renderNumber() {
-    if (simpleMode) {
-      return (
-        <b style={{ color: simpleSegColor?.lightness(78).string() ?? 'var(--gray-12)', padding: '0 .42em', minWidth: '1.55rem', height: '1.55rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: '.5em', background: simpleSegColor?.alpha(0.2).string() ?? 'color-mix(in srgb, var(--gray-5) 82%, transparent)', border: `1px solid ${simpleSegColor?.alpha(0.45).string() ?? 'color-mix(in srgb, var(--gray-8) 26%, transparent)'}`, borderRadius: '999px', fontSize: '.72rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
-          {index + 1}
-        </b>
-      );
-    }
-
-    if (invertCutSegments || !('segColorIndex' in seg)) {
-      return <FaSave style={{ color: saveColor, marginRight: '.2em', verticalAlign: 'middle' }} size={14} />;
-    }
-
-    const segColor = getSegColor(seg);
-
-    const color = segColor.desaturate(0.25).lightness(darkMode ? 35 : 55);
-    const borderColor = darkMode ? color.lighten(0.5) : color.darken(0.3);
-
-    return (
-      <b style={{ color: 'white', padding: '0 .3em', marginRight: '.3em', marginLeft: '-.23em', background: color.string(), border: `.05em solid ${isActive ? borderColor.string() : 'transparent'}`, borderRadius: '.35em', fontSize: '.7em' }}>
-        {index + 1}
-      </b>
-    );
-  }
+  const colorVars = useMemo(() => (segColor != null ? getSegColorVars(segColor) : undefined), [segColor]);
 
   const onDoubleClick = useCallback(() => {
     if (invertCutSegments) return;
     jumpSegStart(index);
   }, [index, invertCutSegments, jumpSegStart]);
-
-  const CheckIcon = selected ? FaRegCheckCircle : FaRegCircle;
 
   const onToggleSegmentSelectedClick = useCallback<MouseEventHandler>((e) => {
     e.stopPropagation();
@@ -351,7 +317,8 @@ const Segment = memo(({
 
   const cursor = invertCutSegments ? undefined : (dragging ? 'grabbing' : 'grab');
 
-  const tags = useMemo(() => getSegmentTags('tags' in seg ? seg : {}), [seg]);
+  // The simple editor has no tags.
+  const tags = useMemo(() => (simpleMode ? [] : Object.entries(getSegmentTags('tags' in seg ? seg : {}))), [seg, simpleMode]);
 
   const handleSegmentClick = useCallback<MouseEventHandler<HTMLDivElement>>((e) => {
     e.currentTarget.blur();
@@ -374,76 +341,15 @@ const Segment = memo(({
     disabled: invertCutSegments,
   });
 
-  const style = useMemo<CSSProperties>(() => {
-    const transitions = [
-      ...(sortable.transition ? [sortable.transition] : []),
-      'opacity 100ms ease-out',
-    ];
-    return {
-      visibility: sortable.isDragging ? 'hidden' : undefined,
-      padding: simpleMode ? '.74rem .8rem' : '3px 5px',
-      margin: simpleMode ? '4px 0' : '1px 0',
-      boxSizing: 'border-box',
-      originY: 0,
-      position: 'relative',
-      transform: CSS.Transform.toString(sortable.transform),
-      transition: transitions.length > 0 ? transitions.join(', ') : undefined,
-      background: simpleMode
-        ? (simpleSegColor != null
-          ? `linear-gradient(90deg, ${simpleSegColor.alpha(0.12).string()}, transparent 28%), color-mix(in srgb, var(--gray-1) 88%, transparent)`
-          : 'color-mix(in srgb, var(--gray-1) 88%, transparent)')
-        : 'var(--gray-1)',
-      border: `1px solid ${isActive ? 'var(--gray-10)' : (simpleMode ? 'color-mix(in srgb, var(--gray-8) 24%, transparent)' : 'transparent')}`,
-      borderLeft: simpleMode && simpleSegColor != null
-        ? `3px solid ${simpleSegColor.alpha(isActive ? 0.9 : 0.72).string()}`
-        : undefined,
-      borderRadius: simpleMode ? 14 : 5,
-      opacity: !selected && !invertCutSegments ? (simpleMode ? 0.92 : 0.5) : undefined,
-      boxShadow: simpleMode ? '0 8px 22px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.03)' : undefined,
-    };
-  }, [invertCutSegments, isActive, selected, simpleMode, simpleSegColor, sortable.isDragging, sortable.transform, sortable.transition]);
-
   const setRef = useCallback((node: HTMLDivElement | null) => {
     sortable.setNodeRef(node);
     ref.current = node;
   }, [sortable]);
 
-  if (simpleMode && !invertCutSegments) {
-    const name = 'name' in seg ? seg.name : '';
-    const speed = getSegmentSpeed(seg);
-    // Crop applies to one clip only, so say which ones have it (as speed does).
-    const cropped = hasSegmentCrop(seg);
-    const details = [
-      ...(name ? [timeStr] : []),
-      ...(duration != null ? [formatClipLength(duration)] : []),
-      ...(speed !== 1 ? [`${Math.round(speed * 100)}%`] : []),
-      ...(cropped ? [t('Cropped')] : []),
-    ];
-    const sizeStr = estimatedSize != null ? prettyBytes(estimatedSize, { space: true, maximumFractionDigits: 1, minimumFractionDigits: 0 }) : undefined;
-    const tooltip = [
-      ...(name ? [name] : []),
-      timeStr,
-      ...(duration != null ? [`${t('Length')}: ${formatClipLength(duration)}${speed !== 1 ? ` (${Math.round(speed * 100)}%)` : ''}`] : []),
-      ...(sizeStr != null ? [`${t('Size at source quality')}: ~${sizeStr}`] : []),
-    ].join('\n');
-    const ticked = selected !== false;
-    const included = ticked || noneTicked;
-    // Which clip a button belongs to, for screen readers: its name, or its number as on the badge.
-    const spokenName = name || t('Clip {{number}}', { number: index + 1 });
+  // The simple editor's "Clips are: Removed" keeps the card it had for the parts that are kept.
+  if (simpleMode && invertCutSegments) {
     return (
-      <div
-        ref={setRef}
-        role="button"
-        // Found by the clip volume popover, to give focus back to this card (App).
-        data-clip-card={seg.segId}
-        onClick={handleSegmentClick}
-        onDoubleClick={onDoubleClick}
-        // As in Explorer: the clip right-clicked is the one selected (picked along with others, they all stay).
-        onContextMenu={simpleMode && !invertCutSegments && !inPickedGroup ? () => onClick(index) : undefined}
-        style={{ ...colorVars, transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition ?? undefined, visibility: sortable.isDragging ? 'hidden' : undefined }}
-        className={[styles['clip'], ...(picked && !isActive ? [styles['clipPicked']] : []), ...(isActive ? [styles['clipActive']] : []), ...(!included ? [styles['clipExcluded']] : []), ...(dragging ? [styles['clipDragging']] : [])].join(' ')}
-        aria-pressed={picked || isActive}
-      >
+      <div ref={setRef} role="button" onClick={handleSegmentClick} onDoubleClick={onDoubleClick} className={styles['keptPart']}>
         <div
           // eslint-disable-next-line react/jsx-props-no-spreading
           {...sortable.attributes}
@@ -451,69 +357,84 @@ const Segment = memo(({
           {...sortable.listeners}
           role="button"
           tabIndex={-1}
-          className={styles['clipBody']}
-          style={{ cursor }}
-          title={tooltip}
+          className={styles['keptPartTitle']}
           onClick={handleDraggableClick}
         >
-          <span className={styles['clipBadge']} style={badgeStyle}>{index + 1}</span>
-          <span className={styles['clipText']}>
-            {renaming ? (
-              <ClipNameInput
-                name={name ?? ''}
-                placeholder={timeStr}
-                maxLength={maxLabelLength}
-                onDone={(newName) => onFinishRename(seg.segId, newName)}
-              />
-            ) : (
-              <span className={styles['clipTitleRow']}>
-                {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
-                <span className={styles['clipTitle']} onDoubleClick={(e) => { e.stopPropagation(); startRenaming(); }}>{name || timeStr}</span>
-                {/* Renames the title, so it sits right after it. Always in the tab order; shown on hover, focus and for the selected clip. */}
-                <button
-                  type="button"
-                  className={styles['renameButton']}
-                  title={t('Rename clip')}
-                  aria-label={t('Rename {{clip}}', { clip: spokenName })}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => { e.stopPropagation(); startRenaming(); }}
-                  onDoubleClick={(e) => e.stopPropagation()}
-                >
-                  <FiEdit2 aria-hidden />
-                </button>
-              </span>
-            )}
-            {details.length > 0 && <span className={styles['clipDetails']}>{details.join(' · ')}</span>}
-          </span>
+          <b className={styles['keptPartNumber']}>{index + 1}</b>
+          <span className={styles['keptPartTime']}>{timeStr}</span>
         </div>
-
-        {selected != null && (
-          <button
-            type="button"
-            role="checkbox"
-            aria-checked={ticked}
-            className={[styles['includeToggle'], ...(ticked ? [styles['includeToggleOn']] : [])].join(' ')}
-            title={noneTicked
-              ? t('All clips are exported while none is ticked')
-              : (ticked ? t('Included in the export') : t('Left out of the export'))}
-            aria-label={t('Include {{clip}} in the export', { clip: spokenName })}
-            onClick={onToggleSegmentSelectedClick}
-          >
-            {ticked && <FiCheck aria-hidden />}
-          </button>
+        {duration != null && (
+          <div className={styles['keptPartDetails']}>
+            {formatClipLength(duration)}
+            {estimatedSize != null && <span> · ~{prettyBytes(estimatedSize, { space: true, maximumFractionDigits: 1, minimumFractionDigits: 0 })}</span>}
+          </div>
         )}
       </div>
     );
   }
 
+  const name = 'name' in seg ? seg.name : '';
+  const speed = getSegmentSpeed(seg);
+  const speedStr = `${Math.round(speed * 100)}%`;
+  // Crop applies to one clip only, so say which ones have it (as speed does).
+  const cropped = hasSegmentCrop(seg);
+  const sizeStr = estimatedSize != null ? prettyBytes(estimatedSize, { space: true, maximumFractionDigits: 1, minimumFractionDigits: 0 }) : undefined;
+
+  /** The lines under the title: one in the simple editor, two in advanced mode. */
+  function getDetails(): string[] {
+    if (simpleMode) {
+      return [[
+        ...(name ? [timeStr] : []),
+        ...(duration != null ? [formatClipLength(duration)] : []),
+        ...(speed !== 1 ? [speedStr] : []),
+        ...(cropped ? [t('Cropped')] : []),
+      ].join(' · ')];
+    }
+    let volume: string | undefined;
+    if ('audioGainDb' in seg || 'audioMuted' in seg) {
+      if (seg.audioMuted) volume = t('Muted');
+      else if (isClipVolumeChanged(seg)) volume = t('Volume {{percent}}%', { percent: dbToPercent(seg.audioGainDb ?? 0) });
+    }
+    return [
+      name ? timeStr : '',
+      duration != null ? [
+        formatTimecode({ seconds: duration, shorten: true }),
+        t('{{frames}} frames', { frames: getFrameCount(duration) ?? '?' }),
+        ...(sizeStr != null ? [`~${sizeStr}`] : []),
+      ].join(' · ') : '',
+      [
+        ...(speed !== 1 ? [t('Speed {{percent}}%', { percent: Math.round(speed * 100) })] : []),
+        ...(cropped ? [t('Cropped')] : []),
+        ...(volume != null ? [volume] : []),
+      ].join(' · '),
+    ];
+  }
+
+  const details = getDetails().filter((line) => line !== '');
+  const tooltip = [
+    ...(name ? [name] : []),
+    timeStr,
+    ...(duration != null ? [`${t('Length')}: ${simpleMode ? formatClipLength(duration) : t('{{ms}} ms', { ms: Math.round(duration * 1000) })}${speed !== 1 ? ` (${speedStr})` : ''}`] : []),
+    ...(sizeStr != null ? [`${t('Size at source quality')}: ~${sizeStr}`] : []),
+  ].join('\n');
+  const ticked = selected !== false;
+  const included = ticked || noneTicked;
+  // Which clip a button belongs to, for screen readers: its name, or its number as on the badge.
+  const spokenName = name || (simpleMode ? t('Clip {{number}}', { number: index + 1 }) : t('Segment {{number}}', { number: index + 1 }));
   return (
     <div
       ref={setRef}
-      role="button"
+      // A part that's kept while cutting the segments away can't be selected.
+      role={invertCutSegments ? undefined : 'button'}
+      // Found by the clip volume popover, to give focus back to this card (App).
+      data-clip-card={seg.segId}
       onClick={handleSegmentClick}
       onDoubleClick={onDoubleClick}
-      style={style}
-      className="segment-list-entry"
+      // As in Explorer: the clip right-clicked is the one selected (picked along with others, they all stay).
+      onContextMenu={simpleMode && !invertCutSegments && !inPickedGroup ? () => onClick(index) : undefined}
+      style={{ ...colorVars, transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition ?? undefined, visibility: sortable.isDragging ? 'hidden' : undefined }}
+      className={[styles['clip'], ...(simpleMode ? [] : [styles['clipDetailed']]), ...(picked && !isActive ? [styles['clipPicked']] : []), ...(isActive ? [styles['clipActive']] : []), ...(!included ? [styles['clipExcluded']] : []), ...(dragging ? [styles['clipDragging']] : [])].join(' ')}
+      aria-pressed={invertCutSegments ? undefined : picked || isActive}
     >
       <div
         // eslint-disable-next-line react/jsx-props-no-spreading
@@ -522,46 +443,65 @@ const Segment = memo(({
         {...sortable.listeners}
         role="button"
         tabIndex={-1}
-        style={{ cursor, color: 'var(--gray-12)', marginBottom: duration != null ? '.15em' : undefined, display: 'flex', alignItems: 'center', minHeight: simpleMode ? '1.55rem' : '1em' }}
+        className={styles['clipBody']}
+        style={{ cursor }}
+        title={tooltip}
         onClick={handleDraggableClick}
       >
-        {renderNumber()}
-        <span style={{ cursor, fontSize: simpleMode ? '.92rem' : `${Math.min(1, 26 / timeStr.length) * 0.75}em`, whiteSpace: 'nowrap', fontWeight: simpleMode ? 700 : undefined, fontVariantNumeric: 'tabular-nums', letterSpacing: simpleMode ? '-.01em' : undefined }}>{timeStr}</span>
+        <span className={styles['clipBadge']} style={badgeStyle}>{index + 1}</span>
+        <span className={styles['clipText']}>
+          {renaming ? (
+            <ClipNameInput
+              name={name ?? ''}
+              placeholder={timeStr}
+              label={simpleMode ? t('Clip name') : t('Segment name')}
+              maxLength={maxLabelLength}
+              onDone={(newName) => onFinishRename(seg.segId, newName)}
+            />
+          ) : (
+            <span className={styles['clipTitleRow']}>
+              {/* In advanced mode a double click anywhere on the card goes to the segment's start. */}
+              {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
+              <span className={[styles['clipTitle'], ...(name ? [] : [styles['clipTitleTime']])].join(' ')} onDoubleClick={simpleMode ? (e) => { e.stopPropagation(); startRenaming(); } : undefined}>{name || timeStr}</span>
+              {/* Renames the title, so it sits right after it. Always in the tab order; shown on hover, focus and for the selected clip. */}
+              {!invertCutSegments && (
+                <button
+                  type="button"
+                  className={styles['renameButton']}
+                  title={simpleMode ? t('Rename clip') : t('Rename segment')}
+                  aria-label={t('Rename {{clip}}', { clip: spokenName })}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => { e.stopPropagation(); startRenaming(); }}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                >
+                  <FiEdit2 aria-hidden />
+                </button>
+              )}
+            </span>
+          )}
+          {details.map((line) => <span key={line} className={styles['clipDetails']}>{line}</span>)}
+          {tags.length > 0 && (
+            <span className={styles['clipTags']}>
+              {tags.map(([tag, value]) => <span key={tag} className={styles['clipTag']}>{`${tag}: ${value}`}</span>)}
+            </span>
+          )}
+        </span>
       </div>
 
-      {'name' in seg && seg.name && <span style={{ fontSize: simpleMode ? '.82em' : '.75em', color: simpleMode ? 'var(--gray-11)' : primaryTextColor, marginRight: '.3em', display: 'block', marginTop: duration != null ? '.26rem' : 0, lineHeight: 1.35, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{seg.name}</span>}
-      {!simpleMode && Object.entries(tags).map(([name, value]) => (
-        <span style={{ fontSize: '.7em', backgroundColor: 'var(--gray-5)', color: 'var(--gray-12)', borderRadius: '.4em', padding: '0 .2em', marginRight: '.1em' }} key={name}>{name}:<b>{value}</b></span>
-      ))}
-
-      {duration != null && (
-        <>
-          <div style={{ fontSize: simpleMode ? '.82em' : '.75em', marginTop: simpleMode ? '.32rem' : 0, color: simpleMode ? 'var(--gray-10)' : undefined, lineHeight: 1.35 }}>
-            {simpleMode ? formatClipLength(duration) : `${t('Duration')} ${formatTimecode({ seconds: duration, shorten: true })}`}
-            {getSegmentSpeed(seg) !== 1 && <span> · {Math.round(getSegmentSpeed(seg) * 100)}%</span>}
-            {/* Advanced mode shows the size on the ms/frames line below, so only once. */}
-            {simpleMode && estimatedSize != null && (
-              <span> · ~{prettyBytes(estimatedSize, { space: true, maximumFractionDigits: 1, minimumFractionDigits: 0 })}</span>
-            )}
-          </div>
-          {!simpleMode && (
-            <div style={{ fontSize: '.75em' }}>
-              <Trans>{{ durationMsFormatted: Math.floor(duration * 1000) }} ms</Trans>
-              <span>, <Trans>{{ frameCount: (duration && getFrameCount(duration)) ?? '?' }} frames</Trans></span>
-              {estimatedSize != null && (
-                <span style={{ fontSize: '.9em' }}>
-                  , ~{prettyBytes(estimatedSize, { space: false, maximumFractionDigits: 1, minimumFractionDigits: 0 })}
-                </span>
-              )}
-            </div>
-          )}
-        </>
-      )}
-
       {!invertCutSegments && selected != null && (
-        <div style={{ position: 'absolute', right: 3, bottom: 3 }}>
-          <CheckIcon className="selected" size={20} color="var(--gray-12)" onClick={onToggleSegmentSelectedClick} />
-        </div>
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={ticked}
+          className={[styles['includeToggle'], ...(ticked ? [styles['includeToggleOn']] : [])].join(' ')}
+          title={noneTicked
+            ? (simpleMode ? t('All clips are exported while none is ticked') : t('All segments are exported while none is ticked'))
+            : (ticked ? t('Included in the export') : t('Left out of the export'))}
+          aria-label={t('Include {{clip}} in the export', { clip: spokenName })}
+          onClick={onToggleSegmentSelectedClick}
+        >
+          {ticked && <FiCheck aria-hidden />}
+        </button>
       )}
     </div>
   );
@@ -583,10 +523,7 @@ function SegmentList({
   removeSegment,
   onRemoveSelected,
   onLabelSegment,
-  currentCutSeg,
-  firstSegmentAtCursor,
   toggleSegmentsList,
-  splitCurrentSegment,
   selectedSegments,
   onSelectSingleSegment,
   onToggleSegmentSelected,
@@ -637,10 +574,7 @@ function SegmentList({
   removeSegment: UseSegments['removeSegment'],
   onRemoveSelected: UseSegments['removeSelectedSegments'],
   onLabelSegment: UseSegments['labelSegment'],
-  currentCutSeg: UseSegments['currentCutSeg'],
-  firstSegmentAtCursor: StateSegment | undefined,
   toggleSegmentsList: () => void,
-  splitCurrentSegment: UseSegments['splitCurrentSegment'],
   selectedSegments: DefiniteSegmentBase[],
   onSelectSingleSegment: UseSegments['selectOnlySegment'],
   onToggleSegmentSelected: UseSegments['toggleSegmentSelected'],
@@ -679,7 +613,6 @@ function SegmentList({
   onStartOver: () => void,
 }) {
   const { t } = useTranslation();
-  const { getSegColor, nextSegColorIndex } = useSegColors();
 
   // Looked up by id, since a clip's position can change while its name is being edited.
   const onFinishRename = useCallback((segId: string, newName: string | undefined) => {
@@ -691,13 +624,8 @@ function SegmentList({
   }, [cutSegments, setRenamingSegId, updateSegAtIndex]);
   const [draggingId, setDraggingId] = useState<UniqueIdentifier | undefined>();
 
-  const { invertCutSegments, simpleMode, darkMode } = useUserSettings();
+  const { invertCutSegments, simpleMode } = useUserSettings();
   const reducedMotion = useReducedMotionConfig();
-
-  const getButtonColor = useCallback((seg: SegmentColorIndex | undefined, next?: boolean) => getSegColor(seg ? { segColorIndex: next ? seg.segColorIndex + 1 : seg.segColorIndex } : undefined).desaturate(0.3).lightness(darkMode ? 45 : 55).string(), [darkMode, getSegColor]);
-  const currentSegColor = useMemo(() => getButtonColor(currentCutSeg), [currentCutSeg, getButtonColor]);
-  const segAtCursorColor = useMemo(() => getButtonColor(firstSegmentAtCursor), [getButtonColor, firstSegmentAtCursor]);
-  const nextSegmentColor = useMemo(() => getButtonColor({ segColorIndex: nextSegColorIndex }, false), [getButtonColor, nextSegColorIndex]);
 
   const segmentsTotal = useMemo(() => getSegmentsTotalDuration(
     selectedSegments.length > 0 ? selectedSegments : cutSegments.filter((segment) => segment.initial),
@@ -738,24 +666,24 @@ function SegmentList({
     if (segmentsOrInverse.length === 0) {
       // "Clips are: Removed" with nothing to export: they cover everything, or they overlap (which this mode can't cut).
       if (invertCutSegments && simpleMode) return t('Nothing is left to export: the clips cover all of it, or overlap.');
-      if (invertCutSegments) {
-        return (
-          <Trans>You have enabled the &quot;invert segments&quot; mode <FaYinYang style={{ verticalAlign: 'middle' }} /> which will cut away selected segments instead of keeping them. But there is no space between any segments, or at least two segments are overlapping. This would not produce any output. Either make room between segments or click the Yinyang <FaYinYang style={{ verticalAlign: 'middle' }} /> symbol below to disable this mode. Alternatively you may combine overlapping segments from the menu.</Trans>
-        );
-      }
-      return simpleMode ? t('Press I to start a clip and O to end it, or right-click the timeline.') : t('Set a start and end point to create your first clip.');
+      if (invertCutSegments) return t('Nothing is left to export: the segments cover all of it, or overlap. Make room between them, combine the overlapping ones, or choose Keep.');
+      return simpleMode ? t('Press I to start a clip and O to end it, or right-click the timeline.') : t('Set a start and end point to create your first segment.');
     }
 
     if (segmentsOrInverse.every((s) => s.end == null)) {
       return t('{{count}} markers', { count: segmentsOrInverse.length });
     }
     if (noneTicked) {
-      return t('None ticked, so all clips are exported');
+      return simpleMode ? t('None ticked, so all clips are exported') : t('None ticked, so all segments are exported');
     }
     if (!invertCutSegments && tickedCount < clipCount) {
       return t('{{selected}} of {{count}} in the export', { selected: tickedCount, count: clipCount });
     }
-    return t('{{count}} clips', { count: invertCutSegments ? segmentsOrInverse.length : clipCount });
+    const count = invertCutSegments ? segmentsOrInverse.length : clipCount;
+    if (simpleMode) return t('{{count}} clips', { count });
+    // The parts between the segments, which are kept.
+    if (invertCutSegments) return t('{{count}} parts kept', { count, defaultValue_one: '{{count}} part kept', defaultValue_other: '{{count}} parts kept' });
+    return t('{{count}} segments', { count, defaultValue_one: '{{count}} segment', defaultValue_other: '{{count}} segments' });
   }
 
   const onReorderSegs = useCallback(async (index: number) => {
@@ -783,70 +711,25 @@ function SegmentList({
     return (
       <>
         {!simpleMode && (
-          <div style={{ display: 'flex', padding: '5px 0', alignItems: 'center', justifyContent: 'center', borderBottom: '1px solid var(--gray-6)' }}>
-            <FaPlus
-              size={24}
-              style={{ ...buttonBaseStyle, background: nextSegmentColor }}
-              role="button"
-              data-tip={t('Add segment')}
-              aria-label={t('Add segment')}
-              data-tip-keys={menuKeys?.add}
-              onClick={addSegment}
-            />
-
-            <FaMinus
-              size={24}
-              style={{ ...buttonBaseStyle, ...(cutSegments.length > 0 ? { backgroundColor: currentSegColor } : disabledButtonStyle) }}
-              role="button"
-              data-tip={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })}
-              aria-label={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })}
-              data-tip-keys={menuKeys?.removeCutpoint}
-              onClick={() => removeSegment(currentSegIndex)}
-            />
-
+          <div className={styles['footerButtons']}>
+            <IconButton title={t('Add segment')} tipKeys={menuKeys?.add} onClick={() => addSegment()}>
+              <FiPlus aria-hidden />
+            </IconButton>
+            <IconButton title={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })} tipKeys={menuKeys?.removeCutpoint} disabled={cutSegments.length === 0} onClick={() => removeSegment(currentSegIndex)}>
+              <FiMinus aria-hidden />
+            </IconButton>
             {!invertCutSegments && (
               <>
-                <FaSortNumericDown
-                  size={16}
-                  data-tip={t('Change segment order')}
-                  aria-label={t('Change segment order')}
-                  role="button"
-                  style={{ ...buttonBaseStyle, padding: 4, ...(cutSegments.length >= 2 ? { backgroundColor: currentSegColor } : disabledButtonStyle) }}
-                  onClick={() => onReorderSegs(currentSegIndex)}
-                />
-
-                <FaTag
-                  size={16}
-                  data-tip={t('Label segment')}
-                  aria-label={t('Label segment')}
-                  data-tip-keys={menuKeys?.rename}
-                  role="button"
-                  style={{ ...buttonBaseStyle, padding: 4, ...(cutSegments.length > 0 ? { backgroundColor: currentSegColor } : disabledButtonStyle) }}
-                  onClick={() => onLabelSegment(currentSegIndex)}
-                />
+                <IconButton title={t('Change segment order')} disabled={cutSegments.length < 2} onClick={() => onReorderSegs(currentSegIndex)}>
+                  <LuListOrdered aria-hidden />
+                </IconButton>
+                <IconButton title={t('Label segment')} tipKeys={menuKeys?.rename} disabled={cutSegments.length === 0} onClick={() => onLabelSegment(currentSegIndex)}>
+                  <FiTag aria-hidden />
+                </IconButton>
+                <IconButton title={t('Invert segment selection')} tipKeys={menuKeys?.invertSelection} disabled={cutSegments.length === 0} onClick={() => onInvertSelectedSegments()}>
+                  <LuListChecks aria-hidden />
+                </IconButton>
               </>
-            )}
-
-            <AiOutlineSplitCells
-              size={22}
-              data-tip={t('Split segment at cursor')}
-              aria-label={t('Split segment at cursor')}
-              data-tip-keys={menuKeys?.split}
-              role="button"
-              style={{ ...buttonBaseStyle, padding: 1, ...(firstSegmentAtCursor ? { backgroundColor: segAtCursorColor } : disabledButtonStyle) }}
-              onClick={splitCurrentSegment}
-            />
-
-            {!invertCutSegments && (
-              <FaRegCheckCircle
-                size={22}
-                data-tip={t('Invert segment selection')}
-                aria-label={t('Invert segment selection')}
-                data-tip-keys={menuKeys?.invertSelection}
-                role="button"
-                style={{ ...buttonBaseStyle, padding: 1, ...(cutSegments.length > 0 ? { backgroundColor: neutralButtonColor } : disabledButtonStyle) }}
-                onClick={onInvertSelectedSegments}
-              />
             )}
           </div>
         )}
@@ -894,9 +777,9 @@ function SegmentList({
 
   const rowVirtualizer = useVirtualizer({
     count: sortableList.length,
-    gap: simpleMode ? 4 : 7,
+    gap: 4,
     getScrollElement: () => scrollerRef.current,
-    estimateSize: () => (simpleMode ? 52 : 66), // measured afterwards; only the first layout uses this
+    estimateSize: () => (simpleMode ? 52 : 84), // measured afterwards; only the first layout uses this
     overscan: 5,
     getItemKey: (index) => sortableList[index]!.id,
     rangeExtractor,
@@ -1101,7 +984,7 @@ function SegmentList({
                 <FiMoreHorizontal aria-hidden />
               </button>
               {/* It moves off to the right: the tab at the window's edge brings it back. */}
-              <button type="button" className={styles['headerClose']} title={t('Hide the clips panel')} data-tip-keys={togglePanelKeys} onClick={toggleSegmentsList}>
+              <button type="button" className={styles['headerClose']} title={simpleMode ? t('Hide the clips panel') : t('Hide the segments panel')} data-tip-keys={togglePanelKeys} onClick={toggleSegmentsList}>
                 <LuPanelRightClose aria-hidden />
               </button>
             </div>

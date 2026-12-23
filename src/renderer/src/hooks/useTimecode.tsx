@@ -55,15 +55,12 @@ export default ({ detectedFps, timecodeFormat, showGenericDialog }: {
     return parseDuration(val);
   }, [detectedFps, frameCountToDuration, timecodeFormat]);
 
-  const formatTimeAndFrames = useCallback((seconds: number) => {
-    const frameCount = getFrameCount(seconds);
+  // The playhead's time is always a timecode, whatever format the times are typed in.
+  const formatTime = useCallback((seconds: number) => (timecodeFormat === 'timecodeWithFramesFraction'
+    ? formatDuration({ seconds, fps: detectedFps })
+    : formatDuration({ seconds })), [detectedFps, timecodeFormat]);
 
-    const timeStr = timecodeFormat === 'timecodeWithFramesFraction'
-      ? formatDuration({ seconds, fps: detectedFps })
-      : formatDuration({ seconds });
-
-    return `${timeStr} (${frameCount ?? '0'})`;
-  }, [detectedFps, timecodeFormat, getFrameCount]);
+  const formatTimeAndFrames = useCallback((seconds: number) => `${formatTime(seconds)} (${getFrameCount(seconds) ?? '0'})`, [formatTime, getFrameCount]);
 
   const promptTimecode = useCallback(async ({ initialValue, title, description, help, inputPlaceholder, allowRelative = false, parse, invalidMessage, confirmButtonText }: {
     initialValue?: string | undefined,
@@ -169,6 +166,7 @@ export default ({ detectedFps, timecodeFormat, showGenericDialog }: {
   return {
     parseTimecode,
     formatTimecode,
+    formatTime,
     formatTimeAndFrames,
     timecodePlaceholder,
     getFrameCount,
