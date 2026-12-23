@@ -345,6 +345,7 @@ function SegmentOrMarker({
   onToggleSpeedControls: (segmentId: string) => void,
   onEditCrop: (index: number) => void,
   onEditVolume?: ((index: number, point: { x: number, y: number }) => void) | undefined,
+  /** The tiles this clip shows; without any, `lanePx` doesn't matter (0). */
   filmTiles: readonly FilmTile[],
   /** The filmstrip is still being made: its tiles fade in as they show up. */
   filmLoading: boolean,

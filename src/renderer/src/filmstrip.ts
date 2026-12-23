@@ -471,3 +471,16 @@ export function servesView(made: DetailRequest, view: FilmstripView, wanted: Det
   return made.spacing <= wanted.spacing && (wanted.keyframes || !made.keyframes)
     && made.from <= Math.max(0, view.from) && made.to >= Math.min(wanted.to, view.to);
 }
+
+/**
+ * Each clip block's own tiles (a clip shows the strip under [left, right], in the lane's pixels): the same array as last
+ * time (`last`, by clip) while they're the same tiles, so new frames or a scroll redraw only the clips they show in.
+ */
+export function pickClipTiles(tiles: readonly FilmTile[], clips: readonly { id: string, left: number, right: number }[], last: ReadonlyMap<string, readonly FilmTile[]>) {
+  const same = (a: FilmTile, b: FilmTile | undefined) => b != null && a.left === b.left && a.width === b.width && a.url === b.url;
+  return new Map(clips.map(({ id, left, right }): [string, readonly FilmTile[]] => {
+    const own = tiles.filter((tile) => tile.url != null && tile.left < right && tile.left + tile.width > left);
+    const before = last.get(id);
+    return [id, before != null && before.length === own.length && own.every((tile, i) => same(tile, before[i])) ? before : own];
+  }));
+}

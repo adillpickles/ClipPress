@@ -35,7 +35,7 @@ import formatClockTime from './util/clockTime';
 import { getSegmentOutputDuration, getSegmentSpeed, getSpeedForOutputDuration } from './segmentSpeed';
 import { createTimelineMap, getMaxScale, getMovedSegments, getRetimeAutoScrollStep, getSourceRanges, getWarpedImageSpans } from './timelineMap';
 import type { TimelineMap } from './timelineMap';
-import { fadeInArrivingFrame, filmTileHeight, getFilmTileSlots, getFilmTiles } from './filmstrip';
+import { fadeInArrivingFrame, filmTileHeight, getFilmTileSlots, getFilmTiles, pickClipTiles } from './filmstrip';
 import type { FilmTile } from './filmstrip';
 import { useFilmstripSnapshot } from './hooks/useFilmstrip';
 import type { Filmstrip } from './hooks/useFilmstrip';
@@ -93,6 +93,8 @@ const Waveforms = memo(({ timelineMap, laneDuration, fileDurationNonZero, wavefo
 ));
 
 const fadeInFilmTile = fadeInArrivingFrame(styles['arriving']!);
+
+const noTiles: readonly FilmTile[] = [];
 
 /** The whole recording as a dimmed, hatched strip of frames behind the clip blocks (simple mode). */
 // eslint-disable-next-line react/display-name
@@ -1151,6 +1153,17 @@ function Timeline({
   const filmTiles = useMemo(() => (showFilm && filmstrip.frames.length > 0
     ? getFilmTiles({ frames: filmstrip.frames, covered: filmstrip.covered, tileWidth: filmTileWidth, fromPx: filmFromPx, toPx: filmToPx, lanePx, pxToTime })
     : []), [filmFromPx, filmTileWidth, filmToPx, filmstrip.covered, filmstrip.frames, lanePx, pxToTime, showFilm]);
+  // Each clip's own tiles, so frames coming in and scrolling redraw only the clips they show in (off-screen ones have none).
+  const [lastClipTiles] = useState(() => ({ current: new Map<string, readonly FilmTile[]>() }));
+  const clipTiles = useMemo(() => {
+    const next = pickClipTiles(filmTiles, drawnSegments.flatMap((seg) => {
+      if (seg.end == null) return [];
+      const segLanePercent = getSegmentLanePercent(seg.segId);
+      return [{ id: seg.segId, left: (segLanePercent(seg.start) / 100) * lanePx, right: (segLanePercent(seg.end) / 100) * lanePx }];
+    }), lastClipTiles.current);
+    lastClipTiles.current = next;
+    return next;
+  }, [drawnSegments, filmTiles, getSegmentLanePercent, lanePx, lastClipTiles]);
   // The filmstrip does what's in view first, and makes denser frames when zoomed in past its own: as dense as the
   // most stretched part of the view needs (a slowed clip's tiles each span less of the recording).
   const { setView: setFilmstripView } = filmstripSource;
@@ -1307,6 +1320,8 @@ function Timeline({
               {cutSegments.map((seg, i) => {
                 // With no clip ticked, the export takes all of them (useSegments).
                 const selected = invertCutSegments || seg.selected || noneTicked;
+                const ownTiles = clipTiles.get(seg.segId);
+                const hasTiles = ownTiles != null && ownTiles.length > 0;
 
                 return (
                   <TimelineSeg
@@ -1327,9 +1342,9 @@ function Timeline({
                     onToggleSpeedControls={clipHandlers.onToggleSpeedControls}
                     onEditCrop={clipHandlers.onEditCrop}
                     onEditVolume={clipHandlers.onEditVolume}
-                    filmTiles={filmTiles}
-                    filmLoading={!filmstrip.done}
-                    lanePx={lanePx}
+                    filmTiles={hasTiles ? ownTiles : noTiles}
+                    filmLoading={hasTiles && !filmstrip.done}
+                    lanePx={hasTiles ? lanePx : 0}
                     onTrimHandleMouseDown={edgeHandlers.onTrimHandleMouseDown}
                     onRemove={clipHandlers.onRemove}
                     removeKeys={removeSegmentKeys}

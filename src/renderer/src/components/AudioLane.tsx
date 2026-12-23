@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { peakBetween } from '../audioPeaks';
 import type { QuietStretch, StateSegment } from '../types';
 import { getQuietFactor, getQuietFactorAt } from '../addedSounds';
+import createClipLookup from '../clipLookup';
 import type { AudioPeaksStore } from '../hooks/useAudioPeaks';
 import { useStoredValue } from '../valueStore';
 import { getPreviewGainFactor } from '../hooks/usePreviewAudioGain';
@@ -85,20 +86,24 @@ function AudioLane({ peaksStore, trackGainDb, height, segments, activeIndex, non
     const clips = segments.filter((seg) => seg.end != null && !(invertCutSegments && seg.initial));
     const exported = clips.filter((seg) => noneTicked || seg.selected);
     // A moved clip's sound is under it where it was put; the place it came from is cut, like its picture above.
-    const clipAt = <T extends { segId: string, start: number, end?: number | undefined }>(list: readonly T[], px: number, time: number) => {
-      const movedId = movedClips?.atPx(px);
-      if (movedId != null) return list.find((seg) => seg.segId === movedId);
-      return list.find((seg) => movedClips?.ids.has(seg.segId) !== true && time >= seg.start && time < seg.end!);
+    const createClipAt = <T extends { segId: string, start: number, end?: number | undefined }>(list: readonly T[]) => {
+      const unmovedAt = createClipLookup(movedClips != null ? list.filter((seg) => !movedClips.ids.has(seg.segId)) : list);
+      return (px: number, time: number) => {
+        const movedId = movedClips?.atPx(px);
+        return movedId != null ? list.find((seg) => seg.segId === movedId) : unmovedAt(time);
+      };
     };
+    const exportedAt = createClipAt(exported);
     const isKept = invertCutSegments
       ? (_px: number, time: number) => !clips.some((seg) => time >= seg.start && time < seg.end!)
-      : (px: number, time: number) => clipAt(exported, px, time) != null;
+      : (px: number, time: number) => exportedAt(px, time) != null;
     // The selected clip wins where clips overlap, as in the preview.
     const active = segments[activeIndex];
     const ordered = active != null ? [active, ...segments.filter((seg) => seg !== active)] : segments;
     const louder = invertCutSegments ? [] : ordered.flatMap((seg) => (seg.end != null ? [{ segId: seg.segId, start: seg.start, end: seg.end, factor: getPreviewGainFactor(combineAudioGain(undefined, seg)) }] : []));
+    const louderAt = createClipAt(louder);
     const trackFactor = getPreviewGainFactor(trackGainDb);
-    const volumeAt = (px: number, time: number) => trackFactor * (clipAt(louder, px, time)?.factor ?? 1) * getQuietFactorAt(quiet, time);
+    const volumeAt = (px: number, time: number) => trackFactor * (louderAt(px, time)?.factor ?? 1) * getQuietFactorAt(quiet, time);
 
     const mid = innerHeight / 2;
     // One path per colour, filled once each.
