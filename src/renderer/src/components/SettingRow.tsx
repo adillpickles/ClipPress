@@ -26,13 +26,12 @@ export default function SettingRow({ label, revert, description, details, value,
   /** More words the Settings search finds it by. */
   keywords?: string | undefined,
 }) {
-  const query = useSettingsSearch();
   const group = useSettingsGroup();
   const setting = { label, description, details, keywords, group };
-  if (!settingMatchesSearch(query, setting)) return null;
-  const hasHelp = description != null || details != null;
   // Found by its explanation alone: the "i" lights up, since the name shows nothing found.
-  const foundInHelp = isFoundInHelp(query, setting);
+  const found = useSettingsSearch((query) => (settingMatchesSearch(query, setting) ? (isFoundInHelp(query, setting) ? 'inHelp' : 'shown') : 'hidden'));
+  if (found === 'hidden') return null;
+  const hasHelp = description != null || details != null;
   const highlight = (node: ReactNode) => (typeof node === 'string' ? <SearchHighlight text={node} /> : node);
 
   return (
@@ -41,7 +40,7 @@ export default function SettingRow({ label, revert, description, details, value,
         <div className={styles['rowLabel']}>
           {controlId != null ? <label htmlFor={controlId}>{highlight(label)}</label> : highlight(label)}
           {hasHelp && (
-            <HelpTip lit={foundInHelp}>
+            <HelpTip lit={found === 'inHelp'}>
               {description != null && <p>{highlight(description)}</p>}
               {details != null && <p>{highlight(details)}</p>}
             </HelpTip>
