@@ -1,6 +1,7 @@
 import { dataUriToBuffer } from 'data-uri-to-buffer';
 import pMap from 'p-map';
 import { useCallback } from 'react';
+import invariant from 'tiny-invariant';
 
 import { getSuffixedOutPath, getOutDir, transferTimestamps, getSuffixedFileName, getOutPath, escapeRegExp, fsOperationWithRetry, assertFileExists } from '../util';
 import { getNumDigits, isDurationValid } from '../segments';
@@ -11,6 +12,9 @@ import type { CaptureFormat } from '../../../common/types';
 
 const { rename, readdir, writeFile } = window.require('fs/promises');
 
+
+/** File endings by the type a canvas gives: the one asked for (CaptureFormat), or PNG where it can't make that. */
+const extensions: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
 function getFrameFromVideo(video: HTMLVideoElement, format: CaptureFormat, quality: number) {
   const canvas = document.createElement('canvas');
@@ -122,8 +126,8 @@ export default ({ appendFfmpegCommandLog, formatTimecode, treatInputFileModified
   }) => {
     const dataUri = getFrameFromVideo(video, captureFormat, quality);
 
-    // Required here, not at the top: loading it took ~6 ms of every start, for snapshots only.
-    const ext = window.require('mime-types').extension(dataUri.type);
+    const ext = extensions[dataUri.type];
+    invariant(ext != null, `Unexpected snapshot type ${dataUri.type}`);
     const timecode = formatTimecode({ seconds: time, fileNameFriendly: true });
 
     const outPath = getSuffixedOutPath({ customOutDir, filePath, nameSuffix: `${timecode}.${ext}` });
