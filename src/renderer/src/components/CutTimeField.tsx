@@ -12,6 +12,10 @@ import { isExactDurationMatch } from '../util/duration';
 import IconButton from './IconButton';
 import styles from './CutTimeField.module.css';
 
+const jumpToStartIcon = <LuArrowLeftToLine aria-hidden />;
+const jumpToEndIcon = <LuArrowRightToLine aria-hidden />;
+const setTimeIcon = <LuMapPin aria-hidden />;
+
 /**
  * Where the current segment starts or ends, as one control: its time to type in (or paste, or right-click to paste), with
  * a button that goes there and one that sets it to the playhead. Tinted with the segment's own colour.
@@ -172,15 +176,17 @@ function CutTimeField({ side, disabled, cutTime, setCutTime, startTimeOffset, se
   // The start of the recording stands for no end: see https://github.com/mifi/lossless-cut/issues/2590
   if (shownValue == null) shownValue = formatTimecode({ seconds: cutTime == null ? 0 : cutTime + startTimeOffset });
 
-  const JumpIcon = isStart ? LuArrowLeftToLine : LuArrowRightToLine;
+  // The same each time, so trimming redraws the time and not the buttons beside it.
+  const handleJump = useCallback(() => onJump(), [onJump]);
+  const handleSet = useCallback(() => onSet(), [onSet]);
   const jumpButton = (
-    <IconButton small title={isStart ? t("Jump to current segment's start time") : t("Jump to current segment's end time")} tipKeys={jumpKeys} onClick={() => onJump()}>
-      <JumpIcon aria-hidden />
+    <IconButton small title={isStart ? t("Jump to current segment's start time") : t("Jump to current segment's end time")} tipKeys={jumpKeys} onClick={handleJump}>
+      {isStart ? jumpToStartIcon : jumpToEndIcon}
     </IconButton>
   );
   const setButton = (
-    <IconButton small title={isStart ? t('Start current segment at current time') : t('End current segment at current time')} tipKeys={setKeys} onClick={() => onSet()}>
-      <LuMapPin aria-hidden />
+    <IconButton small title={isStart ? t('Start current segment at current time') : t('End current segment at current time')} tipKeys={setKeys} onClick={handleSet}>
+      {setTimeIcon}
     </IconButton>
   );
   const inputTitle = isStart ? t("Manually input current segment's start time") : t("Manually input current segment's end time");

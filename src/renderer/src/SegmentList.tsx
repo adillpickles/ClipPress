@@ -1,4 +1,4 @@
-import type { SetStateAction, Dispatch, MouseEventHandler, KeyboardEventHandler, SyntheticEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { ComponentProps, SetStateAction, Dispatch, MouseEventHandler, KeyboardEventHandler, SyntheticEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { memo, useMemo, useRef, useCallback, useState, useEffect } from 'react';
 import { FiCheck, FiEdit2, FiMinus, FiMoreHorizontal, FiPlus, FiTag } from 'react-icons/fi';
 import { LuListChecks, LuListOrdered, LuPanelRightClose } from 'react-icons/lu';
@@ -476,6 +476,45 @@ const Segment = memo(({
   );
 });
 
+/** Advanced mode's buttons under the segments. Their own component, so trimming a segment redraws only the total beside them. */
+// eslint-disable-next-line react/display-name
+const FooterButtons = memo(({ menuKeys, currentSegIndex, count, invertCutSegments, addSegment, removeSegment, onReorderSegs, onLabelSegment, onInvertSelectedSegments }: {
+  menuKeys: ComponentProps<typeof Segment>['menuKeys'],
+  currentSegIndex: number,
+  count: number,
+  invertCutSegments: boolean,
+  addSegment: () => void,
+  removeSegment: (index: number) => void,
+  onReorderSegs: (index: number) => void,
+  onLabelSegment: (index: number) => void,
+  onInvertSelectedSegments: () => void,
+}) => {
+  const { t } = useTranslation();
+  return (
+    <div className={styles['footerButtons']}>
+      <IconButton title={t('Add segment')} tipKeys={menuKeys?.add} onClick={() => addSegment()}>
+        <FiPlus aria-hidden />
+      </IconButton>
+      <IconButton title={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })} tipKeys={menuKeys?.removeCutpoint} disabled={count === 0} onClick={() => removeSegment(currentSegIndex)}>
+        <FiMinus aria-hidden />
+      </IconButton>
+      {!invertCutSegments && (
+        <>
+          <IconButton title={t('Change segment order')} disabled={count < 2} onClick={() => onReorderSegs(currentSegIndex)}>
+            <LuListOrdered aria-hidden />
+          </IconButton>
+          <IconButton title={t('Label segment')} tipKeys={menuKeys?.rename} disabled={count === 0} onClick={() => onLabelSegment(currentSegIndex)}>
+            <FiTag aria-hidden />
+          </IconButton>
+          <IconButton title={t('Invert segment selection')} tipKeys={menuKeys?.invertSelection} disabled={count === 0} onClick={() => onInvertSelectedSegments()}>
+            <LuListChecks aria-hidden />
+          </IconButton>
+        </>
+      )}
+    </div>
+  );
+});
+
 // One object for every render: dnd-kit remembers its sensors by it, and with new ones each time every card would render
 // whenever the list does.
 const dragSensorOptions = { activationConstraint: { distance: 10 } };
@@ -680,41 +719,6 @@ function SegmentList({
     }
   }, [cutSegments.length, t, updateSegOrder]);
 
-  function renderFooter() {
-    return (
-      <>
-        {!simpleMode && (
-          <div className={styles['footerButtons']}>
-            <IconButton title={t('Add segment')} tipKeys={menuKeys?.add} onClick={() => addSegment()}>
-              <FiPlus aria-hidden />
-            </IconButton>
-            <IconButton title={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })} tipKeys={menuKeys?.removeCutpoint} disabled={cutSegments.length === 0} onClick={() => removeSegment(currentSegIndex)}>
-              <FiMinus aria-hidden />
-            </IconButton>
-            {!invertCutSegments && (
-              <>
-                <IconButton title={t('Change segment order')} disabled={cutSegments.length < 2} onClick={() => onReorderSegs(currentSegIndex)}>
-                  <LuListOrdered aria-hidden />
-                </IconButton>
-                <IconButton title={t('Label segment')} tipKeys={menuKeys?.rename} disabled={cutSegments.length === 0} onClick={() => onLabelSegment(currentSegIndex)}>
-                  <FiTag aria-hidden />
-                </IconButton>
-                <IconButton title={t('Invert segment selection')} tipKeys={menuKeys?.invertSelection} disabled={cutSegments.length === 0} onClick={() => onInvertSelectedSegments()}>
-                  <LuListChecks aria-hidden />
-                </IconButton>
-              </>
-            )}
-          </div>
-        )}
-
-        <div className={styles['footer']}>
-          <div className={styles['footerLabel']}>{simpleMode ? t('Export length') : t('Segments total')}</div>
-          <div className={styles['footerValue']}>{simpleMode ? formatClipLength(segmentsTotal) : formatTimecode({ seconds: segmentsTotal })}</div>
-        </div>
-      </>
-    );
-  }
-
   const [editingTag, setEditingTag] = useState<string>();
 
   const onTagsChange = useCallback((keyValues: Record<string, string>) => setEditingSegmentTags((existingTags) => ({
@@ -839,6 +843,31 @@ function SegmentList({
   const cardHandlers = useStableHandlers({
     onRemovePicked, onSegClick, addSegment, onRemoveSelected, removeSegment, onReorderSegs, onLabelSegment, jumpSegStart, jumpSegEnd, updateSegOrder, onSelectSingleSegment, onToggleSegmentSelected, onDeselectAllSegments, onSelectAllSegments, onEditSegmentTags, onSelectSegmentsByLabel, onSelectSegmentsByExpr, onMutateSegmentsByExpr, onExtractSegmentsFramesAsImages, onExtractSelectedSegmentsFramesAsImages, onLabelSelectedSegments, onSelectAllMarkers, onInvertSelectedSegments, onDuplicateSegmentClick, onEditSpeed, onEditCrop, onEditVolume, onFinishRename,
   });
+
+  function renderFooter() {
+    return (
+      <>
+        {!simpleMode && (
+          <FooterButtons
+            menuKeys={menuKeys}
+            currentSegIndex={currentSegIndex}
+            count={cutSegments.length}
+            invertCutSegments={invertCutSegments}
+            addSegment={cardHandlers.addSegment}
+            removeSegment={cardHandlers.removeSegment}
+            onReorderSegs={cardHandlers.onReorderSegs}
+            onLabelSegment={cardHandlers.onLabelSegment}
+            onInvertSelectedSegments={cardHandlers.onInvertSelectedSegments}
+          />
+        )}
+
+        <div className={styles['footer']}>
+          <div className={styles['footerLabel']}>{simpleMode ? t('Export length') : t('Segments total')}</div>
+          <div className={styles['footerValue']}>{simpleMode ? formatClipLength(segmentsTotal) : formatTimecode({ seconds: segmentsTotal })}</div>
+        </div>
+      </>
+    );
+  }
 
   function renderSegment({ seg, index, selected, isActive, dragging }: {
     seg: StateSegment | InverseCutSegment,

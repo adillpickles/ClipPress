@@ -23,6 +23,16 @@ import type { FormatTimecode, GetFrameCount, ParseTimecode, PlaybackMode, StateS
 import type { KeyBinding, WaveformMode } from '../../common/types';
 
 
+// Made once, so the buttons they're on aren't redrawn with the row (an edit changes some of what it's given).
+const toStartIcon = <FiSkipBack aria-hidden />;
+const toEndIcon = <FiSkipForward aria-hidden />;
+const frameBackIcon = <LuStepBack aria-hidden />;
+const frameForwardIcon = <LuStepForward aria-hidden />;
+const previousKeyframeIcon = <FiKey aria-hidden className={styles['mirrored']} />;
+const nextKeyframeIcon = <FiKey aria-hidden />;
+const cropIcon = <FiCrop aria-hidden />;
+const textIcon = <FiType aria-hidden />;
+
 /** The playhead's time. Its own component, so playing and scrubbing render these few characters and nothing else. */
 function CurrentTime({ timeStore, format, getFrameCount }: { timeStore: TimeStore, format: (seconds: number) => string, getFrameCount: ((seconds: number) => number | undefined) | undefined }) {
   const time = useRelevantTime(timeStore);
@@ -58,6 +68,38 @@ const SplitButton = memo(({ timeStore, canSplitAt, onClick, title, titleNoClip, 
     >
       <FiScissors aria-hidden />
     </Button>
+  );
+});
+
+/** Selects the segment before or after the current one, with that one's number in its colour. */
+// eslint-disable-next-line react/display-name
+const JumpSegmentButton = memo(({ direction, index, seg, onSelect, tipKeys }: {
+  direction: -1 | 1,
+  /** The segment it goes to: its place, and itself (undefined with none there). */
+  index: number,
+  seg: StateSegment | undefined,
+  onSelect: (newIndex: number) => void,
+  tipKeys: string | undefined,
+}) => {
+  const { t } = useTranslation();
+  const { getSegColor } = useSegColors();
+  const Chevron = direction > 0 ? FiChevronRight : FiChevronLeft;
+  // Its number's room is kept with no segment there, so the row (centred on Play) stays where it is.
+  const badge = <span className={styles['segNumber']} style={seg != null ? getSegBadgeStyle(getSegColor(seg)) : undefined}>{seg != null && index + 1}</span>;
+
+  return (
+    <IconButton
+      title={seg != null ? `${direction > 0 ? t('Select next segment') : t('Select previous segment')} (${index + 1})` : (direction > 0 ? t('No segment after this one') : t('No segment before this one'))}
+      tipKeys={seg != null ? tipKeys : undefined}
+      disabled={seg == null}
+      onClick={() => onSelect(index)}
+    >
+      <span className={styles['segJump']}>
+        {direction > 0 && badge}
+        <Chevron aria-hidden />
+        {direction < 0 && badge}
+      </span>
+    </IconButton>
   );
 });
 
@@ -179,35 +221,35 @@ function BottomBar({
   keyBindingByAction: Record<string, KeyBinding>;
 }) {
   const { t } = useTranslation();
-  const { getSegColor } = useSegColors();
   const { simpleMode } = useUserSettings();
-  // App's handlers change on many of its renders: the tools row and the Split button only render for what they show.
-  const stableHandlers = useStableHandlers({ onSplitClip, setOutputPlaybackRate, toggleWaveformMode, toggleShowThumbnails, toggleShowKeyframes, timelineToggleComfortZoom, increaseRotation, captureSnapshot, toggleLoopSelectedSegments, cleanupFilesDialog });
+  // App's handlers change on many of its renders: the tools row and the buttons only render for what they show.
+  const stableHandlers = useStableHandlers({
+    onSplitClip,
+    setOutputPlaybackRate,
+    toggleWaveformMode,
+    toggleShowThumbnails,
+    toggleShowKeyframes,
+    timelineToggleComfortZoom,
+    increaseRotation,
+    captureSnapshot,
+    toggleLoopSelectedSegments,
+    cleanupFilesDialog,
+    seekAbs,
+    setCutTime,
+    setCutStart,
+    setCutEnd,
+    jumpCutStart,
+    jumpCutEnd,
+    selectSegment: (index: number) => setCurrentSegIndex(index),
+    toStart: () => jumpTimelineStart(),
+    toEnd: () => jumpTimelineEnd(),
+    frameBack: () => shortStep(-1),
+    frameForward: () => shortStep(1),
+    previousKeyframe: () => seekClosestKeyframe(-1),
+    nextKeyframe: () => seekClosestKeyframe(1),
+  });
   // An action's real shortcut, shown as key caps by the app's tooltip next to the hint (data-tip-keys, TooltipLayer).
   const shortcutKeys = useCallback((action: string) => keyBindingByAction[action]?.keys, [keyBindingByAction]);
-
-  function renderJumpSegmentButton(direction: -1 | 1) {
-    const newIndex = currentSegIndexSafe + direction;
-    const seg = cutSegments[newIndex];
-    const Chevron = direction > 0 ? FiChevronRight : FiChevronLeft;
-    // Its number's room is kept with no segment there, so the row (centred on Play) stays where it is.
-    const badge = <span className={styles['segNumber']} style={seg != null ? getSegBadgeStyle(getSegColor(seg)) : undefined}>{seg != null && newIndex + 1}</span>;
-
-    return (
-      <IconButton
-        title={seg != null ? `${direction > 0 ? t('Select next segment') : t('Select previous segment')} (${newIndex + 1})` : (direction > 0 ? t('No segment after this one') : t('No segment before this one'))}
-        tipKeys={seg != null ? shortcutKeys(direction > 0 ? 'jumpNextSegment' : 'jumpPrevSegment') : undefined}
-        disabled={seg == null}
-        onClick={() => setCurrentSegIndex(newIndex)}
-      >
-        <span className={styles['segJump']}>
-          {direction > 0 && badge}
-          <Chevron aria-hidden />
-          {direction < 0 && badge}
-        </span>
-      </IconButton>
-    );
-  }
 
   const showHours = (fileDuration ?? 0) >= 3600;
   const formatCurrentTime = useCallback((seconds: number) => (simpleMode
@@ -236,7 +278,7 @@ function BottomBar({
     </button>
   );
 
-  const cutTimeFieldProps = { disabled: !isFileOpened, currentCutSeg, startTimeOffset, seekAbs, setCutTime, formatTimecode, parseTimecode };
+  const cutTimeFieldProps = { disabled: !isFileOpened, currentCutSeg, startTimeOffset, seekAbs: stableHandlers.seekAbs, setCutTime: stableHandlers.setCutTime, formatTimecode, parseTimecode };
 
   const transport = (
     <div className={[styles['transport'], ...(simpleMode ? [] : [styles['transportAdvanced']])].join(' ')} style={{ opacity: isFileOpened ? 1 : 0.5 }}>
@@ -261,34 +303,34 @@ function BottomBar({
       {/* Simple mode keeps the middle to Play; Split sits with the other clip tools on the right. */}
       {simpleMode ? <div className={styles['transportCenter']}>{playButton}</div> : (
         <div className={styles['transportCenter']}>
-          <IconButton title={t('Jump to start of video')} tipKeys={shortcutKeys('jumpTimelineStart')} onClick={() => jumpTimelineStart()}>
-            <FiSkipBack aria-hidden />
+          <IconButton title={t('Jump to start of video')} tipKeys={shortcutKeys('jumpTimelineStart')} onClick={stableHandlers.toStart}>
+            {toStartIcon}
           </IconButton>
-          {renderJumpSegmentButton(-1)}
+          <JumpSegmentButton direction={-1} index={currentSegIndexSafe - 1} seg={cutSegments[currentSegIndexSafe - 1]} onSelect={stableHandlers.selectSegment} tipKeys={shortcutKeys('jumpPrevSegment')} />
           {/* eslint-disable-next-line react/jsx-props-no-spreading */}
-          <CutTimeField side="start" {...cutTimeFieldProps} cutTime={currentCutSeg?.start} onJump={jumpCutStart} jumpKeys={shortcutKeys('jumpCutStart')} onSet={setCutStart} setKeys={shortcutKeys('setCutStart')} />
+          <CutTimeField side="start" {...cutTimeFieldProps} cutTime={currentCutSeg?.start} onJump={stableHandlers.jumpCutStart} jumpKeys={shortcutKeys('jumpCutStart')} onSet={stableHandlers.setCutStart} setKeys={shortcutKeys('setCutStart')} />
           {keyframesEnabled && (
-            <IconButton title={t('Seek previous keyframe')} tipKeys={shortcutKeys('seekBackwardsKeyframe')} lit={onKeyframe} onClick={() => seekClosestKeyframe(-1)}>
-              <FiKey aria-hidden className={styles['mirrored']} />
+            <IconButton title={t('Seek previous keyframe')} tipKeys={shortcutKeys('seekBackwardsKeyframe')} lit={onKeyframe} onClick={stableHandlers.previousKeyframe}>
+              {previousKeyframeIcon}
             </IconButton>
           )}
-          <IconButton title={t('One frame back')} tipKeys={shortcutKeys('seekPreviousFrame')} onClick={() => shortStep(-1)}>
-            <LuStepBack aria-hidden />
+          <IconButton title={t('One frame back')} tipKeys={shortcutKeys('seekPreviousFrame')} onClick={stableHandlers.frameBack}>
+            {frameBackIcon}
           </IconButton>
           {playButton}
-          <IconButton title={t('One frame forward')} tipKeys={shortcutKeys('seekNextFrame')} onClick={() => shortStep(1)}>
-            <LuStepForward aria-hidden />
+          <IconButton title={t('One frame forward')} tipKeys={shortcutKeys('seekNextFrame')} onClick={stableHandlers.frameForward}>
+            {frameForwardIcon}
           </IconButton>
           {keyframesEnabled && (
-            <IconButton title={t('Seek next keyframe')} tipKeys={shortcutKeys('seekForwardsKeyframe')} lit={onKeyframe} onClick={() => seekClosestKeyframe(1)}>
-              <FiKey aria-hidden />
+            <IconButton title={t('Seek next keyframe')} tipKeys={shortcutKeys('seekForwardsKeyframe')} lit={onKeyframe} onClick={stableHandlers.nextKeyframe}>
+              {nextKeyframeIcon}
             </IconButton>
           )}
           {/* eslint-disable-next-line react/jsx-props-no-spreading */}
-          <CutTimeField side="end" {...cutTimeFieldProps} cutTime={currentCutSeg?.end} onJump={jumpCutEnd} jumpKeys={shortcutKeys('jumpCutEnd')} onSet={setCutEnd} setKeys={shortcutKeys('setCutEnd')} />
-          {renderJumpSegmentButton(1)}
-          <IconButton title={t('Jump to end of video')} tipKeys={shortcutKeys('jumpTimelineEnd')} onClick={() => jumpTimelineEnd()}>
-            <FiSkipForward aria-hidden />
+          <CutTimeField side="end" {...cutTimeFieldProps} cutTime={currentCutSeg?.end} onJump={stableHandlers.jumpCutEnd} jumpKeys={shortcutKeys('jumpCutEnd')} onSet={stableHandlers.setCutEnd} setKeys={shortcutKeys('setCutEnd')} />
+          <JumpSegmentButton direction={1} index={currentSegIndexSafe + 1} seg={cutSegments[currentSegIndexSafe + 1]} onSelect={stableHandlers.selectSegment} tipKeys={shortcutKeys('jumpNextSegment')} />
+          <IconButton title={t('Jump to end of video')} tipKeys={shortcutKeys('jumpTimelineEnd')} onClick={stableHandlers.toEnd}>
+            {toEndIcon}
           </IconButton>
         </div>
       )}
@@ -316,7 +358,7 @@ function BottomBar({
             aria-label={t('Zoom / Crop')}
             data-tip-keys={shortcutKeys('editCurrentSegmentCrop')}
           >
-            <FiCrop aria-hidden />
+            {cropIcon}
           </Button>
         )}
         {hasVideo && (
@@ -328,7 +370,7 @@ function BottomBar({
             aria-label={t('Add Text')}
             data-tip-keys={shortcutKeys('addTextOverlay')}
           >
-            <FiType aria-hidden />
+            {textIcon}
           </Button>
         )}
       </div>
