@@ -66,8 +66,16 @@ const ExpressionDialog = forwardRef<HTMLDivElement, Props>(({ onSubmit, examples
     const end = input.selectionEnd ?? start;
     // "segment.tags.*" stands for any tag: its name is still to be typed.
     const toInsert = variable.replace(/\*$/, '');
-    cursorAfterInsertRef.current = start + toInsert.length;
-    setValue(`${value.slice(0, start)}${toInsert}${value.slice(end)}`);
+    const cursor = start + toInsert.length;
+    const newValue = `${value.slice(0, start)}${toInsert}${value.slice(end)}`;
+    if (newValue === value) {
+      // Inserted over itself: nothing renders, so nothing would place the cursor.
+      input.focus();
+      input.setSelectionRange(cursor, cursor);
+      return;
+    }
+    cursorAfterInsertRef.current = cursor;
+    setValue(newValue);
   }, [value]);
 
   useLayoutEffect(() => {

@@ -170,8 +170,16 @@ function FileNameTemplateEditor(opts: {
     const start = input.selectionStart ?? text.length;
     const end = input.selectionEnd ?? start;
     const toInsert = formatVariable(variable === segTagsExample ? `${segTagsExample} ?? ''` : variable);
-    cursorAfterInsertRef.current = start + toInsert.length;
-    setText(`${text.slice(0, start)}${toInsert}${text.slice(end)}`);
+    const cursor = start + toInsert.length;
+    const newText = `${text.slice(0, start)}${toInsert}${text.slice(end)}`;
+    if (newText === text) {
+      // Inserted over itself: nothing renders, so nothing would place the cursor.
+      input.focus();
+      input.setSelectionRange(cursor, cursor);
+      return;
+    }
+    cursorAfterInsertRef.current = cursor;
+    setText(newText);
   }, [text]);
 
   useLayoutEffect(() => {
