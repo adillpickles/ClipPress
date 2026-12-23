@@ -145,6 +145,13 @@
   gap: .6rem;
 }
 
+/* The app's rounded ring instead of the browser's square one (white in dark, orange in light). */
+.clipBody:focus-visible {
+  outline: none;
+  border-radius: 9px;
+  box-shadow: var(--cp-focus-ring);
+}
+
 .clipBadge {
   flex-shrink: 0;
   min-width: 1.875rem;
