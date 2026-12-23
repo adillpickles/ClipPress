@@ -22,6 +22,7 @@ import { classifyFfprobeFailure, getFfprobeFailureDetail } from './util/ffprobeF
 import { UnsupportedFileError, UserFacingError } from '../errors';
 import mainApi from './mainApi';
 import { firstShelfThumbnail } from './shelfThumbnails';
+import { getExportedPictureArgs, getLastJpeg, hasNoPicture, parseExportedDuration } from './exportedFilePicture';
 import runCancellable from './util/ffmpegCancel';
 import { loadProbeFromDisk, saveProbe } from './timelineCacheIo';
 
@@ -565,13 +566,8 @@ async function renderThumbnail(filePath: string, timestamp: number, signal: Abor
   return URL.createObjectURL(blob);
 }
 
-/**
- * A small frame for the shelf: the first keyframe a second in (or the first frame of a shorter video). Keyframes
- * only and one decoding thread: most of the time goes on starting FFmpeg and opening the file, and a single
- * thread skips setting up a pool per process when several run at once. Hardware decoding was slower here (its
- * set-up costs more than decoding one frame).
- */
-export async function renderShelfThumbnail(filePath: string, signal: AbortSignal, height = 72) {
+/** The ways to make a JPEG of a video for firstShelfThumbnail, in turn. */
+function getThumbnailAttempts(filePath: string, signal: AbortSignal, height: number) {
   const attempt = (seekArgs: string[]) => async () => {
     const { stdout } = await runFfmpeg([
       '-hide_banner',
@@ -581,7 +577,6 @@ export async function renderShelfThumbnail(filePath: string, signal: AbortSignal
       '-map', '0:v:0',
       '-an', '-sn', '-dn',
       '-frames:v', '1',
-      // By default twice the shelf's 36 px, for sharp thumbnails on a 2x display.
       '-vf', `scale=-2:${height}`,
       '-q:v', '6',
       '-f', 'image2',
@@ -598,7 +593,41 @@ export async function renderShelfThumbnail(filePath: string, signal: AbortSignal
     const duration: number | undefined = await getDuration(filePath);
     return duration != null && duration > 2 ? attempt(['-ss', (duration * 0.8).toFixed(3)])() : undefined;
   };
-  return firstShelfThumbnail([attempt(['-skip_frame', 'nokey', '-ss', '1']), attempt([]), lateTry], signal);
+  return { keyframe: attempt(['-skip_frame', 'nokey', '-ss', '1']), first: attempt([]), late: lateTry };
+}
+
+/**
+ * A small frame for the shelf: the first keyframe a second in (or the first frame of a shorter video). Keyframes
+ * only and one decoding thread: most of the time goes on starting FFmpeg and opening the file, and a single
+ * thread skips setting up a pool per process when several run at once. Hardware decoding was slower here (its
+ * set-up costs more than decoding one frame).
+ */
+export async function renderShelfThumbnail(filePath: string, signal: AbortSignal) {
+  // Twice the shelf's 36 px, for sharp thumbnails on a 2x display.
+  const { keyframe, first, late } = getThumbnailAttempts(filePath, signal, 72);
+  return firstShelfThumbnail([keyframe, first, late], signal);
+}
+
+/**
+ * An exported file's picture (a blob URL), as big as the card after an export shows it, and its length, from one FFmpeg
+ * run; only a file that gives no picture that way takes the shelf's other two. No length where only ffprobe can tell it.
+ */
+export async function readExportedFile(filePath: string, signal: AbortSignal) {
+  const height = 270;
+  let log = '';
+  const inOneRun = async () => {
+    try {
+      const { stdout, stderr } = await runFfmpeg(getExportedPictureArgs({ filePath, height }), { cancelSignal: signal }, { logCli: false });
+      log = getStdioString(stderr);
+      return stdout.length > 0 ? URL.createObjectURL(safeCreateBlob(getLastJpeg(stdout), { type: 'image/jpeg' })) : undefined;
+    } catch (err) {
+      if (isExecaError(err)) log = getStdioString(err.stderr) ?? '';
+      throw err;
+    }
+  };
+  const { first, late } = getThumbnailAttempts(filePath, signal, height);
+  const thumbnail = await firstShelfThumbnail([inOneRun, ...[first, late].map((attempt) => async () => (hasNoPicture(log) ? undefined : attempt()))], signal);
+  return { thumbnail, duration: parseExportedDuration(log) };
 }
 
 export async function extractSubtitleTrack(filePath: string, streamId: number) {

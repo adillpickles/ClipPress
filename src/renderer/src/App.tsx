@@ -3665,18 +3665,20 @@ function App() {
    * and the recording only closes once the result is dismissed, so the next clip is one click away.
    */
   // A batch running ("Export N edited"): each recording's export adds its files here instead of showing its own result.
-  const exportBatchRef = useRef<{ exported: string[], failed: string[], warnings: string[], cancelled: boolean }>();
+  const exportBatchRef = useRef<{ exported: string[], sizes: Map<string, number>, failed: string[], warnings: string[], cancelled: boolean }>();
 
-  const finishExport = useCallback(({ exportedPaths, warnings, mergedPath, closeAfter, showResult }: {
+  const finishExport = useCallback(({ exportedPaths, sizes, warnings, mergedPath, closeAfter, showResult }: {
     exportedPaths: string[],
+    sizes: ReadonlyMap<string, number>,
     warnings: string[],
     mergedPath?: string | undefined,
     closeAfter: boolean,
-    showResult: (extras: { autoCopied?: Promise<boolean> | undefined, nextClipName?: string | undefined, mergedPath?: string | undefined, originalPath?: string | undefined }) => Promise<'next' | undefined>,
+    showResult: (extras: { sizes: ReadonlyMap<string, number>, autoCopied?: Promise<boolean> | undefined, nextClipName?: string | undefined, mergedPath?: string | undefined, originalPath?: string | undefined }) => Promise<'next' | undefined>,
   }) => {
     const batch = exportBatchRef.current;
     if (batch != null) {
       batch.exported.push(...exportedPaths);
+      sizes.forEach((size, path) => batch.sizes.set(path, size));
       // Each recording's warnings show on the one result, under its name.
       if (filePath != null) batch.warnings.push(...warnings.map((warning) => `${basename(filePath)}: ${warning}`));
       setBatchProtectedPaths((paths) => [...paths, ...exportedPaths]);
@@ -3690,7 +3692,7 @@ function App() {
       })
       : undefined;
     const next = simpleMode && exportedPaths.length > 0 ? nextClip : undefined;
-    const result = hideAllNotifications ? undefined : showResult({ autoCopied, nextClipName: next?.name, mergedPath, originalPath: filePath });
+    const result = hideAllNotifications ? undefined : showResult({ sizes, autoCopied, nextClipName: next?.name, mergedPath, originalPath: filePath });
     if (result == null || next == null) {
       if (closeAfter) closeCurrentFileAfterExport();
       return;
@@ -3709,12 +3711,14 @@ function App() {
   const keepNonEmptyExports = useCallback(async (paths: string[], warnings: Set<string>) => {
     const sizes = await Promise.all(paths.map(async (path) => lstat(path).then((stats: { size: number }) => Number(stats.size), () => undefined)));
     const empty = paths.filter((_path, index) => sizes[index] != null && sizes[index]! < emptyExportBytes);
-    if (empty.length === 0) return { kept: paths, removedAny: false };
+    // For the result, which shows them.
+    const keptSizes = new Map(paths.flatMap((path, index) => (sizes[index] != null ? [[path, sizes[index]!] as const] : [])));
+    if (empty.length === 0) return { kept: paths, sizes: keptSizes, removedAny: false };
     await tryDeleteFiles(empty);
     if (empty.length === paths.length) throw new EmptyExportError();
     for (const path of empty) warnings.add(i18n.t('{{file}} came out empty and was removed.', { file: basename(path) }));
     // A file removed: not every planned file was made, so the original is never recycled for this export.
-    return { kept: paths.filter((path) => !empty.includes(path)), removedAny: true };
+    return { kept: paths.filter((path) => !empty.includes(path)), sizes: keptSizes, removedAny: true };
   }, [tryDeleteFiles]);
 
   /**
@@ -4779,7 +4783,7 @@ function App() {
         );
         appendSizeLimitedResultNotices(finalizedResults, notices, warnings, !exportGpuAcceleration);
 
-        const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(finalizedResults.filter((result) => result.created).map((result) => result.path), warnings);
+        const { kept: exportedPaths, sizes: exportedSizes, removedAny: removedEmptyExports } = await keepNonEmptyExports(finalizedResults.filter((result) => result.created).map((result) => result.path), warnings);
 
         if (firstCreatedResult != null && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
 
@@ -4817,6 +4821,7 @@ function App() {
         const mergedFinal = willMerge ? finalizedResults.at(-1) : undefined;
         finishExport({
           exportedPaths,
+          sizes: exportedSizes,
           warnings: [...warnings],
           mergedPath: mergedFinal?.created ? mergedFinal.path : undefined,
           closeAfter: newCleanupChoices == null && !closedForRecycling && exportedPaths.length > 0 && !cleanupChoices.cleanupAfterExport && simpleMode && cleanupChoices.closeFile,
@@ -5053,7 +5058,7 @@ function App() {
         }
 
         await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, merged: mergedResult, signal: exportAbort.signal, warnings });
-        const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
+        const { kept: exportedPaths, sizes: exportedSizes, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
 
         if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
 
@@ -5089,6 +5094,7 @@ function App() {
         if (!hideAllNotifications) showOsNotification(i18n.t(exportedPaths.length > 0 ? 'Export finished' : 'No new files were written'));
         finishExport({
           exportedPaths,
+          sizes: exportedSizes,
           warnings: [...warnings],
           mergedPath: mergedResult?.created ? mergedResult.path : undefined,
           closeAfter: newCleanupChoices == null && !closedForRecycling && exportedPaths.length > 0 && !cleanupChoices.cleanupAfterExport && simpleMode && cleanupChoices.closeFile,
@@ -5324,7 +5330,7 @@ function App() {
 
       // Note: this should be after cleanup, so we don't accidentally open two dialogs at the same time, leading to error *and* success dialog simultaneously https://github.com/mifi/lossless-cut/issues/2609
       await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, merged: mergedResult, signal: exportAbort.signal, warnings });
-      const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
+      const { kept: exportedPaths, sizes: exportedSizes, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
 
       if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
 
@@ -5360,6 +5366,7 @@ function App() {
       if (!hideAllNotifications) showOsNotification(i18n.t(exportedPaths.length > 0 ? 'Export finished' : 'No new files were written'));
       finishExport({
         exportedPaths,
+        sizes: exportedSizes,
         warnings: [...warnings],
         mergedPath: mergedResult?.created ? mergedResult.path : undefined,
         closeAfter: newCleanupChoices == null && !closedForRecycling && exportedPaths.length > 0 && !cleanupChoices.cleanupAfterExport && simpleMode && cleanupChoices.closeFile,
@@ -6484,7 +6491,7 @@ function App() {
     setExportConfirmOpen(false);
     if (paths == null || paths.length === 0) return;
     const startPath = filePathNowRef.current;
-    const batch = { exported: [] as string[], failed: [] as string[], warnings: [] as string[], cancelled: false };
+    const batch = { exported: [] as string[], sizes: new Map<string, number>(), failed: [] as string[], warnings: [] as string[], cancelled: false };
     // "Sound off" or "Picture off" chosen in the options holds for every recording, not only the one that was open.
     const startStreams = startPath != null ? allFilesMetaRef.current[startPath]?.streams : undefined;
     const startKept = startPath != null ? copyStreamIdsByFileRef.current[startPath] : undefined;
@@ -6562,6 +6569,7 @@ function App() {
     if (!hideAllNotifications) {
       openCutFinishedDialog({
         filePaths: batch.exported,
+        sizes: batch.sizes,
         warnings: [...batch.failed.map((name) => i18n.t('{{file}} couldn\'t be exported.', { file: name })), ...batch.warnings],
         notices: [],
         showAdvice: false,
