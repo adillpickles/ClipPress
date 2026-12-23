@@ -432,6 +432,11 @@
   outline: none;
 }
 
+/* Beside the tick box, as the title it takes the place of. */
+.clipDetailed .clipNameInput {
+  width: calc(100% - 1.35rem + .3rem);
+}
+
 .includeToggle {
   all: unset;
   flex-shrink: 0;

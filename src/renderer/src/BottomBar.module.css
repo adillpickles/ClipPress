@@ -173,8 +173,9 @@
   line-height: 1;
 }
 
-/* The time on two lines, the frame and the length under it: the row stays one line, with Play in the middle. */
-@container controls (810px <= width < 1120px) {
+/* The time on two lines, the frame and the length under it: the row stays one line, with Play in the middle (and in the
+   very narrowest, the buttons beside it have room). */
+@container controls (810px <= width < 1120px) or (width < 340px) {
   .transportAdvanced .timeDisplay {
     display: grid;
     grid-template-columns: auto 1fr;

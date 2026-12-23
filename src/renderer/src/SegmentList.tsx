@@ -430,7 +430,7 @@ const Segment = memo(({
             <span className={styles['clipTitleRow']}>
               {/* In advanced mode a double click anywhere on the card goes to the segment's start. */}
               {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
-              <span className={[styles['clipTitle'], ...(name ? [] : [styles['clipTitleTime']])].join(' ')} onDoubleClick={simpleMode ? (e) => { e.stopPropagation(); startRenaming(); } : undefined}>{name || timeStr}</span>
+              <span className={[styles['clipTitle'], ...(simpleMode || name ? [] : [styles['clipTitleTime']])].join(' ')} onDoubleClick={simpleMode ? (e) => { e.stopPropagation(); startRenaming(); } : undefined}>{name || timeStr}</span>
               {/* Renames the title, so it sits right after it. Always in the tab order; shown on hover, focus and for the selected clip. */}
               {!invertCutSegments && (
                 <button

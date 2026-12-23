@@ -8775,8 +8775,8 @@ function App() {
                         )}
 
                         {/* The simple editor's sound controls are on its audio track; a recording without one has none. */}
-                        {!simpleMode && (
                         <div className={`no-user-select ${styles['previewButtons']}`}>
+                          {!simpleMode && (
                           <VolumeControl
                             playbackVolume={playbackVolume}
                             setPlaybackVolume={setPlaybackVolume}
@@ -8784,8 +8784,9 @@ function App() {
                             audioGainControls={previewAudioGainControls}
                             onAudioGainChange={updateAudioGainForStream}
                           />
+                          )}
 
-                          {shouldShowPlaybackStreamSelector && (
+                          {!simpleMode && shouldShowPlaybackStreamSelector && (
                           <PlaybackStreamSelector
                             subtitleStreams={subtitleStreams}
                             videoStreams={videoStreams}
@@ -8805,7 +8806,6 @@ function App() {
                           />
                           )}
                         </div>
-                        )}
                       </div>
 
                       <div
