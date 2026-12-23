@@ -21,6 +21,9 @@ function formatAspect(width: number, height: number) {
   return named != null ? `${named[0]}:${named[1]}` : `${aspect.toFixed(2)}:1`;
 }
 
+/** In a frame narrower than this, the toolbar would lie over the bottom corners: it sits a little higher then. */
+const toolbarClearWidth = 760;
+
 /** A small outline of a shape, for its menu entry. */
 function ShapeGlyph({ aspect }: { aspect: number }) {
   const size = 14;
@@ -328,92 +331,93 @@ export default function SegmentCropPreview({ children, frameContent, videoWidth,
             ))}
           </div>
         )}
-
-        {editing && (
-          <div className={styles['toolbar']} role="group" aria-label={t('Zoom and crop controls')} data-dragging={dragging}>
-            {onShapeChange != null && shapeOptions.length > 1 && (
-              <>
-                <div className={styles['shapeWrap']}>
-                  <button
-                    type="button"
-                    className={styles['shapeButton']}
-                    onClick={() => setShapeMenuOpen((open) => !open)}
-                    aria-haspopup="menu"
-                    aria-expanded={shapeMenuOpen}
-                    title={t('Shape of the video')}
-                  >
-                    <ShapeGlyph aspect={getCropShapeAspect(shape, dimensions.width, dimensions.height)} />
-                    <span>{shape === 'original' ? t('Original') : shape}</span>
-                    <FiChevronDown aria-hidden />
-                  </button>
-                  {shapeMenuOpen && (
-                    <div
-                      className={styles['shapeMenu']}
-                      role="menu"
-                      aria-label={t('Shape of the video')}
-                      onKeyDown={(event) => {
-                        if (event.key !== 'Escape') return;
-                        event.stopPropagation();
-                        setShapeMenuOpen(false);
-                      }}
-                    >
-                      {shapeOptions.map((option) => (
-                        <button
-                          key={option}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={option === shape}
-                          className={styles['shapeItem']}
-                          onClick={() => {
-                            setShapeMenuOpen(false);
-                            if (option !== shape) {
-                              cancelGesture();
-                              onShapeChange(option);
-                            }
-                          }}
-                        >
-                          <ShapeGlyph aspect={getCropShapeAspect(option, dimensions.width, dimensions.height)} />
-                          <span>{{ original: t('Original'), '9:16': t('Vertical'), '1:1': t('Square'), '4:5': t('Portrait'), '16:9': t('Wide') }[option]}</span>
-                          <span className={styles['shapeRatio']}>{option === 'original' ? formatAspect(dimensions.width, dimensions.height) : option}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <span className={styles['divider']} />
-              </>
-            )}
-            <button type="button" className={styles['iconButton']} onClick={() => setZoom((current) => stepCropZoom(current, -1), true)} disabled={zoom <= 1.001} title={t('Zoom out')} aria-label={t('Zoom out')}><FiZoomOut aria-hidden /></button>
-            <input
-              className={styles['slider']}
-              type="range"
-              min={0}
-              max={cropZoomSliderSteps}
-              step={1}
-              value={cropZoomToSlider(zoom)}
-              aria-label={t('Zoom')}
-              aria-valuetext={`${Math.round(zoom * 100)}%`}
-              onPointerDown={settleZoom}
-              onChange={(event) => { const value = sliderToCropZoom(Number(event.target.value)); setZoom(() => value, false); }}
-              onPointerUp={settleZoom}
-              onKeyUp={settleZoom}
-              onBlur={settleZoom}
-              onKeyDown={(event) => event.stopPropagation()}
-            />
-            <button type="button" className={styles['iconButton']} onClick={() => setZoom((current) => stepCropZoom(current, 1), true)} disabled={zoom >= maxZoom - 0.001} title={t('Zoom in')} aria-label={t('Zoom in')}><FiZoomIn aria-hidden /></button>
-            <output className={styles['zoomValue']}>{Math.round(zoom * 100)}%</output>
-            {onMagnify != null && (
-              <button type="button" className={styles['shapeButton']} onClick={() => { finish(); onMagnify(); }} title={t('Enlarge a part of the picture for a while')}>
-                <FiSearch aria-hidden />
-                <span>{t('Magnify')}</span>
-              </button>
-            )}
-            <span className={styles['divider']} />
-            <button type="button" className={styles['textButton']} onClick={() => { cancelGesture(); onChange(getFullCrop(crop)); }} disabled={zoom <= 1.001 && isSameSegmentCrop(currentCrop, getFullCrop(crop))}>{t('Reset')}</button>
-            <button type="button" className={styles['doneButton']} onClick={finish} title={t('Done')} data-tip-keys={doneKeys}>{t('Done')}</button>
-          </div>
-        )}
       </div>
+
+      {/* Over the preview rather than inside the frame, which can be narrower than the bar (a vertical video). */}
+      {editing && (
+        <div className={styles['toolbar']} style={{ bottom: Math.max(0, (size.height - surfaceHeight) / 2) + (surfaceWidth < toolbarClearWidth ? 30 : 14) }} role="group" aria-label={t('Zoom and crop controls')} data-dragging={dragging} onWheel={onWheel}>
+          {onShapeChange != null && shapeOptions.length > 1 && (
+            <>
+              <div className={styles['shapeWrap']}>
+                <button
+                  type="button"
+                  className={styles['shapeButton']}
+                  onClick={() => setShapeMenuOpen((open) => !open)}
+                  aria-haspopup="menu"
+                  aria-expanded={shapeMenuOpen}
+                  title={t('Shape of the video')}
+                >
+                  <ShapeGlyph aspect={getCropShapeAspect(shape, dimensions.width, dimensions.height)} />
+                  <span>{shape === 'original' ? t('Original') : shape}</span>
+                  <FiChevronDown aria-hidden />
+                </button>
+                {shapeMenuOpen && (
+                  <div
+                    className={styles['shapeMenu']}
+                    role="menu"
+                    aria-label={t('Shape of the video')}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Escape') return;
+                      event.stopPropagation();
+                      setShapeMenuOpen(false);
+                    }}
+                  >
+                    {shapeOptions.map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={option === shape}
+                        className={styles['shapeItem']}
+                        onClick={() => {
+                          setShapeMenuOpen(false);
+                          if (option !== shape) {
+                            cancelGesture();
+                            onShapeChange(option);
+                          }
+                        }}
+                      >
+                        <ShapeGlyph aspect={getCropShapeAspect(option, dimensions.width, dimensions.height)} />
+                        <span>{{ original: t('Original'), '9:16': t('Vertical'), '1:1': t('Square'), '4:5': t('Portrait'), '16:9': t('Wide') }[option]}</span>
+                        <span className={styles['shapeRatio']}>{option === 'original' ? formatAspect(dimensions.width, dimensions.height) : option}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <span className={styles['divider']} />
+            </>
+          )}
+          <button type="button" className={styles['iconButton']} onClick={() => setZoom((current) => stepCropZoom(current, -1), true)} disabled={zoom <= 1.001} title={t('Zoom out')} aria-label={t('Zoom out')}><FiZoomOut aria-hidden /></button>
+          <input
+            className={styles['slider']}
+            type="range"
+            min={0}
+            max={cropZoomSliderSteps}
+            step={1}
+            value={cropZoomToSlider(zoom)}
+            aria-label={t('Zoom')}
+            aria-valuetext={`${Math.round(zoom * 100)}%`}
+            onPointerDown={settleZoom}
+            onChange={(event) => { const value = sliderToCropZoom(Number(event.target.value)); setZoom(() => value, false); }}
+            onPointerUp={settleZoom}
+            onKeyUp={settleZoom}
+            onBlur={settleZoom}
+            onKeyDown={(event) => event.stopPropagation()}
+          />
+          <button type="button" className={styles['iconButton']} onClick={() => setZoom((current) => stepCropZoom(current, 1), true)} disabled={zoom >= maxZoom - 0.001} title={t('Zoom in')} aria-label={t('Zoom in')}><FiZoomIn aria-hidden /></button>
+          <output className={styles['zoomValue']}>{Math.round(zoom * 100)}%</output>
+          {onMagnify != null && (
+            <button type="button" className={styles['shapeButton']} onClick={() => { finish(); onMagnify(); }} title={t('Enlarge a part of the picture for a while')}>
+              <FiSearch aria-hidden />
+              <span>{t('Magnify')}</span>
+            </button>
+          )}
+          <span className={styles['divider']} />
+          <button type="button" className={styles['textButton']} onClick={() => { cancelGesture(); onChange(getFullCrop(crop)); }} disabled={zoom <= 1.001 && isSameSegmentCrop(currentCrop, getFullCrop(crop))}>{t('Reset')}</button>
+          <button type="button" className={styles['doneButton']} onClick={finish} title={t('Done')} data-tip-keys={doneKeys}>{t('Done')}</button>
+        </div>
+      )}
     </div>
   );
 }
