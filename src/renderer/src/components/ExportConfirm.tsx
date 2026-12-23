@@ -202,7 +202,7 @@ function renderNoticeIcon(
         flexShrink: '0',
         fontSize: '.8em',
         verticalAlign: 'baseline',
-        color: 'var(--accent-10)',
+        color: 'var(--cp-info-icon)',
         ...style,
       }}
     />

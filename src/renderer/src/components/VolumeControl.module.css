@@ -101,7 +101,7 @@
 
 .slider {
   width: 100%;
-  accent-color: var(--accent-9);
+  accent-color: var(--cp-slider);
 }
 
 .resetButton {

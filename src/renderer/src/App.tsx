@@ -8519,7 +8519,7 @@ function App() {
 
   const rootClass = useMemo(
     () => [
-      ...(darkMode ? ['dark-theme'] : []),
+      darkMode ? 'dark-theme' : 'light-theme',
       ...(prefersReducedMotion ? ['no-animations'] : []),
     ].join(' '),
     [darkMode, prefersReducedMotion],

@@ -116,7 +116,7 @@
 
 .slider {
   width: 100%;
-  accent-color: var(--cp-accent);
+  accent-color: var(--cp-slider);
 }
 
 .divider {

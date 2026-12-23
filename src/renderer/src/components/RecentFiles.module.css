@@ -86,6 +86,15 @@
   opacity: .55;
 }
 
+/* Dimmed this far, the folder can't be read on a light row: grey text and the badge say it. */
+:global(.light-theme) .missing .text {
+  opacity: 1;
+}
+
+:global(.light-theme) .missing .name {
+  color: var(--cp-text-subtle);
+}
+
 .icon {
   flex-shrink: 0;
   color: var(--cp-text-subtle);
