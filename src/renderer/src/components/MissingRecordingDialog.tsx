@@ -1,7 +1,7 @@
 import type { MouseEventHandler } from 'react';
 import { useCallback, useRef } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiFilm } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import * as AlertDialog from './AlertDialog';
 import * as Dialog from './Dialog';

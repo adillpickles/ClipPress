@@ -1,7 +1,7 @@
 import type { CSSProperties, MutableRefObject, PointerEvent as ReactPointerEvent, ReactNode, WheelEvent as ReactWheelEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiChevronDown, FiSearch, FiZoomIn, FiZoomOut } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import type { CropCorner, CropShape, SegmentCrop } from '../segmentCrop';
 import { cropZoomSliderSteps, cropZoomToSlider, getCropShapeAspect, getCropZoom, getFullCrop, getSegmentCropPixels, isSameSegmentCrop, minCropSize, moveSegmentCrop, resizeSegmentCrop, sliderToCropZoom, stepCropZoom, zoomSegmentCrop } from '../segmentCrop';

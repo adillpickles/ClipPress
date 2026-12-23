@@ -1,6 +1,6 @@
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FaExclamationTriangle } from 'react-icons/fa';
+import useTranslation from '../hooks/useTranslation';
 
 import * as Dialog from './Dialog';
 import { DialogButton } from './Button';

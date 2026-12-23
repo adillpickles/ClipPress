@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiCheckCircle, FiDownload, FiRotateCw, FiX } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import useUpdateStatus from '../hooks/useUpdateStatus';
 import { isStoreBuild } from '../util';

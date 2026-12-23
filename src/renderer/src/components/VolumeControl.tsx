@@ -1,7 +1,7 @@
 import type { ChangeEventHandler } from 'react';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { FaUndo, FaVolumeMute, FaVolumeUp } from 'react-icons/fa';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import Button from './Button';
 import styles from './VolumeControl.module.css';

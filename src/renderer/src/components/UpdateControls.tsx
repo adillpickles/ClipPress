@@ -1,4 +1,4 @@
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import mainApi from '../mainApi';
 import Button from './Button';

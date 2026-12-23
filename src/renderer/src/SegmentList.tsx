@@ -5,7 +5,7 @@ import { FiCheck, FiEdit2, FiMoreHorizontal } from 'react-icons/fi';
 import { LuPanelRightClose } from 'react-icons/lu';
 import { AiOutlineSplitCells } from 'react-icons/ai';
 import { motion, useReducedMotionConfig } from 'motion/react';
-import { useTranslation, Trans } from 'react-i18next';
+import { Trans } from 'react-i18next';
 import type { DragEndEvent, DragStartEvent, UniqueIdentifier } from '@dnd-kit/core';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable';
@@ -15,6 +15,7 @@ import type { Range } from '@tanstack/react-virtual';
 import { CSS } from '@dnd-kit/utilities';
 import invariant from 'tiny-invariant';
 import prettyBytes from 'pretty-bytes';
+import useTranslation from './hooks/useTranslation';
 
 import useContextMenu from './hooks/useContextMenu';
 import useUserSettings from './hooks/useUserSettings';

@@ -3,9 +3,9 @@ import { memo, useRef, useMemo, useCallback, useEffect, useLayoutEffect, useStat
 import { flushSync } from 'react-dom';
 import { useMotionValue, useSpring } from 'motion/react';
 import debounce from 'lodash/debounce';
-import { useTranslation } from 'react-i18next';
 import invariant from 'tiny-invariant';
 import { FiMusic, FiZoomIn } from 'react-icons/fi';
+import useTranslation from './hooks/useTranslation';
 import { useCommandedTime, type TimeStore } from './timeStore';
 
 import TimelineSeg from './TimelineSeg';

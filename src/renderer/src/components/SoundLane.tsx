@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { FiMusic, FiVolumeX, FiX } from 'react-icons/fi';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import { peakBetween } from '../audioPeaks';
 import type { AudioPeaks } from '../audioPeaks';

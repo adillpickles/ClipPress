@@ -1,9 +1,9 @@
 import type { ReactNode, SetStateAction, Dispatch } from 'react';
 import { memo, Fragment, useEffect, useMemo, useCallback, useState, useRef } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FaPlus, FaStepForward, FaStepBackward, FaUndo, FaTrash, FaSave, FaHammer } from 'react-icons/fa';
 import groupBy from 'lodash/groupBy';
 import { AnimatePresence, motion } from 'motion/react';
+import useTranslation from '../hooks/useTranslation';
 
 import useUserSettings from '../hooks/useUserSettings';
 import SetCutpointButton from './SetCutpointButton';

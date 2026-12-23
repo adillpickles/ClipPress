@@ -3,8 +3,8 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import type { MotionStyle } from 'motion/react';
 import { motion, AnimatePresence } from 'motion/react';
 import { FaTrashAlt } from 'react-icons/fa';
-import { useTranslation } from 'react-i18next';
 import type { ColorInstance } from 'color';
+import useTranslation from './hooks/useTranslation';
 
 import useUserSettings from './hooks/useUserSettings';
 import { useSegColors } from './contexts';

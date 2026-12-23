@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FiCheck, FiChevronRight } from 'react-icons/fi';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import renderKeys from './renderKeys';
 import { confirmIdleMs, confirmLockMs } from './ConfirmButton';

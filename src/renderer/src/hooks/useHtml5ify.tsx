@@ -1,8 +1,8 @@
 import type { ChangeEventHandler } from 'react';
 import { useState, useCallback } from 'react';
 import i18n from 'i18next';
-import { useTranslation } from 'react-i18next';
 import { FiChevronDown, FiChevronRight } from 'react-icons/fi';
+import useTranslation from './useTranslation';
 
 import type { Html5ifyMode } from '../../../common/types';
 import { DirectoryAccessDeclinedError } from '../../errors';

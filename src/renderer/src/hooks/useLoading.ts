@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import useTranslation from './useTranslation';
 import { abortFfmpegs } from '../ffmpeg';
 import type { ExportPhase } from '../exportTitleLines';
 

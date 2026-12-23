@@ -1,7 +1,7 @@
 import type { ComponentProps } from 'react';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { FiChevronRight, FiEdit2, FiList, FiSettings } from 'react-icons/fi';
-import { useTranslation } from 'react-i18next';
+import useTranslation from './hooks/useTranslation';
 import Button from './components/Button';
 import ShelfButton from './components/ShelfButton';
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiLoader } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import styles from './PreviewSpinner.module.css';
 

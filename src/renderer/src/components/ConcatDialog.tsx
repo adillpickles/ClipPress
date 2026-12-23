@@ -1,10 +1,10 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { memo, useState, useCallback, useEffect, useId, useMemo } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FaExclamationTriangle } from 'react-icons/fa';
 import { FiAlertTriangle, FiCheck, FiChevronDown, FiChevronRight } from 'react-icons/fi';
 import invariant from 'tiny-invariant';
 import pMap from 'p-map';
+import useTranslation from '../hooks/useTranslation';
 
 import type { FileFfprobeMeta } from '../ffmpeg';
 import { readFileFfprobeMeta, getDefaultOutFormat, mapRecommendedDefaultFormat } from '../ffmpeg';

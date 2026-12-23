@@ -1,6 +1,5 @@
 import type { DragEventHandler, PointerEvent as ReactPointerEvent } from 'react';
 import { memo, useCallback, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { motion } from 'motion/react';
 import { FaSortAlphaDown, FaSortAlphaUp } from 'react-icons/fa';
 import { FiX } from 'react-icons/fi';
@@ -8,6 +7,7 @@ import type { DragEndEvent, DragStartEvent, UniqueIdentifier } from '@dnd-kit/co
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
+import useTranslation from '../hooks/useTranslation';
 
 import BatchFile from './BatchFile';
 import Button from './Button';

@@ -1,7 +1,7 @@
 import type { CSSProperties, MouseEventHandler } from 'react';
 import { forwardRef } from 'react';
 import { FiShare } from 'react-icons/fi';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import useUserSettings from '../hooks/useUserSettings';
 import type { SegmentToExport } from '../types';

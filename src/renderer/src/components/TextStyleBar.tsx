@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiCheck, FiChevronDown, FiMinus, FiPlus, FiSearch } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import type { TextOverlayStyle } from '../textOverlays';
 import { defaultTextOverlayColor, getTextOverlayFontFamily } from '../textOverlays';

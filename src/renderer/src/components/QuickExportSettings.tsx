@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Fragment, useCallback, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiPlus, FiX } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import useUserSettings from '../hooks/useUserSettings';
 import { newQuickExportPreset, normalizeQuickExportPresets, quickExportPresetActions, removeQuickExportPreset, defaultQuickExportPresets } from '../../../common/quickExport';

@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useRef } from 'react';
 import { FiVolumeX } from 'react-icons/fi';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import { peakBetween } from '../audioPeaks';
 import type { QuietStretch, StateSegment } from '../types';

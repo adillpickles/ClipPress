@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import pMap from 'p-map';
 import invariant from 'tiny-invariant';
-import { useTranslation } from 'react-i18next';
+import useTranslation from './useTranslation';
 
 import { isSpareSound, isStreamThumbnail, shouldCopyStreamByDefault } from '../util/streams';
 import type StreamsSelector from '../StreamsSelector';

@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { useTranslation } from 'react-i18next';
+import useTranslation from './useTranslation';
 
 import askToFindRecording from '../components/MissingRecordingDialog';
 import type { ShowGenericDialog, useDialog } from '../components/GenericDialog';

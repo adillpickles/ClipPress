@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, RefObject } from 'react';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import type { MagnifyOverlayClip, OverlayBox, OverlayClip } from '../types';
 import type { SegmentCrop } from '../segmentCrop';

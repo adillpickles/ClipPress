@@ -4,7 +4,7 @@ import i18n from 'i18next';
 import pMap from 'p-map';
 import invariant from 'tiny-invariant';
 import sortBy from 'lodash/sortBy';
-import { useTranslation } from 'react-i18next';
+import useTranslation from './useTranslation';
 
 import { fitCropToRatio } from '../segmentCrop';
 import type { SegmentCrop } from '../segmentCrop';

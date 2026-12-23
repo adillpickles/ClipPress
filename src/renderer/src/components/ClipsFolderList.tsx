@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiFolder, FiX } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import type { RecorderFolder } from '../clipsFolder';
 import type { ShelfFile } from '../shelf';

@@ -7,7 +7,6 @@ import type {
 } from 'react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MdRotate90DegreesCcw } from 'react-icons/md';
-import { useTranslation } from 'react-i18next';
 import { IoIosCamera, IoMdKey, IoMdSpeedometer } from 'react-icons/io';
 import {
   FaTrashAlt,
@@ -24,6 +23,7 @@ import { FiCrop, FiScissors, FiType, FiZoomIn, FiZoomOut } from 'react-icons/fi'
 import { GiSoundWaves } from 'react-icons/gi';
 // import useTraceUpdate from 'use-trace-update';
 import invariant from 'tiny-invariant';
+import useTranslation from './hooks/useTranslation';
 
 import {
   primaryTextColor,

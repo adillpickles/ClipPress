@@ -1,7 +1,7 @@
 import type { ComponentProps } from 'react';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { FiChevronDown, FiFolder } from 'react-icons/fi';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import AnchoredPopover from './AnchoredPopover';
 import Shelf from './Shelf';

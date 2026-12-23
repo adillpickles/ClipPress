@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiSearch } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import type { KeyBinding, KeyboardAction, MouseBinding, MouseGesture } from '../../../common/types';
 import defaultKeyBindings, { defaultMouseBindings } from '../../../common/defaultKeyBindings';

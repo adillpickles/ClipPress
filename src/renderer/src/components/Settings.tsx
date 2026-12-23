@@ -1,8 +1,8 @@
 import type { ChangeEventHandler, KeyboardEventHandler, ReactNode } from 'react';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { FiChevronRight, FiFolder, FiSearch } from 'react-icons/fi';
-import { useTranslation } from 'react-i18next';
 import invariant from 'tiny-invariant';
+import useTranslation from '../hooks/useTranslation';
 
 import AutoExportToggler from './AutoExportToggler';
 import Switch from './Switch';

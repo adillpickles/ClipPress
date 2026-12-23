@@ -1,6 +1,6 @@
-import { useTranslation } from 'react-i18next';
 import type { FormEventHandler, ReactNode } from 'react';
 import { forwardRef, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import useTranslation from '../hooks/useTranslation';
 
 import * as AlertDialog from './AlertDialog';
 import Button, { DialogButton } from './Button';

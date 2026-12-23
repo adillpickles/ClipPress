@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
-import { useTranslation } from 'react-i18next';
 import useInterval from 'react-use/lib/useInterval';
+import useTranslation from '../hooks/useTranslation';
 
 import Button from './Button';
 import formatClockTime from '../util/clockTime';

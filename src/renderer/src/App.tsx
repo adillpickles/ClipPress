@@ -9,7 +9,6 @@ import { FaRegTimesCircle } from 'react-icons/fa';
 import { MdRotate90DegreesCcw } from 'react-icons/md';
 import { AnimatePresence, MotionConfig } from 'motion/react';
 import i18n from 'i18next';
-import { useTranslation } from 'react-i18next';
 import { produce } from 'immer';
 import screenfull from 'screenfull';
 import type { IpcRendererEvent } from 'electron';
@@ -20,6 +19,7 @@ import omit from 'lodash/omit';
 import invariant from 'tiny-invariant';
 import type { SweetAlertOptions } from 'sweetalert2';
 import { nanoid } from 'nanoid';
+import useTranslation from './hooks/useTranslation';
 
 import useTimelineScroll from './hooks/useTimelineScroll';
 import useUserSettingsRoot from './hooks/useUserSettingsRoot';

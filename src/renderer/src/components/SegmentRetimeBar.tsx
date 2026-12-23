@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FaCaretDown } from 'react-icons/fa';
+import useTranslation from '../hooks/useTranslation';
 
 import { segmentSpeedPresets } from '../segmentSpeed';
 import { formatClipLength } from '../util/clockTime';

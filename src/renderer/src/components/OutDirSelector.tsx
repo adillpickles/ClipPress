@@ -1,6 +1,6 @@
-import { useTranslation } from 'react-i18next';
 import { useCallback, useMemo } from 'react';
 import { nanoid } from 'nanoid';
+import useTranslation from '../hooks/useTranslation';
 
 import * as Dialog from './Dialog';
 import useUserSettings from '../hooks/useUserSettings';

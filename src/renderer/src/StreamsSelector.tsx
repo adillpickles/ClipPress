@@ -6,7 +6,7 @@ import { GoFileBinary } from 'react-icons/go';
 import { FiBook, FiCheckSquare, FiChevronDown, FiEdit2, FiFilm, FiImage, FiInfo, FiMap, FiMoreHorizontal, FiPaperclip, FiPlus, FiScissors, FiShare, FiVolume2 } from 'react-icons/fi';
 import { MdSubtitles } from 'react-icons/md';
 import type { TFunction } from 'i18next';
-import { useTranslation } from 'react-i18next';
+import useTranslation from './hooks/useTranslation';
 
 import * as DropdownMenu from './components/DropdownMenu';
 import * as Dialog from './components/Dialog';

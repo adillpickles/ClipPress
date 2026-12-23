@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from 'react';
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiCode, FiFileText } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import * as Dialog from './Dialog';
 import useUserSettings from '../hooks/useUserSettings';

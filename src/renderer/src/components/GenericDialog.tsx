@@ -1,9 +1,9 @@
 import type { MouseEventHandler, ReactNode } from 'react';
 import React, { Fragment, memo, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useTranslation } from 'react-i18next';
 import invariant from 'tiny-invariant';
 import { useReducedMotionConfig } from 'motion/react';
+import useTranslation from '../hooks/useTranslation';
 
 import * as Dialog from './Dialog';
 import * as AlertDialog from './AlertDialog';
