@@ -5,40 +5,43 @@ import getAfterExportAction, { shouldCloseAfterExport, shouldRecycleEditsWithOri
 const defaults = { trashTmpFiles: true, askForCleanup: true, closeFile: true, cleanupAfterExport: false };
 
 describe('after export action', () => {
-  test('without the automatic clean-up, "Close the recording" closes it, in either editor', () => {
-    expect(getAfterExportAction(defaults)).toBe('close');
-    expect(getAfterExportAction({ ...defaults, closeFile: false })).toBe('nothing');
+  test('without the automatic clean-up, only the simple editor closes the recording', () => {
+    expect(getAfterExportAction(defaults, true)).toBe('close');
+    expect(getAfterExportAction(defaults, false)).toBe('nothing');
+    expect(getAfterExportAction({ ...defaults, closeFile: false }, true)).toBe('nothing');
     // The saved clean-up choices don't run on their own.
-    expect(getAfterExportAction({ ...defaults, askForCleanup: false, trashProjectFile: true })).toBe('close');
+    expect(getAfterExportAction({ ...defaults, askForCleanup: false, trashProjectFile: true }, true)).toBe('close');
   });
 
   test('asks first when "Ask me each time" is on', () => {
-    expect(getAfterExportAction({ ...defaults, cleanupAfterExport: true })).toBe('ask');
+    expect(getAfterExportAction({ ...defaults, cleanupAfterExport: true }, true)).toBe('ask');
   });
 
   test('otherwise names what the clean-up does', () => {
     const auto = { ...defaults, cleanupAfterExport: true, askForCleanup: false };
-    expect(getAfterExportAction(auto)).toBe('closeAndBinTemp');
-    expect(getAfterExportAction({ ...auto, trashProjectFile: true })).toBe('closeAndBinTempAndProject');
-    expect(getAfterExportAction({ ...auto, trashTmpFiles: false })).toBe('close');
-    expect(getAfterExportAction({ ...auto, trashTmpFiles: false, trashProjectFile: true })).toBe('closeAndBinProject');
-    expect(getAfterExportAction({ ...auto, trashTmpFiles: false, closeFile: false, trashProjectFile: true })).toBe('binProject');
-    expect(getAfterExportAction({ ...auto, trashTmpFiles: false, closeFile: false })).toBe('nothing');
-    expect(getAfterExportAction({ ...auto, closeFile: false })).toBe('binTemp');
-    expect(getAfterExportAction({ ...auto, closeFile: false, trashProjectFile: true })).toBe('binTempAndProject');
+    expect(getAfterExportAction(auto, true)).toBe('closeAndBinTemp');
+    expect(getAfterExportAction({ ...auto, trashProjectFile: true }, true)).toBe('closeAndBinTempAndProject');
+    expect(getAfterExportAction({ ...auto, trashTmpFiles: false }, true)).toBe('close');
+    expect(getAfterExportAction({ ...auto, trashTmpFiles: false, trashProjectFile: true }, true)).toBe('closeAndBinProject');
+    expect(getAfterExportAction({ ...auto, trashTmpFiles: false, closeFile: false, trashProjectFile: true }, true)).toBe('binProject');
+    expect(getAfterExportAction({ ...auto, trashTmpFiles: false, closeFile: false }, true)).toBe('nothing');
+    expect(getAfterExportAction({ ...auto, closeFile: false }, true)).toBe('binTemp');
+    expect(getAfterExportAction({ ...auto, closeFile: false, trashProjectFile: true }, true)).toBe('binTempAndProject');
   });
 
   test('leaves the original recording to its own switch', () => {
     const auto = { ...defaults, cleanupAfterExport: true, askForCleanup: false, trashTmpFiles: false };
-    expect(getAfterExportAction({ ...auto, trashSourceFile: true })).toBe('close');
+    expect(getAfterExportAction({ ...auto, trashSourceFile: true }, true)).toBe('close');
   });
 });
 
 describe('closing the recording after an export', () => {
-  const done = { cleanupChoices: defaults, cleanupRan: false, closedForRecycling: false, exportedCount: 1 };
+  const done = { simpleMode: true, cleanupChoices: defaults, cleanupRan: false, closedForRecycling: false, exportedCount: 1 };
 
   test('closes it with "Close the recording" ticked, once something was written', () => {
     expect(shouldCloseAfterExport(done)).toBe(true);
+    // Advanced mode keeps it open, as LosslessCut does.
+    expect(shouldCloseAfterExport({ ...done, simpleMode: false })).toBe(false);
     expect(shouldCloseAfterExport({ ...done, exportedCount: 0 })).toBe(false);
     expect(shouldCloseAfterExport({ ...done, cleanupChoices: { ...defaults, closeFile: false } })).toBe(false);
   });
