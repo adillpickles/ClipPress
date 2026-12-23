@@ -28,7 +28,7 @@ import type { AllFilesMeta, Chapter, CopyfileStreams, CustomTagsByFile, LiteFFpr
 import type { LossyMode } from '../../../main';
 import { UserFacingError } from '../../errors';
 import mainApi from '../mainApi';
-import { formatFfmpegNumber, getHwaccelArgs } from '../../../common/util';
+import { formatFfmpegNumber, getHwaccelArgs, parseFfprobeDuration } from '../../../common/util';
 import { getTempWorkDir } from '../util/tempFiles';
 
 const { join, resolve, dirname, extname, parse } = window.require('path');
@@ -299,8 +299,10 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
   const getOutputPlaybackRateArgs = useCallback(() => (outputPlaybackRate !== 1 ? ['-itsscale', String(1 / outputPlaybackRate)] : []), [outputPlaybackRate]);
 
-  const concatFiles = useCallback(async ({ paths, outDir, outPath, metadataFromPath, includeAllStreams, streams, outFormat, ffmpegExperimental, onProgress = () => undefined, preserveMovData, movFastStart, chapters, preserveMetadataOnMerge, videoTimebase, signal }: {
+  const concatFiles = useCallback(async ({ paths, outDir, outPath, metadataFromPath, includeAllStreams, streams, outFormat, ffmpegExperimental, onProgress = () => undefined, preserveMovData, movFastStart, chapters, preserveMetadataOnMerge, videoTimebase, signal, partDurations }: {
     paths: string[],
+    /** The paths' lengths in seconds, where they're known (as planned is good enough). */
+    partDurations?: readonly (number | undefined)[] | undefined,
     outDir: string | undefined,
     outPath: string,
     metadataFromPath: string,
@@ -328,8 +330,10 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
     console.log('Merging files', { paths }, 'to', outPath);
 
-    // Only for the progress bar: read side by side, not one after another before the join can start.
-    const durations = await pMap(paths, async (path) => (await getDuration(path)) ?? 0, { concurrency: 4 });
+    // Only for the progress bar, unless the joined file's date counts its length (one of the two date settings alone):
+    // then as the files say. Read side by side, not one after another before the join can start.
+    const isLengthInDate = treatOutputFileModifiedTimeAsStart != null && treatInputFileModifiedTimeAsStart !== treatOutputFileModifiedTimeAsStart;
+    const durations = await pMap(paths, async (path, index) => (isLengthInDate ? undefined : partDurations?.[index]) ?? (await getDuration(path)) ?? 0, { concurrency: 4 });
     const totalDuration = sum(durations);
 
     let chaptersPath: string | undefined;
@@ -1467,7 +1471,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     }
   }, [shouldSkipExistingFile, assertOutPathIsNotSource, isEncoding, filePath, lossyMode, losslessCutSingle, cutEncodeSmartPart, encCustomBitrate, concatFiles, enableOverwriteOutput, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart]);
 
-  const concatCutSegments = useCallback(async ({ customOutDir, outFormat, segmentPaths, ffmpegExperimental, onProgress, preserveMovData, movFastStart, chapterNames, preserveMetadataOnMerge, mergedOutFilePath, signal, alsoProtect }: {
+  const concatCutSegments = useCallback(async ({ customOutDir, outFormat, segmentPaths, ffmpegExperimental, onProgress, preserveMovData, movFastStart, chapterNames, preserveMetadataOnMerge, mergedOutFilePath, signal, alsoProtect, partDurations }: {
     customOutDir: string | undefined,
     outFormat: string | undefined,
     segmentPaths: string[],
@@ -1481,6 +1485,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     signal?: AbortSignal | undefined,
     /** More files the merged file must never replace (added files the parts were made from). */
     alsoProtect?: readonly (string | undefined)[] | undefined,
+    /** The parts' lengths in seconds, where they're known (not of copied clips, which can start earlier). */
+    partDurations?: readonly number[] | undefined,
   }) => {
     const outDir = getOutDir(customOutDir, filePath);
     await assertOutPathIsNotSource(mergedOutFilePath, [...segmentPaths, ...(alsoProtect ?? [])]);
@@ -1495,8 +1501,10 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     const metadataFromPath = segmentPaths[0];
     invariant(metadataFromPath != null);
     // need to re-read streams because may have changed
-    const { streams } = await readFileFfprobeMeta(metadataFromPath);
-    const { created } = await concatFiles({ paths: segmentPaths, outDir, outPath: mergedOutFilePath, metadataFromPath, outFormat, includeAllStreams: true, streams, ffmpegExperimental, onProgress, preserveMovData, movFastStart, chapters, preserveMetadataOnMerge, signal });
+    const { streams, format } = await readFileFfprobeMeta(metadataFromPath);
+    // The chapters are as long as the files, which were read for them.
+    const knownDurations = chapters?.map(({ start, end }) => end - start) ?? partDurations ?? [parseFfprobeDuration(format.duration)];
+    const { created } = await concatFiles({ paths: segmentPaths, partDurations: knownDurations, outDir, outPath: mergedOutFilePath, metadataFromPath, outFormat, includeAllStreams: true, streams, ffmpegExperimental, onProgress, preserveMovData, movFastStart, chapters, preserveMetadataOnMerge, signal });
     onProgress(1);
     return { path: mergedOutFilePath, created };
   }, [assertOutPathIsNotSource, concatFiles, filePath, shouldSkipExistingFile]);

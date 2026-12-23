@@ -5004,6 +5004,8 @@ function App() {
 
           const { segmentPaths, freshParts } = await getMergeInputs(outFiles, cutFileNames, mergedOutFilePath, (segments, names) => cutWithTexts(segments, names, onMergePartWritten));
           mergedResult = await concatCutSegments({
+            // Encoded, so each is exactly as long as its clip.
+            partDurations: segmentPaths.length === segmentsToExport.length ? segmentsToExport.map((segment) => getSegmentOutputDuration(segment, outputPlaybackRate, fileDuration)) : undefined,
             customOutDir,
             outFormat: fileFormat,
             segmentPaths,
