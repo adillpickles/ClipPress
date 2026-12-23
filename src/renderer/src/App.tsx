@@ -32,6 +32,7 @@ import useFfmpegOperations, {
 } from './hooks/useFfmpegOperations';
 import useKeyframes from './hooks/useKeyframes';
 import useClipStartKeyframes from './hooks/useClipStartKeyframes';
+import useKeyframeStepper from './hooks/useKeyframeStepper';
 import useWaveform from './hooks/useWaveform';
 import useKeyboard from './hooks/useKeyboard';
 import useFileFormatState from './hooks/useFileFormatState';
@@ -6336,8 +6337,23 @@ function App() {
     [],
   );
 
+  const stepKeyframe = useKeyframeStepper({
+    enabled: simpleMode && keyframesEnabled,
+    filePath,
+    videoStream: activeVideoStream,
+    detectedFps,
+    getRelevantTime,
+    commandedTimeRef,
+    seekAbs,
+  });
+
   const seekClosestKeyframe = useCallback(
     (direction: number) => {
+      // The simple editor has no list of them: it reads the ones around when asked.
+      if (simpleMode) {
+        stepKeyframe(direction);
+        return;
+      }
       // Look from one frame on, so a jump doesn't find the keyframe we're already at
       const step = detectedFps ? 1 / detectedFps : 0.1;
       const time = findNearestKeyFrameTime({
@@ -6347,7 +6363,7 @@ function App() {
       if (time == null) return;
       seekAbs(time);
     },
-    [detectedFps, findNearestKeyFrameTime, getRelevantTime, seekAbs],
+    [detectedFps, findNearestKeyFrameTime, getRelevantTime, seekAbs, simpleMode, stepKeyframe],
   );
 
   // Alt+← / → in the simple editor, which shows no keyframes: the clip edge before or after.

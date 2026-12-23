@@ -204,17 +204,22 @@ function findKeyframe(keyframes: Frame[], time: number, mode: FindKeyframeMode) 
   }
 }
 
-export async function findKeyframeNearTime({ filePath, streamIndex, time, mode }: { filePath: string, streamIndex: number, time: number, mode: FindKeyframeMode }) {
-  let keyframes = await readKeyframesAroundTime({ filePath, streamIndex, aroundTime: time, window: 10 });
-  let nearByKeyframe = findKeyframe(keyframes, time, mode);
-
-  if (!nearByKeyframe) {
-    keyframes = await readKeyframesAroundTime({ filePath, streamIndex, aroundTime: time, window: 60 });
-    nearByKeyframe = findKeyframe(keyframes, time, mode);
+/** `windows`: how many seconds around the time to read, one after the other until a keyframe is found. */
+export async function findKeyframeNearTime({ filePath, streamIndex, time, mode, windows = [10, 60], readKeyframes = readKeyframesAroundTime }: {
+  filePath: string,
+  streamIndex: number,
+  time: number,
+  mode: FindKeyframeMode,
+  windows?: readonly number[] | undefined,
+  readKeyframes?: typeof readKeyframesAroundTime | undefined,
+}) {
+  for (const window of windows) {
+    // eslint-disable-next-line no-await-in-loop
+    const keyframes = await readKeyframes({ filePath, streamIndex, aroundTime: time, window });
+    const nearByKeyframe = findKeyframe(keyframes, time, mode);
+    if (nearByKeyframe) return nearByKeyframe.time;
   }
-
-  if (!nearByKeyframe) return undefined;
-  return nearByKeyframe.time;
+  return undefined;
 }
 
 // todo this is not in use
