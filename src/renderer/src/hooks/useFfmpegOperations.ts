@@ -13,7 +13,7 @@ import { attachedPicDisposition, getEffectiveAvoidNegativeTs, getKeyframeCutSeek
 import type { ClipVolume } from '../util/audioGain';
 import { combineAudioGain, getVolumeFilter } from '../util/audioGain';
 import { needsSmartCut, getCodecParams } from '../smartcut';
-import makeClipsAFewAtATime, { gpuClipsAtOnce } from '../clipsSideBySide';
+import makeClipsAFewAtATime, { gpuClipsAtOnce, makeClipsTogether } from '../clipsSideBySide';
 import { getGuaranteedSegments, isDurationValid } from '../segments';
 import { getOverlayFontSize, getRotatedVideoDimensions, renderTextOverlayPng } from '../textOverlays';
 import { buildAddedAudioInputArgs, buildAudioMixFilter, buildMagnifySteps, buildOverlayImageInputArgs, chainSteps, getMagnifyAssets, getRelativeSegmentOverlapWindow, getSegmentMagnifyWindows, planOneRunJoin, streamReachesTime } from '../exportSegmentMath';
@@ -186,6 +186,9 @@ async function prepareTextOverlayAssets({
 
   return { assets, rotatedVideoDimensions, magnifyAssets: getMagnifyAssets(overlayClips, rotatedVideoDimensions) };
 }
+
+/** Clips exported as sound files made at once. */
+const soundFilesAtOnce = 3;
 
 async function pickRegularExportH264(signal: AbortSignal | undefined) {
   const capabilities = await waitUntilAborted(getSizeLimitedEncoderCapabilities(), signal);
@@ -1144,8 +1147,9 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
       progresses[index] = progress;
       onTotalProgress(sum(Object.values(progresses)) / segments.length);
     };
-    return pMap(segments, async (segment, index) => {
-      signal?.throwIfAborted();
+    const makeClip = async (index: number, clipSignal: AbortSignal) => {
+      clipSignal.throwIfAborted();
+      const segment: SegmentToExport = segments[index]!;
       const { start, end } = segment;
       const finalOutPath = join(outputDir, cutFileNames[index]!);
       await assertOutPathIsNotSource(finalOutPath, [filePath, ...addedAudioFiles]);
@@ -1182,7 +1186,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
       ];
       try {
         appendFfmpegCommandLog(ffmpegArgs);
-        const result = await runFfmpegWithProgress({ ffmpegArgs, duration: outputDuration, onProgress: (progress) => onSingleProgress(index, progress), signal });
+        const result = await runFfmpegWithProgress({ ffmpegArgs, duration: outputDuration, onProgress: (progress) => onSingleProgress(index, progress), signal: clipSignal });
         logStdoutStderr(result);
         await moveExportWithRetry(partialPath, finalOutPath, enableOverwriteOutput);
         onClipWritten?.(finalOutPath);
@@ -1192,7 +1196,9 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
       await transferTimestamps({ inPath: filePath, outPath: finalOutPath, cutFrom: start, cutTo: end, duration: undefined, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart });
       onSingleProgress(index, 1);
       return { path: finalOutPath, created: true };
-    }, { concurrency: 1 });
+    };
+    // A sound's encoder uses one processor core, so a few at a time finish sooner.
+    return makeClipsTogether({ count: segments.length, atOnce: soundFilesAtOnce, signal, makeClip });
   }, [appendFfmpegCommandLog, assertOutPathIsNotSource, enableOverwriteOutput, filePath, outputPlaybackRate, shouldSkipExistingFile, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart]);
 
   // inspired by https://gist.github.com/fernandoherreradelasheras/5eca67f4200f1a7cc8281747da08496e
@@ -1469,25 +1475,16 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     try {
       // Plain lossless cuts are mostly FFmpeg starting up and seeking, so two at a time finish sooner; encoding (smart
       // cut, lossy) keeps one, as it's already busy on every core.
-      // When a cut fails, no new one starts and the one still running is stopped; the error is reported once it has
-      // ended: nothing may still be writing (or need the chapters file) once the user can export again.
-      const stopOthers = new AbortController();
-      const clipSignal = signal != null ? AbortSignal.any([signal, stopOthers.signal]) : stopOthers.signal;
-      let failure: { error: unknown } | undefined;
-      const results = await pMap(segments, async (segment, i) => {
-        if (failure != null) return undefined;
-        try {
-          const result = await cutSegment(segment, i, clipSignal);
+      return await makeClipsTogether({
+        count: segments.length,
+        atOnce: isEncoding ? 1 : 2,
+        signal,
+        makeClip: async (i, clipSignal) => {
+          const result = await cutSegment(segments[i]!, i, clipSignal);
           if (result.created) onClipWritten?.(result.path);
           return result;
-        } catch (error) {
-          failure ??= { error };
-          stopOthers.abort();
-          return undefined;
-        }
-      }, { concurrency: isEncoding ? 1 : 2 });
-      if (failure != null) throw failure.error;
-      return results.map((result) => result!);
+        },
+      });
     } finally {
       if (chaptersPath) await tryDeleteFiles([chaptersPath]);
     }

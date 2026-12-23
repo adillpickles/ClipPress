@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import makeClipsAFewAtATime, { SideBySideEncodeFailedError } from './clipsSideBySide';
+import makeClipsAFewAtATime, { makeClipsTogether, SideBySideEncodeFailedError } from './clipsSideBySide';
 
 interface Made { index: number, onGpu: boolean }
 
@@ -173,5 +173,55 @@ describe('makeClipsAFewAtATime', () => {
     setTimeout(() => cancel.abort(), 8);
     await expect(done).rejects.toThrow();
     expect(test.calls.length).toBeLessThan(6);
+  });
+});
+
+describe('makeClipsTogether', () => {
+  const wait = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); });
+  });
+
+  it('makes them a few at a time and returns them in order', async () => {
+    let running = 0;
+    let most = 0;
+    const results = await makeClipsTogether({ count: 7,
+      atOnce: 3,
+      makeClip: async (index, signal) => {
+        running += 1;
+        most = Math.max(most, running);
+        await wait(index % 2 === 0 ? 8 : 2, signal);
+        running -= 1;
+        return index * 10;
+      } });
+    expect(results).toEqual([0, 10, 20, 30, 40, 50, 60]);
+    expect(most).toBe(3);
+  });
+
+  it('stops the others and throws the first failure once they have ended', async () => {
+    const boom = new Error('disk full');
+    const started: number[] = [];
+    const ended: number[] = [];
+    const done = makeClipsTogether({ count: 6,
+      atOnce: 3,
+      makeClip: async (index, signal) => {
+        started.push(index);
+        try {
+          await wait(index === 1 ? 3 : 10_000, signal);
+          throw boom;
+        } finally {
+          ended.push(index);
+        }
+      } });
+    await expect(done).rejects.toBe(boom);
+    expect(started).toEqual([0, 1, 2]);
+    expect(ended.sort()).toEqual([0, 1, 2]);
+  });
+
+  it('stops on Cancel', async () => {
+    const cancel = new AbortController();
+    const done = makeClipsTogether({ count: 4, atOnce: 2, signal: cancel.signal, makeClip: async (_index, signal) => wait(10_000, signal) });
+    setTimeout(() => cancel.abort(), 3);
+    await expect(done).rejects.toThrow();
   });
 });

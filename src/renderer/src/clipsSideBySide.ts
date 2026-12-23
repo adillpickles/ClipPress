@@ -98,3 +98,31 @@ export default async function makeClipsAFewAtATime<T>({ count, atOnce, signal, m
     results[index] = await makeClip(index, false, signal);
   }
 }
+
+/**
+ * Makes `count` clips that need no GPU, `atOnce` at a time. When one fails, no new one starts and the ones being made are
+ * stopped (`clipSignal`); the failure is thrown once they have ended: nothing may still be writing (or need a file they
+ * share) once the user can export again.
+ */
+export async function makeClipsTogether<T>({ count, atOnce, signal, makeClip }: {
+  count: number,
+  atOnce: number,
+  signal?: AbortSignal | undefined,
+  makeClip: (index: number, clipSignal: AbortSignal) => Promise<T>,
+}) {
+  const stopOthers = new AbortController();
+  const clipSignal = signal != null ? AbortSignal.any([signal, stopOthers.signal]) : stopOthers.signal;
+  let failure: { error: unknown } | undefined;
+  const results = await pMap(Array.from({ length: count }, (_, i) => i), async (index) => {
+    if (failure != null) return undefined;
+    try {
+      return await makeClip(index, clipSignal);
+    } catch (error) {
+      failure ??= { error };
+      stopOthers.abort();
+      return undefined;
+    }
+  }, { concurrency: atOnce });
+  if (failure != null) throw failure.error;
+  return results as T[];
+}
