@@ -1234,7 +1234,10 @@ function ExportConfirm({
 
   const exportSummary = useMemo(() => {
     const parts: string[] = [];
-    if (areWeCutting) {
+    // Several recordings at once: their clips together. The length and the rest are only known for the open one.
+    if (batchCount != null) {
+      parts.push(t('{{count}} clips', { count: batchCount }));
+    } else if (areWeCutting) {
       parts.push(segmentsOrInverse.selected.length !== segmentsOrInverse.all.length
         ? t('{{selected}} of {{count}} clips', { selected: segmentsToExport.length, count: segmentsOrInverse.all.length })
         : t('{{count}} clips', { count: segmentsToExport.length }));
@@ -1242,18 +1245,18 @@ function ExportConfirm({
       parts.push(t('The whole recording'));
     }
     const totalDuration = segmentsToExport.reduce((sum, segment) => sum + getSegmentOutputDuration(segment, outputPlaybackRate), 0);
-    if (totalDuration > 0) parts.push(formatClockTime(totalDuration, { decimals: 1 }));
+    if (batchCount == null && totalDuration > 0) parts.push(formatClockTime(totalDuration, { decimals: 1 }));
     // With the picture left out, said here (Format is behind More options), not in the options it fades.
     if (soundOnlyFileType != null) parts.push(t('{{type}}, sound only', { type: soundOnlyFileType }));
     if (isSizeLimited) {
-      parts.push(willMerge || segmentsToExport.length <= 1
+      parts.push(batchCount == null && (willMerge || segmentsToExport.length <= 1)
         ? t('under {{size}} MB', { size: sizeLimitMb })
         : t('each under {{size}} MB', { size: sizeLimitMb }));
     } else {
       parts.push(t('original quality'));
     }
     return parts.join(' · ');
-  }, [areWeCutting, isSizeLimited, outputPlaybackRate, segmentsOrInverse.all.length, segmentsOrInverse.selected.length, segmentsToExport, sizeLimitMb, soundOnlyFileType, t, willMerge]);
+  }, [areWeCutting, batchCount, isSizeLimited, outputPlaybackRate, segmentsOrInverse.all.length, segmentsOrInverse.selected.length, segmentsToExport, sizeLimitMb, soundOnlyFileType, t, willMerge]);
 
   // The Tracks row shows the recording's own tracks (up to three) and counts the rest, so it never outgrows its column.
   const ownTracks = tracks.filter(({ added }) => !added);
