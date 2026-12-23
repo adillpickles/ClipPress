@@ -16,6 +16,11 @@
   filter: drop-shadow(0 1px 6px rgb(0 0 0 / 60%));
 }
 
+/* On the dimmed picture, which is dark in both themes: the dark theme's red. */
+:global(.light-theme) .picture img + .cross {
+  color: #ff9592;
+}
+
 /* Not a link: there is no file to show. */
 .name {
   cursor: default;

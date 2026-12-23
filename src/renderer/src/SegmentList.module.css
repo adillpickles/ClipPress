@@ -131,6 +131,12 @@
     0 6px 16px -8px color-mix(in srgb, var(--clip-color, var(--gray-8)) 55%, transparent);
 }
 
+/* Over the raised grey the tint turns murky in light: over the panel's own colour it stays clean. */
+:global(.light-theme) .clipActive,
+:global(.light-theme) .clipActive:hover {
+  background: color-mix(in srgb, var(--clip-color, var(--gray-8)) 11%, var(--cp-panel));
+}
+
 .clipDragging {
   background: var(--cp-raised);
   border-color: var(--gray-8);
@@ -143,6 +149,13 @@
   display: flex;
   align-items: center;
   gap: .6rem;
+}
+
+/* The app's rounded ring instead of the browser's square one (white in dark, orange in light). */
+.clipBody:focus-visible {
+  outline: none;
+  border-radius: 9px;
+  box-shadow: var(--cp-focus-ring);
 }
 
 .clipBadge {
@@ -211,6 +224,17 @@
   text-decoration-color: var(--gray-9);
 }
 
+/* Half see-through text all but vanishes on a light card: grey and struck through is enough. */
+:global(.light-theme) .clipExcluded .clipBadge {
+  opacity: .7;
+}
+
+:global(.light-theme) .clipExcluded .clipTitle,
+:global(.light-theme) .clipExcluded .clipDetails {
+  color: var(--cp-text-subtle);
+  opacity: 1;
+}
+
 .renameButton {
   all: unset;
   flex-shrink: 0;
@@ -275,7 +299,7 @@
   width: 1.125rem;
   height: 1.125rem;
   border-radius: 4px;
-  border: 1.5px solid var(--gray-8);
+  border: 1.5px solid var(--cp-control-edge);
   display: inline-flex;
   align-items: center;
   justify-content: center;

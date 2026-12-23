@@ -242,7 +242,7 @@ function preloadAfterFirstPage() {
 }
 
 /** The window's own colour, seen before the page draws and at its edges while resizing: the page's background. */
-const getWindowBackground = (darkMode: boolean) => (darkMode ? '#111317' : '#f5f7fb');
+const getWindowBackground = (darkMode: boolean) => (darkMode ? '#111317' : '#fcfcfc');
 
 /**
  * Native surfaces (scrollbars, menus, the window behind the page) take ClipPress' theme rather than Windows', at start

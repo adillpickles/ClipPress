@@ -334,6 +334,12 @@ export interface FFprobeStream {
   sample_fmt?: string,
 
   /**
+   * Ours, not FFprobe's: whether FFmpeg has no decoder for this sound (markUndecodableSounds). Only set for a sound
+   * without a sample format; any other can be decoded.
+   */
+  undecodable?: boolean,
+
+  /**
    * A string representation of an integer showing the audio sample rate (not present if codec_type is not "audio")
    */
   sample_rate?: string,

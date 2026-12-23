@@ -3,7 +3,7 @@ import { getFilmstripFrameHeight, getVideoDisplayAspect } from './filmstrip';
 import FilmstripSession from './filmstripSession';
 import { isDurationValid } from './segments';
 import { getTimelineCacheDir, getTimelineCacheFileName, peaksMemory, savePeaks, saveStrip, stripMemory } from './timelineCacheIo';
-import { getAudioStreams, getRealVideoStreams } from './util/streams';
+import { getReadableSounds, getRealVideoStreams } from './util/streams';
 import { readFileStats } from './util';
 
 const { access } = window.require('fs/promises');
@@ -31,7 +31,7 @@ export default async function prefetchTimeline({ path, cacheKey, signal }: { pat
   if (!isDurationValid(duration)) return;
   const start = Number.parseFloat(meta.format.start_time ?? '0');
   const [videoStream] = getRealVideoStreams(meta.streams);
-  const [audioStream] = getAudioStreams(meta.streams);
+  const [audioStream] = getReadableSounds(meta.streams);
   const peaksKey = audioStream != null ? `${cacheKey}|${audioStream.index}` : undefined;
 
   const makeStrip = async () => {

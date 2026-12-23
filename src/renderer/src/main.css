@@ -37,7 +37,7 @@ light values inside the dark theme.
   --accent-8: #49afb9;
   --accent-9: #3bb3bd;
   --accent-10: #31a5af;
-  --accent-11: #0d7680;
+  --accent-11: #0b6670;
   --accent-12: #0d3a3f;
   --accent-contrast: #041416;
   /* Keyboard focus ring. Light accent-8 is only ~2.5:1 on the light surfaces, under the 3:1 a focus ring needs. */
@@ -84,6 +84,16 @@ light values inside the dark theme.
   --cp-accent-text: var(--accent-11);
   --cp-accent-soft: color-mix(in srgb, var(--accent-9) 16%, transparent);
 
+  /* Sliders: Chromium gives them a black track in the light theme when their colour is under 3:1 on the pale one, so light
+     has a slightly deeper one (below). */
+  --cp-slider: var(--accent-9);
+  /* The outline of an empty tick box, and the icons beside a notice. */
+  --cp-control-edge: var(--gray-8);
+  --cp-warning-icon: var(--orange-9);
+  --cp-info-icon: var(--accent-10);
+  --cp-playhead: var(--cp-accent);
+  --cp-playhead-edge: rgb(0 0 0 / 35%);
+
   --cp-success: var(--green-11);
   --cp-warning: var(--amber-11);
   --cp-danger: var(--red-11);
@@ -106,11 +116,39 @@ light values inside the dark theme.
     var(--cp-bg);
 }
 
-/* Light theme only: gray-10 is ~3.7:1 on the light surfaces, too faint for the small menu labels, times and counts
-   that use it. This mix is ~5:1 and stays a step lighter than --cp-text-muted, so the two text levels differ.
-   It has to come after the shared block (same specificity); .dark-theme keeps the shared gray-10 value. */
-:root {
-  --cp-text-subtle: color-mix(in srgb, var(--gray-10) 30%, var(--gray-11));
+/* Light theme only (.light-theme is the app's root in light, as .dark-theme is in dark). The shared values above were
+   picked in dark; these are the ones that come out too faint or too heavy on light surfaces. Text is at least 4.5:1
+   also on hovered and selected rows, icons and control edges 3:1. */
+.light-theme {
+  --cp-text-muted: color-mix(in srgb, var(--gray-11) 75%, var(--gray-12));
+  --cp-text-subtle: var(--gray-11);
+  /* The same step from the surface under them as in dark: gray-4 on a menu's gray-3 can hardly be seen here. */
+  --cp-hover: color-mix(in srgb, var(--gray-4) 50%, var(--gray-5));
+  --cp-active: color-mix(in srgb, var(--gray-5) 50%, var(--gray-6));
+  --cp-slider: color-mix(in srgb, var(--accent-9) 45%, var(--accent-11));
+  --cp-control-edge: var(--gray-9);
+  --cp-warning: color-mix(in srgb, var(--amber-11) 80%, var(--amber-12));
+  --cp-warning-icon: var(--orange-10);
+  --cp-info-icon: var(--accent-11);
+  --cp-danger: color-mix(in srgb, var(--red-11) 75%, var(--red-12));
+  /* A dark edge turns the thin line grey on light lanes; a light one keeps it blue, also over the frames. */
+  --cp-playhead: color-mix(in srgb, var(--accent-9) 50%, var(--accent-11));
+  --cp-playhead-edge: rgb(255 255 255 / 75%);
+  --cp-shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.1);
+}
+
+.light-theme ::placeholder {
+  color: var(--cp-text-subtle);
+}
+
+/* A small note under a line of text. */
+.fine-print {
+  opacity: .7;
+}
+
+.light-theme .fine-print {
+  color: var(--cp-text-subtle);
+  opacity: 1;
 }
 
 html {
@@ -125,6 +163,15 @@ body {
   overflow: hidden;
   color: white;
   background: black;
+}
+
+/* What shows before the app has drawn (and behind a crash message). Main sets the window's theme to the app's
+   (applyTheme), so this follows the Theme setting, not Windows'. */
+@media (prefers-color-scheme: light) {
+  body {
+    color: var(--gray-12);
+    background: var(--gray-1);
+  }
 }
 
 button, input, select, textarea {
