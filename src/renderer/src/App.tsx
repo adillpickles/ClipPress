@@ -524,6 +524,8 @@ function App() {
   }>();
   const [streamsSelectorShown, setStreamsSelectorShown] = useState(false);
   const [concatDialogOpen, setConcatDialogOpen] = useState(false);
+  /** What to do with a dropped file is being asked. */
+  const [fileQuestionShown, setFileQuestionShown] = useState(false);
   const [zoomUnrounded, setZoom] = useState(1);
   const [shortestFlag, setShortestFlag] = useState(false);
   const [zoomWindowStartTime, setZoomWindowStartTime] = useState(0);
@@ -6709,10 +6711,9 @@ function App() {
     if (
       !(await confirmDialog({
         focusConfirm: true,
-        description: t(
-          'Please confirm that you want to extract all tracks as separate files',
-        ),
-        confirmButtonText: t('Extract all tracks'),
+        title: t('Extract all tracks'),
+        description: t('Saves each track that\'s switched on as its own file.'),
+        confirmButtonText: t('Extract'),
       }))
     ) return;
 
@@ -6765,10 +6766,9 @@ function App() {
         startTimeOffset !== undefined
           ? formatTimecode({ seconds: startTimeOffset })
           : undefined,
-      title: i18n.t('Set custom start time offset'),
-      description: i18n.t(
-        'Instead of video apparently starting at 0, you can offset by a specified value. This only applies to the preview inside ClipPress and does not modify the file in any way. (Useful for viewing/cutting videos according to timecodes)',
-      ),
+      title: i18n.t('Start time offset'),
+      help: i18n.t('Times are shown as if the video started here instead of at 0, e.g. to match its own timecode. The file isn\'t changed.'),
+      confirmButtonText: i18n.t('Set'),
       inputPlaceholder: timecodePlaceholder,
       allowRelative: true,
     });
@@ -7140,6 +7140,15 @@ function App() {
           const kind = isLlcProject ? 'project' : (filePathLowerCase.endsWith('.srt') ? 'subtitles' : 'media');
           const hasBatch = batchFiles.length > 0;
 
+          const ask = async (question: Parameters<typeof askForFileOpenChoice>[0]) => {
+            setFileQuestionShown(true);
+            try {
+              return await askForFileOpenChoice(question);
+            } finally {
+              setFileQuestionShown(false);
+            }
+          };
+
           let openFileResponse: string | undefined;
           if (newFilePaths.length > 1) {
             if (!enableAskForFileOpenAction || !isFileOpened) {
@@ -7148,7 +7157,7 @@ function App() {
             } else {
               // Several files onto an open recording: the same question as for one. Open opens the first; the others wait
               // in the file list, as when several are opened with nothing open.
-              const choice = await askForFileOpenChoice({
+              const choice = await ask({
                 fileName: i18n.t('{{name}} and {{count}} more', { name: basename(firstNewFilePath), count: newFilePaths.length - 1 }),
                 openLabel: i18n.t('Open the first'),
                 extras: getFilesOpenExtras({ simpleMode }, i18n.t),
@@ -7159,7 +7168,7 @@ function App() {
             // One page: open it, or add its sound or picture to this recording; advanced mode's other choices are under
             // More options. Only what the file has: one that can't be read offers neither (opening it says why).
             const droppedStreams = isFileOpened && kind === 'media' ? (await readFileFfprobeMeta(firstNewFilePath).catch(() => undefined))?.streams ?? [] : [];
-            openFileResponse = await askForFileOpenChoice({
+            openFileResponse = await ask({
               fileName: basename(firstNewFilePath),
               openLabel: i18n.t('Open it'),
               extras: getFileOpenExtras({
@@ -9261,9 +9270,9 @@ function App() {
 
               {/* This should probably be last, so that it's always on top */}
               <AnimatePresence>
-                {/* A quiet task (opening a clip) that stops to ask something ("Can't find the recording") is waiting
-                    for you, not working: its card goes while the question is up. */}
-                {working && !(working.quiet && genericDialog != null) && (
+                {/* A quiet task (opening a clip) that stops to ask something ("Can't find the recording", what to do with a
+                    dropped file) is waiting for you, not working: its card goes while the question is up. */}
+                {working && !(working.quiet && (genericDialog != null || fileQuestionShown)) && (
                   <Working
                     text={working.text}
                     detailText={working.detailText}

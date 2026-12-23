@@ -99,15 +99,14 @@ export default function useStreamsMeta({ mainStreams, externalFilesMeta, filePat
           confirmButtonText={t('Apply filter')}
           onSubmit={async (value: string) => {
             try {
-              if (isEmpty(value)) return undefined;
-              const streams = await filterEnabledStreams(value);
-              if (streams.length === 0) return { error: i18n.t('No tracks match this expression.') };
-
               if (isEmpty(value)) {
                 // allow user to reset filter
                 setEnabledStreamsFilter(undefined);
                 return undefined;
               }
+
+              const streams = await filterEnabledStreams(value);
+              if (streams.length === 0) return { error: i18n.t('No tracks match this expression.') };
 
               setEnabledStreamsFilter(value);
 

@@ -761,14 +761,15 @@ function SegmentList({
   const onReorderSegs = useCallback(async (index: number) => {
     if (cutSegments.length < 2) return;
     const { value } = await getSwal().Swal.fire({
-      title: `${t('Change order of segment')} ${index + 1}`,
-      text: t('Please enter a number from 1 to {{n}} to be the new order for the current segment', { n: cutSegments.length }),
+      title: t('Move segment {{num}}', { num: index + 1 }),
+      text: t('Its new place, from 1 to {{n}}', { n: cutSegments.length }),
       input: 'text',
       inputValue: index + 1,
       showCancelButton: true,
+      confirmButtonText: t('Move'),
       inputValidator: (v) => {
         const parsed = parseInt(v, 10);
-        return Number.isNaN(parsed) || parsed > cutSegments.length || parsed < 1 ? t('Invalid number entered') : undefined;
+        return Number.isNaN(parsed) || parsed > cutSegments.length || parsed < 1 ? t('Type a number from 1 to {{n}}', { n: cutSegments.length }) : undefined;
       },
     });
 
@@ -1054,10 +1055,7 @@ function SegmentList({
             <TagEditor customTags={editingSegmentTags} editingTag={editingTag} setEditingTag={setEditingTag} onTagsChange={onTagsChange} onTagReset={onTagReset} addTagTitle={t('Add segment tag')} />
 
             <Dialog.ButtonRow>
-              <DialogButton onClick={onSegmentTagsConfirm} disabled={editingTag != null} primary>
-                <FaSave style={{ verticalAlign: 'baseline', fontSize: '.8em', marginRight: '.3em' }} />
-                {t('Save')}
-              </DialogButton>
+              <DialogButton onClick={onSegmentTagsConfirm} disabled={editingTag != null} primary>{t('Save')}</DialogButton>
             </Dialog.ButtonRow>
 
             <Dialog.CloseButton />
