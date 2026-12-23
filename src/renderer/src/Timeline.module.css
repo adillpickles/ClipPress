@@ -177,8 +177,8 @@
   width: 2px;
   margin-left: -1px;
   border-radius: 1px;
-  background: var(--cp-accent);
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 35%);
+  background: var(--cp-playhead);
+  box-shadow: 0 0 0 1px var(--cp-playhead-edge);
   pointer-events: none;
   z-index: 2;
   will-change: transform;

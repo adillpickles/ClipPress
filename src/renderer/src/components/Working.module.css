@@ -112,6 +112,12 @@
   filter: grayscale(1) brightness(.42);
 }
 
+/* Light: what's still to come fades towards the card, as the cut footage on the timeline does (.filmFrames). */
+:global(.light-theme) .framesDim img {
+  filter: grayscale(1) contrast(.7) brightness(1.15);
+  opacity: .5;
+}
+
 /* A sound-only file: its waveform as bars, dim, then in the accent colour where the export has got to. */
 .waveRow {
   position: absolute;
@@ -273,6 +279,10 @@
   width: 35%;
   background: linear-gradient(90deg, transparent 0, rgb(255 255 255 / 16%) 50%, transparent 100%);
   animation: frames-sweep 1.8s ease-in-out infinite;
+}
+
+:global(.light-theme) .framesSweep {
+  background: linear-gradient(90deg, transparent 0, rgb(255 255 255 / 60%) 50%, transparent 100%);
 }
 
 @keyframes frames-sweep {
