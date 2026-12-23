@@ -32,7 +32,7 @@ import LaneDeleteButton from './components/LaneDeleteButton';
 import TimelineRuler, { createHoverStore, HoverMarker } from './components/TimelineRuler';
 import formatClockTime from './util/clockTime';
 import { getSegmentOutputDuration, getSegmentSpeed, getSpeedForOutputDuration } from './segmentSpeed';
-import { createTimelineMap, getMaxScale, getMovedSegments, getRetimeAutoScrollStep, getSourceRanges, getWarpedImageSpans } from './timelineMap';
+import { createTimelineMap, getMainSourceRange, getMaxScale, getMovedSegments, getRetimeAutoScrollStep, getSourceRanges, getVisibleStrip, getWarpedImageSpans } from './timelineMap';
 import type { TimelineMap } from './timelineMap';
 import { fadeInArrivingFrame, filmTileHeight, getFilmTileSlots, getFilmTiles } from './filmstrip';
 import type { FilmTile } from './filmstrip';
@@ -260,6 +260,7 @@ function Timeline({
   removeSegmentKeys,
   onArrangeSegment,
   getPlayheadSegId,
+  placePlayhead,
   menuKeys,
   pickedClipIds,
   hasVideo,
@@ -349,6 +350,8 @@ function Timeline({
   onArrangeSegment?: ((segId: string, toIndex: number, copy: boolean) => void) | undefined,
   /** The clip shown out of order that the playhead is on, if it is: the playhead is drawn on that clip. */
   getPlayheadSegId?: (() => string | undefined) | undefined,
+  /** Says which clip the playhead is being put on (none: the recording's strip), before seeking there. */
+  placePlayhead?: ((segId: string | undefined, held?: boolean) => void) | undefined,
   /** The keys of the timeline menu's items (I, O, G by default). */
   menuKeys?: { setCutStart?: string | undefined, setCutEnd?: string | undefined, goToTimecode?: string | undefined, changeSpeed?: string | undefined, crop?: string | undefined } | undefined,
   /** Clips picked in the Clips panel for Delete. */
@@ -481,11 +484,10 @@ function Timeline({
   }, [calculateTimelinePos]);
 
 
-  const calcZoomWindowStartTime = useCallback(() => (timelineScrollerRef.current
-    ? timelineMap.toSource((timelineScrollerRef.current.scrollLeft / (timelineScrollerRef.current!.offsetWidth * (laneWidthPercent / 100))) * laneDuration)
-    : 0), [laneDuration, laneWidthPercent, timelineMap]);
-
-  // const zoomWindowStartTime = calcZoomWindowStartTime(duration, zoom);
+  /** Where the view starts, in seconds along the lanes. */
+  const calcVisibleLaneStart = useCallback(() => (timelineScrollerRef.current
+    ? (timelineScrollerRef.current.scrollLeft / (timelineScrollerRef.current!.offsetWidth * (laneWidthPercent / 100))) * laneDuration
+    : 0), [laneDuration, laneWidthPercent]);
 
   useEffect(() => {
     timelineScrollerSkipEventDebounce.current = debounce(() => {
@@ -544,6 +546,11 @@ function Timeline({
     return timeStore.subscribe(pan);
   }, [calculatePlayheadPos, laneWidthPercent, retimeDragging, scrollLeftMotion, timeStore]);
 
+  const calculatePlayheadPosRef = useRef(calculatePlayheadPos);
+  useLayoutEffect(() => {
+    calculatePlayheadPosRef.current = calculatePlayheadPos;
+  }, [calculatePlayheadPos]);
+
   // Keep cursor in middle while zooming
   useEffect(() => {
     suppressScrollerEvents();
@@ -552,8 +559,7 @@ function Timeline({
       invariant(timelineScrollerRef.current != null);
       const zoomedTargetWidth = timelineScrollerRef.current.offsetWidth * laneZoom;
 
-      const map = timelineMapRef.current;
-      const scrollLeft = Math.max((map.toDisplay(commandedTimeRef.current) / map.displayDuration) * zoomedTargetWidth - timelineScrollerRef.current.offsetWidth / 2, 0);
+      const scrollLeft = Math.max((calculatePlayheadPosRef.current(commandedTimeRef.current) ?? 0) * zoomedTargetWidth - timelineScrollerRef.current.offsetWidth / 2, 0);
       scrollLeftMotion.set(scrollLeft);
       timelineScrollerRef.current.scrollLeft = scrollLeft;
     }
@@ -582,13 +588,14 @@ function Timeline({
   }, []);
 
   // The visible start while scrolling is kept here, updated once per frame, and handed to the editor only once
-  // scrolling stops: scrolling and auto-pan don't re-render the whole editor.
-  const [visibleStart, setVisibleStart] = useState(zoomWindowStartTime);
+  // scrolling stops: scrolling and auto-pan don't re-render the whole editor. Along the lanes, as a moment of the
+  // recording can be there twice (a clip shown out of order).
+  const [visibleLaneStart, setVisibleLaneStart] = useState(() => timelineMap.toDisplay(zoomWindowStartTime));
   const [propStart, setPropStart] = useState(zoomWindowStartTime);
   if (zoomWindowStartTime !== propStart) {
     // The editor moved it (e.g. a new file): follow.
     setPropStart(zoomWindowStartTime);
-    setVisibleStart(zoomWindowStartTime);
+    setVisibleLaneStart(timelineMap.toDisplay(zoomWindowStartTime));
   }
   const scrollFrameRef = useRef(0);
   const reportTimerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -599,12 +606,16 @@ function Timeline({
   const onTimelineScroll = useCallback(() => {
     cancelAnimationFrame(scrollFrameRef.current);
     scrollFrameRef.current = requestAnimationFrame(() => {
-      const start = calcZoomWindowStartTime();
-      setVisibleStart(start);
+      const start = calcVisibleLaneStart();
+      setVisibleLaneStart(start);
       clearTimeout(reportTimerRef.current);
-      reportTimerRef.current = setTimeout(() => onZoomWindowStartTimeChange(start), 250);
+      reportTimerRef.current = setTimeout(() => {
+        const startTime = timelineMapRef.current.toSource(start);
+        setPropStart(startTime);
+        onZoomWindowStartTimeChange(startTime);
+      }, 250);
     });
-  }, [calcZoomWindowStartTime, onZoomWindowStartTimeChange]);
+  }, [calcVisibleLaneStart, onZoomWindowStartTimeChange]);
 
   // Keep cursor in middle while scrolling
   /* const onTimelineScroll = useCallback((e) => {
@@ -616,13 +627,21 @@ function Timeline({
       / (timelineScrollerRef.current.offsetWidth * zoom)) * duration));
   }, [duration, seekAbs, zoomed, zoom, zoomWindowStartTime, onZoomWindowStartTimeChange]); */
 
-  const getMouseTimelinePos = useCallback((e: MouseEvent) => {
+  const getMouseLanePos = useCallback((e: MouseEvent) => {
     const target = timelineWrapperRef.current;
     invariant(target != null);
     const rect = target.getBoundingClientRect();
     const relX = e.pageX - (rect.left + document.body.scrollLeft);
-    return timelineMap.toSource((relX / target.offsetWidth) * laneDuration);
-  }, [laneDuration, timelineMap]);
+    return (relX / target.offsetWidth) * laneDuration;
+  }, [laneDuration]);
+  const getMouseTimelinePos = useCallback((e: MouseEvent) => timelineMap.toSource(getMouseLanePos(e)), [getMouseLanePos, timelineMap]);
+  /** Puts the playhead under the pointer: on the clip there, when it's one shown out of order. Returns the time. */
+  const seekToMouse = useCallback((e: MouseEvent) => {
+    placePlayhead?.(timelineMap.movedSegmentAt(getMouseLanePos(e)));
+    const time = getMouseTimelinePos(e);
+    seekAbs(time);
+    return time;
+  }, [getMouseLanePos, getMouseTimelinePos, placePlayhead, seekAbs, timelineMap]);
 
   const mouseDownRef = useRef<unknown>();
 
@@ -685,8 +704,7 @@ function Timeline({
   const onMouseDown = useCallback<MouseEventHandler<HTMLElement>>((e) => {
     if (e.nativeEvent.buttons !== 1) return; // not primary button
 
-    const mouseTimelinePos = getMouseTimelinePos(e.nativeEvent);
-    seekAbs(mouseTimelinePos);
+    const mouseTimelinePos = seekToMouse(e.nativeEvent);
 
     // eslint-disable-next-line no-shadow
     const currentCutSeg = currentCutSegRef.current;
@@ -774,8 +792,7 @@ function Timeline({
         scrubbing = true;
         onScrubbingChange(true);
       }
-      const mouseDragTimelinePos = getMouseTimelinePos(e2);
-      seekAbs(mouseDragTimelinePos);
+      const mouseDragTimelinePos = seekToMouse(e2);
       try {
         // eslint-disable-next-line unicorn/prefer-switch
         if (resizingSegmentRef.current?.operation === 'start') {
@@ -823,7 +840,7 @@ function Timeline({
     // or the playhead would follow the pointer and playback stay paused.
     window.addEventListener('blur', onMouseUp, { once: true });
     window.addEventListener('mousemove', onMouseMove);
-  }, [cutSegments, fileDurationNonZero, findMouseGesture, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, setCutTime, simpleMode, timelineMap, zoom]);
+  }, [cutSegments, fileDurationNonZero, findMouseGesture, getArrangeDrop, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekToMouse, setCutTime, simpleMode, timelineMap, zoom]);
 
   // Drag an edge handle of the active clip to trim it (no modifier key needed).
   const onTrimHandleMouseDown = useCallback((edge: 'start' | 'end') => (e: ReactMouseEvent<HTMLElement>) => {
@@ -833,6 +850,8 @@ function Timeline({
     // eslint-disable-next-line no-shadow
     const currentCutSeg = currentCutSegRef.current;
     if (currentCutSeg == null) return;
+    // The playhead stays on the clip being trimmed, past its old edge too.
+    placePlayhead?.(currentCutSeg.segId, true);
     seekAbs(edge === 'start' ? currentCutSeg.start : (currentCutSeg.end ?? currentCutSeg.start));
     resizingSegmentRef.current = { operation: edge };
     setSegmentDragging(true);
@@ -900,6 +919,7 @@ function Timeline({
       resizingSegmentRef.current = undefined;
       setSegmentDragging(false);
       setTrimScaleDuration(undefined);
+      placePlayhead?.(currentCutSeg!.segId);
       releaseCursor();
       window.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('blur', onMouseUp);
@@ -911,7 +931,7 @@ function Timeline({
     // The window losing focus mid-drag (Alt+Tab) may never see the mouse let go: the drag ends there.
     window.addEventListener('blur', onMouseUp, { once: true });
     window.addEventListener('mousemove', onMouseMove);
-  }, [laneDuration, onEdgeSnap, onScrubbingChange, seekAbs, setCutTime, timelineMap]);
+  }, [laneDuration, onEdgeSnap, onScrubbingChange, placePlayhead, seekAbs, setCutTime, timelineMap]);
 
   const onOverlayMouseDown = useCallback((overlayClip: OverlayClip, mode: 'start' | 'end' | 'move') => (e: ReactMouseEvent<HTMLElement>) => {
     if (e.nativeEvent.buttons !== 1) return;
@@ -920,6 +940,8 @@ function Timeline({
 
     onSelectOverlay(overlayClip.overlayId);
     const mouseTimelinePos = getMouseTimelinePos(e.nativeEvent);
+    // On the clip it's drawn over, when that's one shown out of order.
+    placePlayhead?.(timelineMap.movedSegmentAt(getMouseLanePos(e.nativeEvent)));
     seekAbs(mode === 'end' ? overlayClip.end : overlayClip.start);
     overlayInteractionRef.current = {
       overlayId: overlayClip.overlayId,
@@ -941,8 +963,7 @@ function Timeline({
         onScrubbingChange(true);
         setTextDrag({ overlayId: overlayClip.overlayId, rows: textLaneRowsRef.current });
       }
-      const mouseDragTimelinePos = getMouseTimelinePos(e2);
-      seekAbs(mouseDragTimelinePos);
+      const mouseDragTimelinePos = seekToMouse(e2);
       onUpdateOverlayClip(overlayClip.overlayId, (clip) => {
         if (overlayInteraction.mode === 'start') {
           const delta = mouseDragTimelinePos - overlayInteraction.pointerStart;
@@ -992,7 +1013,7 @@ function Timeline({
     window.addEventListener('mouseup', onMouseUp, { once: true });
     window.addEventListener('blur', onMouseUp, { once: true });
     window.addEventListener('mousemove', onMouseMove);
-  }, [fileDurationNonZero, getMouseTimelinePos, onScrubbingChange, onSelectOverlay, onUpdateOverlayClip, seekAbs]);
+  }, [fileDurationNonZero, getMouseLanePos, getMouseTimelinePos, onScrubbingChange, onSelectOverlay, onUpdateOverlayClip, placePlayhead, seekAbs, seekToMouse, timelineMap]);
 
   const onRetimeHandleMouseDown = useCallback((seg: Omit<StateSegment, 'end'> & { end: number }, index: number) => (event: ReactMouseEvent<HTMLElement>) => {
     const scroller = timelineScrollerRef.current;
@@ -1071,9 +1092,9 @@ function Timeline({
   const onMouseMove = useCallback<MouseEventHandler<HTMLDivElement>>((e) => {
     // The time under the pointer shows only while nothing is being dragged (the playhead, a clip's edge…).
     if (mouseDownRef.current || e.buttons !== 0) hoverStore.set(undefined);
-    else hoverStore.set(getMouseTimelinePos(e.nativeEvent));
+    else hoverStore.set(getMouseLanePos(e.nativeEvent));
     e.preventDefault();
-  }, [getMouseTimelinePos, hoverStore]);
+  }, [getMouseLanePos, hoverStore]);
 
   const onMouseOut = useCallback(() => hoverStore.set(undefined), [hoverStore]);
 
@@ -1100,7 +1121,19 @@ function Timeline({
   const showWaveformHint = showWaveformLane && !shouldShowWaveform;
   const showWaveforms = showWaveformLane && shouldShowWaveform && (waveforms.length > 0 || overviewWaveform != null);
   const lanePx = scrollerWidth * (laneWidthPercent / 100);
-  const keyFramesInZoomWindow = useMemo(() => (zoomWindowLength == null ? [] : neighbouringKeyFrames.filter((f) => f.time >= visibleStart && f.time <= visibleStart + zoomWindowLength)), [neighbouringKeyFrames, visibleStart, zoomWindowLength]);
+  // The visible stretch of the lanes, and of the recording: retimed clips stretch or squeeze the lanes, so it's mapped
+  // from them rather than taken as a fixed share of the file. With clips out of order in view there are several
+  // stretches: the filmstrip's denser frames are for the longest, and the ruler's times for the recording's own strip.
+  const visibleLaneEnd = lanePx > 0 ? Math.min(laneDuration, visibleLaneStart + (scrollerWidth / lanePx) * laneDuration) : undefined;
+  const mainRange = arranged && visibleLaneEnd != null ? getMainSourceRange(timelineMap, visibleLaneStart, visibleLaneEnd) : undefined;
+  const visibleStart = mainRange?.start ?? timelineMap.toSource(visibleLaneStart);
+  const visibleEnd = mainRange?.end ?? (visibleLaneEnd != null ? timelineMap.toSource(visibleLaneEnd) : (zoomWindowEndTime ?? fileDurationNonZero));
+  const visibleStrip = arranged && visibleLaneEnd != null ? getVisibleStrip(timelineMap, visibleLaneStart, visibleLaneEnd) : undefined;
+  const keyFramesInZoomWindow = useMemo(() => {
+    if (zoomWindowLength == null) return [];
+    const ranges = arranged && visibleLaneEnd != null ? getSourceRanges(timelineMap, visibleLaneStart, visibleLaneEnd) : [{ start: visibleStart, end: visibleStart + zoomWindowLength }];
+    return neighbouringKeyFrames.filter((f) => ranges.some(({ start, end }) => f.time >= start && f.time <= end));
+  }, [arranged, neighbouringKeyFrames, timelineMap, visibleLaneEnd, visibleLaneStart, visibleStart, zoomWindowLength]);
   // Don't show keyframes if too packed together (at current zoom)
   // See https://github.com/mifi/lossless-cut/issues/259
   const areKeyframesTooClose = keyFramesInZoomWindow.length > zoom * 200;
@@ -1116,19 +1149,13 @@ function Timeline({
     if (ids.size === 0) return undefined;
     return { ids, atPx: (px: number) => timelineMap.movedSegmentAt((px / Math.max(lanePx, 1)) * laneDuration) };
   }, [laneDuration, lanePx, timelineMap]);
-  // The visible stretch of the lane, in source time. Retimed clips stretch or squeeze the lane, so
-  // this is mapped from lane time rather than taken as a fixed share of the file.
-  const visibleEnd = lanePx > 0
-    ? timelineMap.toSource(Math.min(laneDuration, timelineMap.toDisplay(visibleStart) + (scrollerWidth / lanePx) * laneDuration))
-    : (zoomWindowEndTime ?? fileDurationNonZero);
-
   // The filmstrip: tiles of the video's shape at the clip blocks' height, side by side, made only for the visible
   // stretch and a few tiles either side (in steps of 8 tiles, so scrolling re-renders them rarely).
   // (The simple editor shows none while it cuts clips away.)
   const showFilm = !invertCutSegments || !simpleMode;
   const filmTileWidth = filmTileHeight * (filmstrip.aspect ?? 16 / 9);
   const filmStepPx = filmTileWidth * 8;
-  const visibleStartPx = (toLanePercent(visibleStart) / 100) * lanePx;
+  const visibleStartPx = (visibleLaneStart / laneDuration) * lanePx;
   const filmFromPx = (Math.floor(visibleStartPx / filmStepPx) - 1) * filmStepPx;
   const filmToPx = (Math.ceil((visibleStartPx + scrollerWidth) / filmStepPx) + 1) * filmStepPx;
   const filmTiles = useMemo(() => (showFilm && filmstrip.frames.length > 0
@@ -1144,13 +1171,13 @@ function Timeline({
     setFilmstripView({ from: visibleStart, to: visibleEnd, tileSeconds: filmTileSeconds, tileTimes });
   }, [filmTileSeconds, filmTileWidth, lanePx, pxToTime, scrollerWidth, setFilmstripView, showFilm, visibleEnd, visibleStart, visibleStartPx]);
 
-  const formatHoverLabel = useCallback((hoverTime: number) => {
-    const time = hoverTime + startTimeOffset;
+  const formatHoverLabel = useCallback((lanePos: number) => {
+    const time = timelineMap.toSource(lanePos) + startTimeOffset;
     return simpleMode ? formatClockTime(time, { decimals: 2, showHours: fileDurationNonZero >= 3600 }) : formatTimeAndFrames(time);
-  }, [fileDurationNonZero, formatTimeAndFrames, simpleMode, startTimeOffset]);
+  }, [fileDurationNonZero, formatTimeAndFrames, simpleMode, startTimeOffset, timelineMap]);
   const hoverMarker = useMemo(() => (
-    <HoverMarker store={hoverStore} visible={isFileOpened && !playing} toLanePercent={toLanePercent} formatLabel={formatHoverLabel} />
-  ), [formatHoverLabel, hoverStore, isFileOpened, playing, toLanePercent]);
+    <HoverMarker store={hoverStore} visible={isFileOpened && !playing} laneDuration={laneDuration} formatLabel={formatHoverLabel} />
+  ), [formatHoverLabel, hoverStore, isFileOpened, laneDuration, playing]);
 
   return (
     <div className={styles['timeline']}>
@@ -1190,8 +1217,8 @@ function Timeline({
               toLanePercent={toLanePercent}
               lanePx={lanePx}
               laneDuration={laneDuration}
-              visibleStart={visibleStart}
-              visibleEnd={visibleEnd}
+              visibleStart={visibleStrip?.start ?? visibleStart}
+              visibleEnd={visibleStrip?.end ?? visibleEnd}
               fileDuration={fileDurationNonZero}
               height={rulerHeight}
             >

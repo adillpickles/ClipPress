@@ -68,7 +68,8 @@ import SegmentCropPreview from './components/SegmentCropPreview';
 import { fitCropToRatio, getCropOutputSize, getCropShapeOptions, getCropShapeRatio, getSegmentCrop, hasSegmentCrop } from './segmentCrop';
 import type { CropShape, SegmentCrop } from './segmentCrop';
 import { getRotatedVideoDimensions } from './textOverlays';
-import { getArrangedPlaybackPieces } from './timelineMap';
+import { getArrangedPlaybackPieces, getPlayheadClip } from './timelineMap';
+import type { PlayheadPlace } from './timelineMap';
 import { addQuietStretch, getAddedSoundFactor, getExportedClipTimes, getExportLength, getExportSounds, getOutputTimeAt, getQuietFactor, hasExportSounds as hasSoundsToExport, removeQuietStretchAt } from './addedSounds';
 import type { ClipFileTime } from './soundMix';
 import { addedSoundBitrate, changesSound, getExportFileSounds, getSoundPlacement } from './soundMix';
@@ -1871,45 +1872,64 @@ function App() {
     arrangedPiecesRef.current = arrangedPieces;
     currentSegRef.current = currentCutSeg;
   }, [arrangedPieces, currentCutSeg]);
-  const getPlayheadSegId = useCallback(() => {
-    const pieces = arrangedPiecesRef.current;
-    if (pieces == null) return undefined;
-    if (playingRef.current && playPieceRef.current != null) return pieces[playPieceRef.current]?.segId;
-    // Paused: on the clip being looked at, when it's one shown out of order and the playhead is in it.
-    const segment = currentSegRef.current;
-    const time = commandedTimeRef.current;
-    return segment != null && segment.end != null && time >= segment.start && time <= segment.end && pieces.some((piece) => piece.segId === segment.segId) ? segment.segId : undefined;
-  }, [commandedTimeRef, playingRef]);
+  // Where the playhead was last put: on a clip, or on the recording's strip (no segId). A moment can be in the timeline
+  // twice (a clip shown out of order and the grey spot it left, or a copy), so its time alone doesn't tell.
+  const playheadPlaceRef = useRef<PlayheadPlace>();
+  const placePlayhead = useCallback((segId: string | undefined, held?: boolean) => {
+    playheadPlaceRef.current = { segId, selectedId: currentSegRef.current?.segId, held };
+    playPieceRef.current = undefined;
+  }, []);
+  const getPlayheadSegId = useCallback((time = commandedTimeRef.current) => {
+    if (arrangedPieces == null) return undefined;
+    if (playingRef.current && playPieceRef.current != null) return arrangedPieces[playPieceRef.current]?.segId;
+    return getPlayheadClip({ pieces: arrangedPieces, time, place: playheadPlaceRef.current, selectedId: currentCutSeg?.segId });
+  }, [arrangedPieces, commandedTimeRef, currentCutSeg?.segId, playingRef]);
+  const getPlayheadSegIdRef = useRef(getPlayheadSegId);
+  useEffect(() => {
+    getPlayheadSegIdRef.current = getPlayheadSegId;
+  }, [getPlayheadSegId]);
+  // A clip dragged to another place takes the playhead that's in it along.
+  const arrangeClip = useCallback((segId: string, toIndex: number, copy: boolean) => {
+    playheadPlaceRef.current = undefined;
+    arrangeSegment(segId, toIndex, copy);
+  }, [arrangeSegment]);
   useEffect(() => {
     const video = videoRef.current;
     if (!playing || arrangedPieces == null || video == null || playbackMode != null) {
       playPieceRef.current = undefined;
       return undefined;
     }
-    // The piece a time is in: the clip being looked at when it's that one, else the recording's own strip.
+    // The piece a time is in: the clip shown out of order that the playhead is on, else the recording's own strip.
     const findPiece = (time: number) => {
-      const segment = currentSegRef.current;
-      const own = segment != null ? arrangedPieces.findIndex((piece) => piece.segId === segment.segId && time >= piece.sourceStart - 0.05 && time < piece.sourceEnd) : -1;
+      const segId = getPlayheadSegIdRef.current(time);
+      const own = segId != null ? arrangedPieces.findIndex((piece) => piece.segId === segId && time >= piece.sourceStart - 0.05 && time < piece.sourceEnd) : -1;
       if (own !== -1) return own;
       const onStrip = arrangedPieces.findIndex((piece) => piece.segId == null && time >= piece.sourceStart - 0.05 && time < piece.sourceEnd);
       return onStrip !== -1 ? onStrip : undefined;
     };
-    playPieceRef.current = findPiece(video.currentTime);
+    // Paused later, the playhead stays on the piece that was playing.
+    const setPlayPiece = (index: number | undefined) => {
+      playPieceRef.current = index;
+      if (index != null) playheadPlaceRef.current = { segId: arrangedPieces[index]?.segId, selectedId: currentSegRef.current?.segId };
+    };
+    playPieceRef.current = undefined;
+    setPlayPiece(findPiece(video.currentTime));
     // Our own jump, until frames from there arrive (frames from before it still come in for a moment).
     let jumpingTo: number | undefined;
     let handle = 0;
     const onFrame: VideoFrameRequestCallback = (_now, { mediaTime }) => {
       handle = video.requestVideoFrameCallback(onFrame);
       if (jumpingTo != null) {
-        if (Math.abs(mediaTime - jumpingTo) > 0.5) return;
+        if (playPieceRef.current != null && Math.abs(mediaTime - jumpingTo) > 0.5) return;
         jumpingTo = undefined;
       }
       let index = playPieceRef.current;
       let piece = index != null ? arrangedPieces[index] : undefined;
       // Moved by the user (a click on the timeline): carry on from there.
       if (piece == null || mediaTime < piece.sourceStart - 0.3 || mediaTime > piece.sourceEnd + 0.3) {
+        playPieceRef.current = undefined;
         index = findPiece(mediaTime);
-        playPieceRef.current = index;
+        setPlayPiece(index);
         piece = index != null ? arrangedPieces[index] : undefined;
       }
       if (piece == null || index == null || mediaTime < piece.sourceEnd - 0.02) return;
@@ -1919,7 +1939,7 @@ function App() {
         if (piece.segId != null && !video.paused) video.pause();
         return;
       }
-      playPieceRef.current = index + 1;
+      setPlayPiece(index + 1);
       if (Math.abs(next.sourceStart - piece.sourceEnd) > 0.05) {
         jumpingTo = next.sourceStart;
         video.currentTime = next.sourceStart;
@@ -2171,12 +2191,19 @@ function App() {
     segmentAtCursorRef.current = firstSegmentAtCursor;
   }, [firstSegmentAtCursor]);
 
+  // The clip Split cuts: with clips out of order, the one the playhead is drawn on (a copy holds the same moment).
+  const findSplitIndex = useCallback((time: number) => {
+    const atCursor = findSegmentsAtCursor(time);
+    if (arrangedPieces == null) return atCursor[0];
+    const segId = getPlayheadSegId(time);
+    return atCursor.find((index) => (segId != null ? cutSegments[index]?.segId === segId : !arrangedPieces.some((piece) => piece.segId === cutSegments[index]?.segId)));
+  }, [arrangedPieces, cutSegments, findSegmentsAtCursor, getPlayheadSegId]);
   // The Split button: the playhead has to be inside a clip, not on its edge, where splitting does nothing.
-  // Asked with the same time and clip as splitCurrentSegment.
   const canSplitAt = useCallback((time: number) => {
-    const segment = cutSegments[findSegmentsAtCursor(time)[0] ?? -1];
+    const segment = cutSegments[findSplitIndex(time) ?? -1];
     return segment?.end != null && time > segment.start && time < segment.end;
-  }, [cutSegments, findSegmentsAtCursor]);
+  }, [cutSegments, findSplitIndex]);
+  const splitAtPlayhead = useCallback(() => splitCurrentSegment(findSplitIndex), [findSplitIndex, splitCurrentSegment]);
 
   // Simple mode renames a clip in place in the Clips panel, as its pencil does, opening the panel if it's hidden.
   const labelCurrentSegment = useCallback(() => {
@@ -2219,16 +2246,20 @@ function App() {
   const jumpSegStart = useCallback(
     (index: number) => {
       const seg = cutSegments[index];
-      if (seg != null) seekAbs(seg.start);
+      if (seg == null) return;
+      placePlayhead(seg.segId);
+      seekAbs(seg.start);
     },
-    [cutSegments, seekAbs],
+    [cutSegments, placePlayhead, seekAbs],
   );
   const jumpSegEnd = useCallback(
     (index: number) => {
       const seg = cutSegments[index];
-      if (seg?.end != null) seekAbs(seg.end);
+      if (seg?.end == null) return;
+      placePlayhead(seg.segId);
+      seekAbs(seg.end);
     },
-    [cutSegments, seekAbs],
+    [cutSegments, placePlayhead, seekAbs],
   );
   const jumpCutStart = useCallback(
     () => jumpSegStart(currentSegIndexSafe),
@@ -2941,7 +2972,10 @@ function App() {
       const clamp = (v: number) => Math.max(0, Math.min(v, cutSegments.length - 1));
 
       const seek = (index: number) => {
-        if (params.seek && cutSegments[index]) seekAbs(cutSegments[index].start);
+        const segment = cutSegments[index];
+        if (!params.seek || segment == null) return;
+        placePlayhead(segment.segId);
+        seekAbs(segment.start);
       };
 
       if ('abs' in params) {
@@ -2956,7 +2990,7 @@ function App() {
         });
       }
     },
-    [cutSegments, seekAbs, setCurrentSegIndex],
+    [cutSegments, placePlayhead, seekAbs, setCurrentSegIndex],
   );
 
   const togglePlay = useCallback(
@@ -7534,7 +7568,7 @@ function App() {
       setCutStart,
       setCutEnd,
       cleanupFilesDialog,
-      splitCurrentSegment,
+      splitCurrentSegment: splitAtPlayhead,
       focusSegmentAtCursor,
       selectSegmentsAtCursor,
       increaseRotation,
@@ -7708,7 +7742,7 @@ function App() {
     setCutStart,
     setCutEnd,
     cleanupFilesDialog,
-    splitCurrentSegment,
+    splitAtPlayhead,
     focusSegmentAtCursor,
     selectSegmentsAtCursor,
     increaseRotation,
@@ -8936,7 +8970,7 @@ function App() {
                           onEditSegmentCrop={editCurrentSegmentCrop}
                           cropEditing={editingCropSegmentId != null}
                           canEditSegmentCrop={!invertCutSegments && currentCutSeg?.end != null}
-                          onSplitClip={splitCurrentSegment}
+                          onSplitClip={splitAtPlayhead}
                           canSplitAt={canSplitAt}
                           timeStore={timeStore}
                           fileDuration={fileDuration}
@@ -9012,8 +9046,9 @@ function App() {
                           onToggleSegmentSpeedControls={toggleSpeedControlsForSegment}
                           onRemoveSegmentSpeed={removeSegmentSpeed}
                           onRemoveSegment={removeSegment}
-                          onArrangeSegment={simpleMode || !invertCutSegments ? arrangeSegment : undefined}
+                          onArrangeSegment={simpleMode || !invertCutSegments ? arrangeClip : undefined}
                           getPlayheadSegId={getPlayheadSegId}
+                          placePlayhead={placePlayhead}
                           removeSegmentKeys={keyBindingByAction['removeSelectedClips']?.keys}
                           menuKeys={timelineMenuKeys}
                           pickedClipIds={pickedClips}

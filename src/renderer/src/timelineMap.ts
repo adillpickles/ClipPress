@@ -149,6 +149,38 @@ export function getArrangedPlaybackPieces(segments: TimelineSegment[], fileDurat
   return getPlaybackPieces(createTimelineMap(segments, fileDuration, { arrange: true }));
 }
 
+/** Where the playhead was last put, while some clips are out of the recording's order. */
+export interface PlayheadPlace {
+  /** The clip it was put on, or none: on the recording's own strip. */
+  segId: string | undefined,
+  /** The clip that was selected then. */
+  selectedId: string | undefined,
+  /** An edge of the clip is being dragged: the playhead stays on it, also while it goes past the edge the clip had. */
+  held?: boolean | undefined,
+}
+
+/** Past the clip's own ends the playhead still counts as on it by this much: playing stops a frame or two late. */
+const playheadPlaceTolerance = 0.1;
+
+/**
+ * The clip shown out of order that the playhead is on, if any: the moment it's at can be in the timeline more than
+ * once (on such a clip, on the grey spot it left, on a copy). It's where the playhead was last put, unless a clip that
+ * holds that moment was selected since; when it wasn't put anywhere, the selected clip.
+ */
+export function getPlayheadClip({ pieces, time, place, selectedId }: {
+  pieces: readonly { segId?: string | undefined, sourceStart: number, sourceEnd: number }[],
+  time: number,
+  place: PlayheadPlace | undefined,
+  selectedId: string | undefined,
+}) {
+  const find = (segId: string | undefined, tolerance = 0) => (segId != null
+    ? pieces.find((piece) => piece.segId === segId && time >= piece.sourceStart - tolerance && time <= piece.sourceEnd + tolerance)?.segId
+    : undefined);
+  if (place == null) return find(selectedId);
+  if (place.held && pieces.some((piece) => piece.segId != null && piece.segId === place.segId)) return place.segId;
+  return (selectedId !== place.selectedId ? find(selectedId) : undefined) ?? find(place.segId, playheadPlaceTolerance);
+}
+
 /**
  * The stretches of the recording between two places on the timeline (display seconds): one per piece crossed, since a
  * drag over a clip shown out of order covers the end of one stretch and the start of another.
@@ -171,6 +203,25 @@ export function getSourceRanges(map: TimelineMap, displayFrom: number, displayTo
     }
   }
   return ranges;
+}
+
+/** The stretch of the recording a view of the timeline (display seconds) shows the most of. */
+export function getMainSourceRange(map: TimelineMap, displayFrom: number, displayTo: number) {
+  const [first, ...rest] = getSourceRanges(map, displayFrom, displayTo);
+  return rest.reduce((longest, range) => (longest == null || range.end - range.start > longest.end - longest.start ? range : longest), first);
+}
+
+/**
+ * The stretch of the recording's own strip in a view of the timeline (display seconds): it runs on past the clips shown
+ * out of order, which have no times of their own on the ruler. Empty, where such a clip fills the view.
+ */
+export function getVisibleStrip(map: TimelineMap, displayFrom: number, displayTo: number) {
+  const strip = map.pieces.filter((piece) => piece.segId == null);
+  const at = (display: number) => {
+    const piece = strip.findLast((candidate) => candidate.displayStart <= display);
+    return piece != null ? Math.min(piece.sourceEnd, piece.sourceStart + ((display - piece.displayStart) / piece.scale)) : (strip[0]?.sourceStart ?? 0);
+  };
+  return { start: at(displayFrom), end: at(displayTo) };
 }
 
 /**

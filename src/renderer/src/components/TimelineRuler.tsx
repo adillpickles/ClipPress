@@ -27,10 +27,10 @@ function pickMinorInterval(interval: number, pxPerSecond: number) {
  * as the lanes, so they line up with clips even where retimed clips stretch or squeeze the lane.
  * Only ticks in (and just around) the visible window are drawn.
  */
-/** The time under the mouse: kept outside React state, so moving the mouse re-renders only the marker. */
+/** Where the mouse is along the lanes (in their seconds): outside React state, so moving it re-renders only the marker. */
 export interface HoverStore {
   get: () => number | undefined,
-  set: (time: number | undefined) => void,
+  set: (lanePos: number | undefined) => void,
   subscribe: (listener: () => void) => () => void,
 }
 
@@ -39,9 +39,9 @@ export function createHoverStore(): HoverStore {
   const listeners = new Set<() => void>();
   return {
     get: () => value,
-    set: (time) => {
-      if (time === value) return;
-      value = time;
+    set: (lanePos) => {
+      if (lanePos === value) return;
+      value = lanePos;
       listeners.forEach((listener) => listener());
     },
     subscribe: (listener) => {
@@ -52,17 +52,17 @@ export function createHoverStore(): HoverStore {
 }
 
 /** The line and time label under the mouse, inside the ruler. */
-export const HoverMarker = memo(({ store, visible, toLanePercent, formatLabel }: {
+export const HoverMarker = memo(({ store, visible, laneDuration, formatLabel }: {
   store: HoverStore,
   visible: boolean,
-  toLanePercent: (time: number) => number,
+  laneDuration: number,
   formatLabel: (time: number) => string,
 }) => {
-  const time = useSyncExternalStore(store.subscribe, store.get);
-  if (!visible || time == null) return null;
+  const lanePos = useSyncExternalStore(store.subscribe, store.get);
+  if (!visible || lanePos == null) return null;
   return (
-    <div className={styles['hover']} style={{ left: `${toLanePercent(time)}%` }}>
-      <span className={styles['hoverLabel']}>{formatLabel(time)}</span>
+    <div className={styles['hover']} style={{ left: `${(lanePos / laneDuration) * 100}%` }}>
+      <span className={styles['hoverLabel']}>{formatLabel(lanePos)}</span>
     </div>
   );
 });

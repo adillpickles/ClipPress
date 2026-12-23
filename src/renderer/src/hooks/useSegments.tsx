@@ -692,11 +692,10 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     safeSetCutSegments(newSegments);
   }, [createIndexedSegment, cutSegments, safeSetCutSegments]);
 
-  const splitCurrentSegment = useCallback(() => {
+  /** `findIndex`: which clip to split at a time, when that isn't simply the last one there. */
+  const splitCurrentSegment = useCallback((findIndex: (time: number) => number | undefined = (time) => findSegmentsAtCursor(time)[0]) => {
     const relevantTime = getRelevantTime();
-    const segmentsAtCursorIndexes = findSegmentsAtCursor(relevantTime);
-
-    const firstSegmentAtCursorIndex = segmentsAtCursorIndexes[0];
+    const firstSegmentAtCursorIndex = findIndex(relevantTime);
 
     if (firstSegmentAtCursorIndex == null) {
       errorToast(simpleMode ? i18n.t('Move the playhead onto the clip you want to split') : i18n.t('No segment to split. Please move cursor over the segment you want to split'));

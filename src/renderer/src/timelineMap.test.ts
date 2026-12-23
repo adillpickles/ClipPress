@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createTimelineMap, getArrangedPlaybackPieces, getMaxScale, getRetimeAutoScrollStep, getSourceRanges, getWarpedImageSpans, getMovedSegments, getPlaybackPieces } from './timelineMap';
+import { createTimelineMap, getArrangedPlaybackPieces, getMainSourceRange, getMaxScale, getPlayheadClip, getRetimeAutoScrollStep, getSourceRanges, getVisibleStrip, getWarpedImageSpans, getMovedSegments, getPlaybackPieces } from './timelineMap';
 
 describe('createTimelineMap', () => {
   it('is the identity without speed changes', () => {
@@ -148,6 +148,53 @@ describe('clips out of the recording\'s order (Beta 7)', () => {
   it('lists what plays, left to right', () => {
     const map = createTimelineMap([opening, clip3, clutch], 90, { arrange: true });
     expect(getPlaybackPieces(map)).toEqual([{ sourceStart: 0, sourceEnd: 71, segId: undefined }, { sourceStart: 31, sourceEnd: 44, segId: 'clutch' }, { sourceStart: 71, sourceEnd: 90, segId: undefined }]);
+  });
+});
+
+describe('getPlayheadClip (which clip out of order the playhead is on)', () => {
+  // Clip 1 at 4–16, its copy after Clutch, and Clutch (31–44) in its place.
+  const { pieces } = createTimelineMap([{ segId: 'one', start: 4, end: 16 }, { segId: 'clutch', start: 31, end: 44 }, { segId: 'copy', start: 4, end: 16 }], 90, { arrange: true });
+  const on = (time: number, place: Parameters<typeof getPlayheadClip>[0]['place'], selectedId: string) => getPlayheadClip({ pieces, time, place, selectedId });
+
+  it('is the clip that was pressed, whichever is selected', () => {
+    expect(on(10, { segId: 'copy', selectedId: 'one' }, 'one')).toBe('copy');
+    expect(on(10, { segId: 'copy', selectedId: 'one' }, 'copy')).toBe('copy');
+    // Pressed on the recording's strip (clip 1, or a grey spot) with the copy selected.
+    expect(on(10, { segId: undefined, selectedId: 'copy' }, 'copy')).toBeUndefined();
+    expect(on(10, { segId: undefined, selectedId: 'copy' }, 'one')).toBeUndefined();
+  });
+
+  it('leaves it once the time does, but for the frame or two playing stops late', () => {
+    expect(on(16.03, { segId: 'copy', selectedId: 'copy' }, 'copy')).toBe('copy');
+    expect(on(17, { segId: 'copy', selectedId: 'copy' }, 'copy')).toBeUndefined();
+    // An edge being dragged out past where it was.
+    expect(on(17, { segId: 'copy', selectedId: 'copy', held: true }, 'copy')).toBe('copy');
+  });
+
+  it('is the selected clip when it holds the time and was selected since, or nothing was pressed', () => {
+    expect(on(10, undefined, 'copy')).toBe('copy');
+    expect(on(35, undefined, 'copy')).toBeUndefined();
+    expect(on(10, { segId: undefined, selectedId: 'one' }, 'copy')).toBe('copy');
+    // A clip in its own place is on the strip.
+    expect(on(10, undefined, 'one')).toBeUndefined();
+    expect(on(35, { segId: 'clutch', selectedId: 'clutch' }, 'clutch')).toBeUndefined();
+  });
+});
+
+describe('what a view of the timeline shows, with a clip out of order in it', () => {
+  // The recording up to 71, Clutch (31–44) at 71–84, then the rest of it.
+  const map = createTimelineMap([{ segId: 'clip3', start: 58, end: 71 }, { segId: 'clutch', start: 31, end: 44 }], 90, { arrange: true });
+
+  it('takes the longest stretch for the filmstrip', () => {
+    expect(getMainSourceRange(map, 60, 75)).toEqual({ start: 60, end: 71 });
+    expect(getMainSourceRange(map, 69, 80)).toEqual({ start: 31, end: 40 });
+    expect(getMainSourceRange(map, 75, 80)).toEqual({ start: 35, end: 40 });
+  });
+
+  it("takes the recording's own strip for the ruler", () => {
+    expect(getVisibleStrip(map, 60, 75)).toEqual({ start: 60, end: 71 });
+    expect(getVisibleStrip(map, 69, 90)).toEqual({ start: 69, end: 77 });
+    expect(getVisibleStrip(map, 75, 80)).toEqual({ start: 71, end: 71 });
   });
 });
 
