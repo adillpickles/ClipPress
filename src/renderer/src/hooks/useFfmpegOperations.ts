@@ -9,7 +9,7 @@ import i18n from 'i18next';
 import { getSuffixedOutPath, transferTimestamps, getOutFileExtension, getOutDir, deleteDispositionValue, getHtml5ifiedPath, unlinkWithRetry, getFrameDuration, isMac, html5ifiedPrefix, html5dummySuffix, assertFileExists, moveExportWithRetry, isExecaError, getStdioString } from '../util';
 import { assertOutPathsNotSource } from '../util/sourceProtection';
 import { decodeText, isCuttingStart, isCuttingEnd, runFfmpegWithProgress, getFfCommandLine, getDuration, createChaptersFromSegments, readFileFfprobeMeta, getExperimentalArgs, getVideoTimescaleArgs, logStdoutStderr, runFfmpegConcat, RefuseOverwriteError, runFfmpeg } from '../ffmpeg';
-import { attachedPicDisposition, canDecodeSound, getEffectiveAvoidNegativeTs, getKeyframeCutSeekCompensation, getMapStreamsArgs, getRealVideoStreams, getStreamIdsToCopy, isNeutralAudioGain } from '../util/streams';
+import { attachedPicDisposition, canDecodeSound, getEffectiveAvoidNegativeTs, getKeyframeCutSeekCompensation, getMapStreamsArgs, getRealVideoStreams, getStreamIdsToCopy, isMov, isNeutralAudioGain } from '../util/streams';
 import getFirstPacketTime from '../util/framecrc';
 import type { ClipVolume } from '../util/audioGain';
 import { combineAudioGain, getVolumeFilter } from '../util/audioGain';
@@ -93,6 +93,12 @@ function getMatroskaFlags() {
 }
 
 const getChaptersInputArgs = (ffmetadataPath: string | undefined) => (ffmetadataPath ? ['-f', 'ffmetadata', '-i', ffmetadataPath] : []);
+
+/**
+ * A copied sound starts at the keyframe before the clip. MP4 and MOV hide that part; elsewhere it would play, seconds of
+ * sound from before the clip with no picture yet, so it's left out.
+ */
+const getCopiedSoundStartArgs = (outFormat: string | undefined) => (isMov(outFormat) ? [] : ['-copypriorss:a', '0']);
 
 function getAdjustedAudioEncodeArgs({ outFormat, outputIndex }: { outFormat: string | undefined, outputIndex: number }) {
   if (outFormat === 'webm' || outFormat === 'opus' || outFormat === 'oga' || outFormat === 'ogg') return [`-c:${outputIndex}`, 'libopus', `-b:${outputIndex}`, '160k'];
@@ -922,6 +928,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
               '-map', videoOutputLabel,
               ...getRegularExportVideoArgs(gpuH264?.encoder, { basic: gpuH264?.basic }),
               ...mapStreamsArgs,
+              ...getCopiedSoundStartArgs(outFormat),
               ...customTagsArgs,
               ...customParamsArgs,
               ...getPreserveMetadataArgs(),
@@ -1165,7 +1172,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         ...buildAddedAudioInputArgs({ files: addedAudioFiles, segments: [segment] }),
       ];
       const audioArgs = copy
-        ? ['-map', `0:${tracks[0]!.index}`, '-c:a', 'copy']
+        // A copied FLAC would keep the whole recording's length in its header; made again it's as lossless.
+        ? ['-map', `0:${tracks[0]!.index}`, '-c:a', outFormat === 'flac' ? 'flac' : 'copy', ...getCopiedSoundStartArgs(outFormat)]
         : [
           '-filter_complex', buildAudioMixFilter({ inputIndex: 0, tracks, after: [getAudioTempoFilter(rate), 'apad'], outputLabel: '[sound]', getAddedInputIndex: (added) => 1 + added }).join(';'),
           '-map', '[sound]',
