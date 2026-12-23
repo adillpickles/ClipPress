@@ -703,6 +703,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     segments: segmentsIn,
     cutFileNames,
     fileDuration,
+    sourceRotation,
     rotation,
     copyFileStreams,
     allFilesMeta,
@@ -730,6 +731,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     segments: SegmentToExport[],
     cutFileNames: string[],
     fileDuration: number | undefined,
+    /** How the recording's picture is turned as it shows; `rotation` only when it was changed here: FFmpeg turns (and flips) it as the file says by itself. */
+    sourceRotation: number | undefined,
     rotation: number | undefined,
     copyFileStreams: CopyfileStreams,
     allFilesMeta: AllFilesMeta,
@@ -770,7 +773,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         overlayClips,
         videoWidth,
         videoHeight,
-        rotation,
+        rotation: sourceRotation,
         frameRatio: getSegmentsCropRatio(segments),
       });
 
@@ -875,7 +878,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
           const overlayInputArgs = buildOverlayImageInputArgs(segmentOverlayAssets.map(({ imagePath }) => imagePath));
           const chaptersInputIndex = copyFileStreamsFiltered.length + segmentOverlayAssets.length;
           const cropFilter = (() => {
-            const dimensions = getRotatedVideoDimensions({ width: videoWidth, height: videoHeight, rotation });
+            const dimensions = getRotatedVideoDimensions({ width: videoWidth, height: videoHeight, rotation: sourceRotation });
             return getSegmentCropFilter(segment, dimensions.width, dimensions.height);
           })();
           const getFilterGraph = (gpuFramesFormat: string | undefined) => buildTextOverlayFilterGraph({
@@ -892,7 +895,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
               : (constantFrameRate ? getFrameDropFilter({ rate: segmentRate, outputFps: undefined, duration: segmentDuration, keptFps: sourceFps }) : undefined),
           });
           const getGpuFramesFormat = (useHardwareDecode: boolean) => (useHardwareDecode && constantFrameRate
-            ? getKeptGpuFramesFormat({ videoStream: videoFormat, clips: [{ rate: segmentRate, duration: segmentDuration }], rotation, lowestFps: sourceFps })
+            ? getKeptGpuFramesFormat({ videoStream: videoFormat, clips: [{ rate: segmentRate, duration: segmentDuration }], rotation: sourceRotation, lowestFps: sourceFps })
             : undefined);
 
           const mapStreamsArgs = getMapStreamsArgs({
@@ -1032,11 +1035,13 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
    * Clips with text, speed or zoom joined in one FFmpeg run with the concat filter, as Fit a file size does, instead of
    * each clip encoded on its own and the results joined. Only what planOneRunJoin allows.
    */
-  const joinWithTextOverlays = useCallback(async ({ outputDir, outPath, segments: segmentsIn, fileDuration, rotation, outFormat, ffmpegExperimental, preserveMovData, movFastStart, paramsByStreamId, overlayClips, videoStream, audioStream, sourceFps, onProgress, signal }: {
+  const joinWithTextOverlays = useCallback(async ({ outputDir, outPath, segments: segmentsIn, fileDuration, sourceRotation, rotation, outFormat, ffmpegExperimental, preserveMovData, movFastStart, paramsByStreamId, overlayClips, videoStream, audioStream, sourceFps, onProgress, signal }: {
     outputDir: string,
     outPath: string,
     segments: SegmentToExport[],
     fileDuration: number | undefined,
+    /** As for cutMultipleWithTextOverlays. */
+    sourceRotation: number | undefined,
     rotation: number | undefined,
     outFormat: string,
     ffmpegExperimental: boolean,
@@ -1060,14 +1065,14 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     }
 
     await maybeMkDeepOutDir({ outputDir, fileOutPath: outPath });
-    const { assets: overlayAssets, magnifyAssets } = await prepareTextOverlayAssets({ overlayClips, videoWidth: width, videoHeight: height, rotation, frameRatio: getSegmentsCropRatio(segments) });
+    const { assets: overlayAssets, magnifyAssets } = await prepareTextOverlayAssets({ overlayClips, videoWidth: width, videoHeight: height, rotation: sourceRotation, frameRatio: getSegmentsCropRatio(segments) });
     const partialPath = getPartialPath(outPath);
     try {
       const clips = segments.map((segment: SegmentToExport) => ({ rate: getSegmentPlaybackRate(segment, outputPlaybackRate), duration: getSegmentOutputDuration(segment, outputPlaybackRate) }));
       const joinedDuration = sum(clips.map(({ duration }) => duration));
       // As clip by clip: MP4 and MOV keep only the frames their constant frame rate plays, Matroska keeps every frame.
       const constantFrameRate = outFormat === 'mp4' || outFormat === 'mov';
-      const dimensions = getRotatedVideoDimensions({ width, height, rotation });
+      const dimensions = getRotatedVideoDimensions({ width, height, rotation: sourceRotation });
       const trackGainDb = audioStream != null ? paramsByStreamId.get(filePath)?.get(audioStream.index)?.audioGainDb : undefined;
       let gpuH264 = exportGpuAcceleration && width <= maxGpuH264Side && height <= maxGpuH264Side ? await pickRegularExportH264(signal) : undefined;
       // One encode, but it's made again when the GPU refuses it.
@@ -1078,7 +1083,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         hardwareDecode: canUseHardwareDecode({ videoStream, enabled: exportGpuAcceleration, inputCount: segments.length, width, height }),
         run: async (useHardwareDecode) => runKeepingFramesOnGpu({
           videoStream,
-          gpuFramesFormat: useHardwareDecode && constantFrameRate ? getKeptGpuFramesFormat({ videoStream, clips, rotation, lowestFps: sourceFps }) : undefined,
+          gpuFramesFormat: useHardwareDecode && constantFrameRate ? getKeptGpuFramesFormat({ videoStream, clips, rotation: sourceRotation, lowestFps: sourceFps }) : undefined,
           run: async (gpuFramesFormat) => {
             const ffmpegArgs = [
               '-hide_banner',
