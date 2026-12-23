@@ -15,6 +15,7 @@ import isDev from './isDev.js';
 import logger from './logger.js';
 import { parseFfmpegProgressLine } from './progress.js';
 import { formatFfmpegNumber, getHwaccelArgs, parseFfprobeDuration } from '../common/util.js';
+import getWaveformSeek from '../common/waveformSeek.js';
 import { getFfmpegJpegQuality } from './ffmpegUtil.js';
 import { withCancelId } from './ffmpegCancel.js';
 import findSourceFileCollision from '../common/sourceFileIdentity.js';
@@ -284,8 +285,10 @@ export async function runFfprobe(args: readonly string[], { timeout = isDev ? 10
   }
 }
 
-async function renderWaveformPngProcesses({ filePath, start, duration, resample, color, streamIndex, timeout, signal }: {
+async function renderWaveformPngProcesses({ filePath, formatName, start, duration, resample, color, streamIndex, timeout, signal }: {
   filePath: string,
+  /** ffprobe's name of the container, for a slice: see getWaveformSeek. */
+  formatName?: string | undefined,
   start?: number | undefined,
   duration?: number | undefined,
   resample?: number | undefined,
@@ -295,12 +298,14 @@ async function renderWaveformPngProcesses({ filePath, start, duration, resample,
   signal?: AbortSignal | undefined,
 }): Promise<Waveform> {
   await loadExeca();
+  const { inputSeek, outputSeek } = getWaveformSeek({ start: start ?? 0, formatName });
   const args1 = [
     '-hide_banner',
+    ...(inputSeek > 0 ? ['-ss', formatFfmpegNumber(inputSeek)] : []),
     '-i', filePath,
     '-vn',
     '-map', `0:${streamIndex}`,
-    ...(start != null ? ['-ss', formatFfmpegNumber(start)] : []),
+    ...(start != null ? ['-ss', formatFfmpegNumber(outputSeek)] : []),
     ...(duration != null ? ['-t', formatFfmpegNumber(duration)] : []),
     ...(resample != null ? [
       // the operation is faster if we resample

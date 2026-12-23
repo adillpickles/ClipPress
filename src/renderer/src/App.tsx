@@ -2597,8 +2597,10 @@ function App() {
   });
   const { waveforms, overviewWaveform, renderOverviewWaveform } = useWaveform({
     filePath,
+    formatName: mainFileFormat?.format_name,
     timeStore,
-    waveformEnabled,
+    // The simple editor has no lane for it (it draws its own): only the full-screen one shows there.
+    waveformEnabled: simpleMode ? bigWaveformEnabled : waveformEnabled,
     audioStream: activeAudioStreams[0],
     ffmpegExtractWindow,
     fileDuration,
