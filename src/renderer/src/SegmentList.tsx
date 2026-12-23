@@ -59,6 +59,7 @@ function ClipNameInput({ name, placeholder, label, maxLength, onDone }: {
   onDone: (newName: string | undefined) => void,
 }) {
   const { t } = useTranslation();
+  const { simpleMode } = useUserSettings();
   const [value, setValue] = useState(name);
   const doneRef = useRef(false);
 
@@ -91,7 +92,7 @@ function ClipNameInput({ name, placeholder, label, maxLength, onDone }: {
       placeholder={placeholder}
       maxLength={maxLength}
       aria-label={label}
-      title={t('Used in the file name when clips are exported as separate files')}
+      title={simpleMode ? t('Used in the file name when clips are exported as separate files') : t('Used in the file name when segments are exported as separate files')}
       onChange={(e) => setValue(e.target.value)}
       onKeyDown={handleKeyDown}
       onBlur={() => finish(value.trim())}

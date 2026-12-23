@@ -131,6 +131,8 @@ export default function AnchoredPopover({ anchor, onClose, children, label, clas
       ref={ref}
       role="dialog"
       aria-label={label}
+      // Shortcuts go on working beside it (useKeyboard).
+      data-popover=""
       data-shelf={dataShelf ? '' : undefined}
       className={[styles['popover'], ...(className != null ? [className] : [])].join(' ')}
       onPointerEnter={onPointerEnter}

@@ -12,7 +12,7 @@ import SegmentedControl from './SegmentedControl';
 import TimelineZoom from './TimelineZoom';
 import styles from './ToolsRow.module.css';
 
-/** Fit goes on to about this much of the recording (App's comfortZoom), so a shorter one has nothing to go on to. */
+/** Fit goes on to about this much of the recording (App's comfortZoom). */
 const comfortZoomSeconds = 100;
 
 /**
@@ -70,11 +70,13 @@ function ToolsRow({ hasAudio, hasVideo, waveformMode, toggleWaveformMode, showTh
   const frameRateLabel = outputFps != null ? t('{{fps}} fps', { fps: outputFps }) : `${Number(outputPlaybackRate.toFixed(3))}x`;
 
   const loopingSelected = playing && (playbackMode === 'play-selected-segments' || playbackMode === 'loop-selected-segments');
-  const canZoomFurther = fileDuration != null && fileDuration > comfortZoomSeconds;
+  // The zoom is a whole number: below twice that, it would stay as it is.
+  const canZoomFurther = fileDuration != null && fileDuration >= comfortZoomSeconds * 2;
 
   const viewToggles = [
-    { key: 'waveform', shown: hasAudio, on: waveformMode != null, Icon: LuAudioLines, label: t('Waveform'), title: waveformMode === 'waveform' ? t('Show the waveform full screen') : (waveformMode != null ? t('Hide the waveform') : t('Show waveform')), action: 'toggleWaveformMode', onClick: () => toggleWaveformMode() },
-    { key: 'filmstrip', shown: hasVideo, on: showThumbnails, Icon: FiFilm, label: t('Filmstrip'), title: showThumbnails ? t('Hide thumbnails') : t('Show thumbnails'), action: 'toggleShowThumbnails', onClick: () => toggleShowThumbnails() },
+    // Without a picture the waveform is always shown, in its place.
+    { key: 'waveform', shown: hasAudio && hasVideo, on: waveformMode != null, Icon: LuAudioLines, label: t('Waveform'), title: waveformMode === 'waveform' ? t('Show the waveform full screen') : (waveformMode != null ? t('Hide the waveform') : t('Show waveform')), action: 'toggleWaveformMode', onClick: () => toggleWaveformMode() },
+    { key: 'filmstrip', shown: hasVideo, on: showThumbnails, Icon: FiFilm, label: t('Thumbnails'), title: showThumbnails ? t('Hide thumbnails') : t('Show thumbnails'), action: 'toggleShowThumbnails', onClick: () => toggleShowThumbnails() },
     { key: 'keyframes', shown: hasVideo, on: keyframesEnabled, Icon: FiKey, label: t('Keyframes'), title: keyframesEnabled ? t('Hide keyframes') : t('Show keyframes'), action: 'toggleShowKeyframes', onClick: () => toggleShowKeyframes() },
   ].filter(({ shown }) => shown);
 

@@ -44,10 +44,11 @@ export default ({ detectedFps, timecodeFormat, showGenericDialog }: {
   const parseTimecode = useCallback<ParseTimecode>((val: string) => {
     if (timecodeFormat === 'frameCount') {
       const parsed = parseInt(val, 10);
-      return frameCountToDuration(parsed);
+      return Number.isFinite(parsed) ? frameCountToDuration(parsed) : undefined;
     }
     if (timecodeFormat === 'seconds') {
-      return parseFloat(val);
+      const parsed = parseFloat(val);
+      return Number.isFinite(parsed) ? parsed : undefined;
     }
     if (timecodeFormat === 'timecodeWithFramesFraction') {
       return parseDuration(val, detectedFps);

@@ -9235,7 +9235,6 @@ function App() {
                     onHide={closeKeyboardShortcuts}
                     keyBindings={keyBindings}
                     setKeyBindings={setKeyBindings}
-                    currentCutSeg={currentCutSeg}
                     resetShortcuts={resetShortcuts}
                     getKeyboardAction={getKeyboardAction}
                     initialView={keyboardShortcutsView}

@@ -250,7 +250,8 @@
 .clipDetailed .clipBadge {
   min-width: 1.5rem;
   height: 1.5rem;
-  padding: 0 .25rem;
+  /* Little enough that three digits leave room for two full timecodes. */
+  padding: 0 .125rem;
   border-radius: 7px;
   font-size: .8125rem;
 }
@@ -267,6 +268,7 @@
 
 .clipDetailed .clipDetails {
   font-size: .6875rem;
+  white-space: normal;
 }
 
 .clipDetailed .clipTitleTime {
