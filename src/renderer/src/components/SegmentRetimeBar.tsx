@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FaCaretDown } from 'react-icons/fa';
@@ -14,7 +15,10 @@ const baseArrowSpacing = 14;
  * Resolve-style retime header: a slim band along the bottom of the clip block, so showing it doesn't add a lane. The
  * timeline owns the drag because a speed change ripples every lane; this only renders the bar and its menus.
  */
-export default function SegmentRetimeBar({ left, width, speed, committedSpeed, outputDuration, isActive, dragging, onHandleMouseDown, onSelect, onChange, onEdit, onRemove, onHide }: {
+function SegmentRetimeBar({ segId, index, left, width, speed, committedSpeed, outputDuration, isActive, dragging, onHandleMouseDown, onSelect, onChange, onEdit, onRemove, onHide }: {
+  /** The clip it belongs to, by id and by place: the handlers are shared by every band. */
+  segId: string,
+  index: number,
   left: string,
   width: string,
   speed: number,
@@ -22,33 +26,33 @@ export default function SegmentRetimeBar({ left, width, speed, committedSpeed, o
   outputDuration: number,
   isActive: boolean,
   dragging: boolean,
-  onHandleMouseDown: (event: ReactMouseEvent<HTMLButtonElement>) => void,
-  onSelect: () => void,
-  onChange: (nextSpeed: number) => void,
-  onEdit: () => void,
+  onHandleMouseDown: (id: string, event: ReactMouseEvent<HTMLButtonElement>) => void,
+  onSelect: (place: number) => void,
+  onChange: (id: string, nextSpeed: number) => void,
+  onEdit: (place: number) => void,
   /** Like Resolve: deleting the retime returns the segment to 100% and closes the bar. */
-  onRemove: () => void,
+  onRemove: (id: string) => void,
   /** Close the bar but keep the speed. */
-  onHide: () => void,
+  onHide: (id: string) => void,
 }) {
   const { t } = useTranslation();
 
   /** Under the speed button, or where the strip was right-clicked. */
   const openSpeedMenu = (at: HTMLElement | { x: number, y: number }) => {
-    onSelect();
+    onSelect(index);
     openMenu({ at,
       items: [
         ...segmentSpeedPresets.map((preset) => ({
           label: `${Math.round(preset * 100)}%`,
           type: 'checkbox' as const,
           checked: preset === committedSpeed,
-          click: () => onChange(preset),
+          click: () => onChange(segId, preset),
         })),
         { type: 'separator' as const },
-        { label: t('Custom speed…'), click: onEdit },
+        { label: t('Custom speed…'), click: () => onEdit(index) },
         { type: 'separator' as const },
-        { label: t('Remove speed change'), click: onRemove },
-        { label: t('Hide speed controls (keep speed)'), click: onHide },
+        { label: t('Remove speed change'), click: () => onRemove(segId) },
+        { label: t('Hide speed controls (keep speed)'), click: () => onHide(segId) },
       ] });
   };
 
@@ -65,11 +69,11 @@ export default function SegmentRetimeBar({ left, width, speed, committedSpeed, o
       data-overlay="true"
       style={{ left, width }}
       onMouseDown={(event) => event.stopPropagation()}
-      onClick={onSelect}
+      onClick={() => onSelect(index)}
       // Double-click anywhere on it for the exact speed (resetting is in there, and in its menu).
       onDoubleClick={(event) => {
         event.stopPropagation();
-        onEdit();
+        onEdit(index);
       }}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -92,16 +96,18 @@ export default function SegmentRetimeBar({ left, width, speed, committedSpeed, o
 
       {/* The selected clip's band, like a selected text: its X puts the clip back to 100% (Ctrl+Z brings it back). */}
       {isActive && !dragging && (
-        <LaneDeleteButton title={t('Remove speed change (back to 100%)')} onDelete={onRemove} style={{ right: 12 }} className={styles['overlayDelete']} />
+        <LaneDeleteButton title={t('Remove speed change (back to 100%)')} onDelete={() => onRemove(segId)} style={{ right: 12 }} className={styles['overlayDelete']} />
       )}
 
       <button
         type="button"
         className={styles['retimeHandle']}
-        onMouseDown={onHandleMouseDown}
+        onMouseDown={(event) => onHandleMouseDown(segId, event)}
         title={t('Drag to change the speed')}
         aria-label={`${t('Clip speed')} ${Math.round(speed * 100)}%`}
       />
     </div>
   );
 }
+
+export default memo(SegmentRetimeBar);

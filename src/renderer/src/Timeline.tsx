@@ -460,6 +460,7 @@ function Timeline({
   const clipHandlers = useStableHandlers({
     onSegClick: setCurrentSegIndex,
     onEditSpeed: onEditSegmentSpeed,
+    onChangeSpeed: onChangeSegmentSpeed,
     onRemoveSpeed: onRemoveSegmentSpeed,
     onToggleSpeedControls: onToggleSegmentSpeedControls,
     onEditCrop: onEditSegmentCrop,
@@ -827,7 +828,7 @@ function Timeline({
   }, [fileDurationNonZero, findMouseGesture, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, setCutTime, timelineMap, zoom]);
 
   // Drag an edge handle of the active clip to trim it (no modifier key needed).
-  const onTrimHandleMouseDown = useCallback((edge: 'start' | 'end') => (e: ReactMouseEvent<HTMLElement>) => {
+  const onTrimHandleMouseDown = useCallback((edge: 'start' | 'end', e: ReactMouseEvent<HTMLElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
@@ -995,7 +996,10 @@ function Timeline({
     window.addEventListener('mousemove', onMouseMove);
   }, [fileDurationNonZero, getMouseTimelinePos, onScrubbingChange, onSelectOverlay, onUpdateOverlayClip, seekAbs]);
 
-  const onRetimeHandleMouseDown = useCallback((seg: Omit<StateSegment, 'end'> & { end: number }, index: number) => (event: ReactMouseEvent<HTMLElement>) => {
+  const onRetimeHandleMouseDown = useCallback((segId: string, event: ReactMouseEvent<HTMLElement>) => {
+    const retimed = retimeSegments.find(({ seg }) => seg.segId === segId);
+    if (retimed == null) return;
+    const { seg, index } = retimed;
     const scroller = timelineScrollerRef.current;
     const wrapper = timelineWrapperRef.current;
     if (event.button !== 0 || scroller == null || wrapper == null) return;
@@ -1053,7 +1057,10 @@ function Timeline({
       keyEvent.stopPropagation();
       finish(false);
     }, { capture: true, signal: listeners.signal });
-  }, [onChangeSegmentSpeed, setCurrentSegIndex]);
+  }, [onChangeSegmentSpeed, retimeSegments, setCurrentSegIndex]);
+
+  // Steady like clipHandlers, for the clip blocks and the speed bands: these change with every edit.
+  const edgeHandlers = useStableHandlers({ onTrimHandleMouseDown, onRetimeHandleMouseDown });
 
   const onOverlayContextMenu = useCallback((overlayClip: OverlayClip) => (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();
@@ -1313,7 +1320,7 @@ function Timeline({
                     filmTiles={filmTiles}
                     filmLoading={!filmstrip.done}
                     lanePx={lanePx}
-                    onTrimHandleMouseDown={onTrimHandleMouseDown}
+                    onTrimHandleMouseDown={edgeHandlers.onTrimHandleMouseDown}
                     onRemove={clipHandlers.onRemove}
                     removeKeys={removeSegmentKeys}
                     speedKeys={menuKeys?.changeSpeed}
@@ -1331,6 +1338,8 @@ function Timeline({
                 return (
                   <SegmentRetimeBar
                     key={seg.segId}
+                    segId={seg.segId}
+                    index={index}
                     left={`calc(${left}% + ${retimeOverlayInset}px)`}
                     // max(): a clip narrower than the insets gets no band rather than a negative width.
                     width={`max(0px, calc(${segLanePercent(drawn.end ?? seg.end) - left}% - ${retimeOverlayInset * 2}px))`}
@@ -1339,12 +1348,12 @@ function Timeline({
                     outputDuration={getSegmentOutputDuration({ ...seg, speed })}
                     isActive={index === currentSegIndexSafe}
                     dragging={dragging}
-                    onHandleMouseDown={onRetimeHandleMouseDown(seg, index)}
-                    onSelect={() => setCurrentSegIndex(index)}
-                    onChange={(nextSpeed) => onChangeSegmentSpeed(seg.segId, nextSpeed)}
-                    onEdit={() => onEditSegmentSpeed(index)}
-                    onRemove={() => onRemoveSegmentSpeed(seg.segId)}
-                    onHide={() => onToggleSegmentSpeedControls(seg.segId)}
+                    onHandleMouseDown={edgeHandlers.onRetimeHandleMouseDown}
+                    onSelect={clipHandlers.onSegClick}
+                    onChange={clipHandlers.onChangeSpeed}
+                    onEdit={clipHandlers.onEditSpeed}
+                    onRemove={clipHandlers.onRemoveSpeed}
+                    onHide={clipHandlers.onToggleSpeedControls}
                   />
                 );
               })}
