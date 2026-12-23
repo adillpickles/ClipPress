@@ -8,6 +8,7 @@ import type { QuietStretch, StateSegment } from '../types';
 import { getQuietFactor, getQuietFactorAt } from '../addedSounds';
 import { getPreviewGainFactor } from '../hooks/usePreviewAudioGain';
 import { combineAudioGain, dbToPercent, isClipVolumeChanged } from '../util/audioGain';
+import useUserSettings from '../hooks/useUserSettings';
 import styles from './AudioLane.module.css';
 
 /**
@@ -47,6 +48,7 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
   onEditQuiet?: ((stretchAt: number, point: { x: number, y: number }) => void) | undefined,
 }) {
   const { t } = useTranslation();
+  const { darkMode } = useUserSettings();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Within the lane: the scroll position can still be the one from before a zoom-out, and a canvas sticking out
   // past the lane's end would make the timeline scrollable beyond it.
@@ -73,6 +75,7 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
     ctx.clearRect(0, 0, width, innerHeight);
     if (peaks == null || lanePx <= 0) return;
 
+    // In the theme's colours: drawn again when it's switched (darkMode below).
     const css = getComputedStyle(canvas);
     const kept = css.getPropertyValue('--accent-9').trim() || '#3bb3bd';
     const cut = css.getPropertyValue('--gray-9').trim() || '#6e6e6e';
@@ -116,7 +119,7 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
     ctx.globalAlpha = 0.4;
     ctx.fill(cutBars);
     ctx.globalAlpha = 1;
-  }, [activeIndex, canvasLeft, canvasWidth, height, invertCutSegments, lanePx, movedClips, noneTicked, peaks, pxToTime, quiet, segments, trackGainDb, viewportPx]);
+  }, [activeIndex, canvasLeft, canvasWidth, darkMode, height, invertCutSegments, lanePx, movedClips, noneTicked, peaks, pxToTime, quiet, segments, trackGainDb, viewportPx]);
 
   return (
     <div className={styles['lane']} style={{ height }} data-audio-lane>

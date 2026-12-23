@@ -9,6 +9,7 @@ import type { AddedSound, QuietStretch } from '../types';
 import type { ExportedClipTime } from '../addedSounds';
 import { getAddedSoundFactor, getExportLength, getQuietFactor, getQuietFactorAt, getSoundPieces } from '../addedSounds';
 import useAudioPeaks from '../hooks/useAudioPeaks';
+import useUserSettings from '../hooks/useUserSettings';
 import holdDragCursor from '../dragCursor';
 import { dbToPercent } from '../util/audioGain';
 import styles from './SoundLane.module.css';
@@ -44,6 +45,8 @@ function useExportScale(clips: readonly ExportedClipTime[], getSegmentLanePercen
 /** The waveform of a stretch of the sound, in a piece of its strip. */
 function PieceWave({ peaks, fileStart, fileEnd, factor, quiet }: { peaks: AudioPeaks | undefined, fileStart: number, fileEnd: number, factor: number, quiet: readonly QuietStretch[] | undefined }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Drawn in the strip's colour, which the theme sets: again when it's switched.
+  useUserSettings();
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (canvas == null) return;
