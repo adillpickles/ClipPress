@@ -22,6 +22,7 @@ import { UnsupportedFileError, UserFacingError } from '../errors';
 import mainApi from './mainApi';
 import { firstShelfThumbnail } from './shelfThumbnails';
 import runCancellable from './util/ffmpegCancel';
+import getFirstPacketTime from './util/framecrc';
 import { loadProbeFromDisk, saveProbe } from './timelineCacheIo';
 
 const { ffmpeg } = window.require('@electron/remote').require('./index.js');
@@ -92,6 +93,15 @@ export function safeCreateBlob(array: Uint8Array, options?: BlobPropertyBag) {
  * since Chromium 150 (Electron 43): decode a copy.
  */
 export const decodeText = (array: Uint8Array) => new TextDecoder().decode(new Uint8Array(array));
+
+/**
+ * When a copy's first packet plays, from where its input is seeked to (before it: negative). FFmpeg's own seek, for a
+ * single packet: working out which keyframe it goes to is not the same.
+ */
+export async function readFirstCopiedPacketTime({ inputArgs, streamIndex }: { inputArgs: readonly string[], streamIndex: number }) {
+  const { stdout } = await runFfmpeg(['-hide_banner', '-v', 'error', ...inputArgs, '-map', `0:${streamIndex}`, '-c', 'copy', '-frames', '1', '-f', 'framecrc', '-']);
+  return getFirstPacketTime(decodeText(stdout));
+}
 
 export function logStdoutStderr({ stdout, stderr }: { stdout: Uint8Array, stderr: Uint8Array }) {
   if (stdout.length > 0) {

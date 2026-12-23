@@ -101,6 +101,12 @@ describe('sounds in an exported file', () => {
     expect(args.join(' ')).toContain('-map [rec0] -c:1 aac -b:1 128000 -disposition:1 default -map [rec1] -c:2 libopus -b:2 96000 -disposition:2 0');
   });
 
+  test('small gaps are filled where clips are joined, and left alone in a single clip', () => {
+    const getFilters = (inFile: typeof base.clips) => getGraph(buildSoundMixArgs({ ...base, clips: inFile, streams: [picture, makeAudio(1)] })!)[0];
+    expect(getFilters(base.clips)).toContain('min_hard_comp=0.01:');
+    expect(getFilters(base.clips.slice(0, 1))).toContain('min_hard_comp=0.04:');
+  });
+
   test('everything else in the file stays, in its place and with its name', () => {
     const streams: SoundMixStream[] = [
       picture,

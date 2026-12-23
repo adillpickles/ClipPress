@@ -221,6 +221,8 @@ export interface SizeLimitedExecutionResult {
   strategy: SizeLimitedResolvedStrategy,
   /** A copy of the recording's own bytes, as they already fit (lossless when it fits), not an encode. */
   copied?: boolean | undefined,
+  /** A copied clip: how long before the clip its first picture is, in seconds. Read only when asked for. */
+  startsEarlyBy?: number | undefined,
   /**
    * Set when the encode succeeded but a step after it (renaming the file into place)
    * did not. The file at `path` is complete and usable; only its name or location is

@@ -8,9 +8,8 @@ import i18n from 'i18next';
 
 import { getSuffixedOutPath, transferTimestamps, getOutFileExtension, getOutDir, deleteDispositionValue, getHtml5ifiedPath, unlinkWithRetry, getFrameDuration, isMac, html5ifiedPrefix, html5dummySuffix, assertFileExists, moveExportWithRetry, isExecaError, getStdioString } from '../util';
 import { assertOutPathsNotSource } from '../util/sourceProtection';
-import { decodeText, isCuttingStart, isCuttingEnd, runFfmpegWithProgress, getFfCommandLine, getDuration, createChaptersFromSegments, readFileFfprobeMeta, getExperimentalArgs, getVideoTimescaleArgs, logStdoutStderr, runFfmpegConcat, RefuseOverwriteError, runFfmpeg } from '../ffmpeg';
+import { decodeText, isCuttingStart, isCuttingEnd, runFfmpegWithProgress, getFfCommandLine, getDuration, createChaptersFromSegments, readFileFfprobeMeta, getExperimentalArgs, getVideoTimescaleArgs, logStdoutStderr, runFfmpegConcat, RefuseOverwriteError, runFfmpeg, readFirstCopiedPacketTime } from '../ffmpeg';
 import { attachedPicDisposition, canDecodeSound, getEffectiveAvoidNegativeTs, getKeyframeCutSeekCompensation, getMapStreamsArgs, getRealVideoStreams, getStreamIdsToCopy, isMov, isNeutralAudioGain } from '../util/streams';
-import getFirstPacketTime from '../util/framecrc';
 import type { ClipVolume } from '../util/audioGain';
 import { combineAudioGain, getVolumeFilter } from '../util/audioGain';
 import { needsSmartCut, getCodecParams } from '../smartcut';
@@ -96,9 +95,10 @@ const getChaptersInputArgs = (ffmetadataPath: string | undefined) => (ffmetadata
 
 /**
  * A copied sound starts at the keyframe before the clip. MP4 and MOV hide that part; elsewhere it would play, seconds of
- * sound from before the clip with no picture yet, so it's left out.
+ * sound from before the clip with no picture yet, so it's left out. So is a subtitle already showing there: it would
+ * push the picture and the sound back.
  */
-const getCopiedSoundStartArgs = (outFormat: string | undefined) => (isMov(outFormat) ? [] : ['-copypriorss:a', '0']);
+const getCopiedSoundStartArgs = (outFormat: string | undefined) => (isMov(outFormat) ? [] : ['-copypriorss:a', '0', '-copypriorss:s', '0']);
 
 function getAdjustedAudioEncodeArgs({ outFormat, outputIndex }: { outFormat: string | undefined, outputIndex: number }) {
   if (outFormat === 'webm' || outFormat === 'opus' || outFormat === 'oga' || outFormat === 'ogg') return [`-c:${outputIndex}`, 'libopus', `-b:${outputIndex}`, '160k'];
@@ -661,18 +661,12 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
       '-f', outFormat, '-y', partialPath,
     ];
 
-    // FFmpeg's own seek, for a single packet: working out which keyframe it goes to is not the same (see above).
     const readStartsEarlyBy = async () => {
       if (!readStart || !cuttingStart || !(ssBeforeInput || copyFileStreamsFiltered.length > 1)) return undefined;
       const sources = copyFileStreamsFiltered.flatMap(({ path, streamIds }) => streamIds.flatMap((id) => (allFilesMeta[path]?.streams ?? []).filter(({ index }) => index === id).map((stream) => ({ path, stream }))));
       const source = sources.find(({ stream }) => getRealVideoStreams([stream]).length > 0) ?? sources.find(({ stream }) => stream.codec_type === 'audio');
       if (source == null) return undefined;
-      const { stdout } = await runFfmpeg([
-        '-hide_banner', '-v', 'error',
-        ...getOutputPlaybackRateArgs(), ...cutFromArgs, ...seekCompensationArgs, '-i', source.path,
-        '-map', `0:${source.stream.index}`, '-c', 'copy', '-frames', '1', '-f', 'framecrc', '-',
-      ]);
-      const firstAt = getFirstPacketTime(decodeText(stdout));
+      const firstAt = await readFirstCopiedPacketTime({ inputArgs: [...getOutputPlaybackRateArgs(), ...cutFromArgs, ...seekCompensationArgs, '-i', source.path], streamIndex: source.stream.index });
       return firstAt != null ? cutFrom - cutFromWithAdjustment - firstAt : undefined;
     };
 
@@ -752,7 +746,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     /** Cancel: checked before each clip starts. */
     signal?: AbortSignal | undefined,
     /** Each clip file this call wrote, as it's put in place (not one it skipped). */
-    onClipWritten?: ((path: string) => void) | undefined,
+    onClipWritten?: ((path: string, index: number) => void) | undefined,
   }) => {
     invariant(filePath != null);
     invariant(outFormat != null);
@@ -970,7 +964,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
               },
             });
             await moveExportWithRetry(partialPath, finalOutPath, enableOverwriteOutput);
-            onClipWritten?.(finalOutPath);
+            onClipWritten?.(finalOutPath, index);
           } finally {
             await removePartial(partialPath);
           }
@@ -1142,7 +1136,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     outFormat: string,
     onProgress: (progress: number) => void,
     signal?: AbortSignal | undefined,
-    onClipWritten?: ((path: string) => void) | undefined,
+    onClipWritten?: ((path: string, index: number) => void) | undefined,
   }) => {
     invariant(filePath != null);
     // No clip made: the whole recording, as the other cuts do.
@@ -1194,7 +1188,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         const result = await runFfmpegWithProgress({ ffmpegArgs, duration: outputDuration, onProgress: (progress) => onSingleProgress(index, progress) });
         logStdoutStderr(result);
         await moveExportWithRetry(partialPath, finalOutPath, enableOverwriteOutput);
-        onClipWritten?.(finalOutPath);
+        onClipWritten?.(finalOutPath, index);
       } finally {
         await removePartial(partialPath);
       }
@@ -1312,7 +1306,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     /** Cancel: checked before each clip starts. */
     signal?: AbortSignal | undefined,
     /** Each clip file this call wrote, as it's put in place (not one it skipped). */
-    onClipWritten?: ((path: string) => void) | undefined,
+    onClipWritten?: ((path: string, index: number) => void) | undefined,
   }) => {
     console.log('customTagsByFile', customTagsByFile);
     console.log('paramsByStreamId', paramsByStreamId);
@@ -1486,7 +1480,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         if (failed) return undefined;
         try {
           const result = await cutSegment(segment, i);
-          if (result.created) onClipWritten?.(result.path);
+          if (result.created) onClipWritten?.(result.path, i);
           return { result };
         } catch (error) {
           failed = true;

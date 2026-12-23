@@ -1783,13 +1783,24 @@ function App() {
     if (!hasExportSounds || files.length !== clips.length) return undefined;
     return readClipFileTimes(files.map(({ path, startsEarlyBy }, index) => ({ path, startsEarlyBy, clipLength: (clips[index]!.outEnd - clips[index]!.outStart) / outputPlaybackRate })));
   }, [getExportSoundClips, hasExportSounds, outputPlaybackRate]);
+  /** Which clips' files get a sound put in or a part muted, as far as is known before they're made. */
+  const getClipsWithSounds = useCallback((segments: readonly SegmentToExport[]) => {
+    if (!hasExportSounds) return [];
+    const clips = getExportSoundClips(segments);
+    // A copied clip brings along what's before it, back to a keyframe: seconds at most.
+    const lead = 20;
+    const files = clips.map(({ outStart, outEnd }) => ({ duration: ((outEnd - outStart) / outputPlaybackRate) + lead, clipStart: lead }));
+    return getExportFileSounds({ clips, sounds: exportSounds.added, files, playbackRate: outputPlaybackRate }).perClip.map((file) => changesSound({ ...file, recordingQuiet: exportSounds.recordingQuiet }));
+  }, [exportSounds, getExportSoundClips, hasExportSounds, outputPlaybackRate]);
   /** Resolves with the new size of each file the sounds were put into, and whether some are missing from the export. */
-  const putExportSounds = useCallback(async ({ segments, files, clipFiles, merged, waiting, signal, warnings, maxBytes }: {
+  const putExportSounds = useCallback(async ({ segments, files, clipFiles, joinsClipFiles = true, merged, waiting, signal, warnings, maxBytes }: {
     segments: readonly SegmentToExport[],
     /** One per clip, in the same order (left out when they aren't). */
     files: readonly { path: string, created: boolean }[],
     /** The clips' files as they really are (`readExportClipFiles`), for cuts that don't start with the clip. */
     clipFiles?: Promise<readonly ClipFileTime[] | undefined> | undefined,
+    /** Whether the joined file is made of those files (not from the recording again, as Fit a file size does). */
+    joinsClipFiles?: boolean | undefined,
     merged: { path: string, created: boolean } | undefined,
     /** The written files still without their sounds: empty afterwards, or on Cancel the ones it didn't get to. */
     waiting: Set<string>,
@@ -1802,9 +1813,11 @@ function App() {
     if (!hasExportSounds) return { sizes, incomplete: false };
     try {
       const clips = getExportSoundClips(segments);
-      const placed = getExportFileSounds({ clips, sounds: exportSounds.added, files: await clipFiles, playbackRate: outputPlaybackRate });
+      const clipFileTimes = await clipFiles;
+      const getPlaced = (fileTimes: typeof clipFileTimes) => getExportFileSounds({ clips, sounds: exportSounds.added, files: fileTimes, playbackRate: outputPlaybackRate });
+      const placed = getPlaced(clipFileTimes);
       const perClip = files.length === clips.length ? files.flatMap((file, index) => (file.created && file !== merged ? [{ ...placed.perClip[index]!, path: file.path, maxBytes }] : [])) : [];
-      const joined = merged?.created ? [{ ...placed.joined, path: merged.path, maxBytes }] : [];
+      const joined = merged?.created ? [{ ...(joinsClipFiles ? placed : getPlaced(undefined)).joined, path: merged.path, maxBytes }] : [];
       const changed = [...perClip, ...joined].filter((file) => changesSound({ ...file, recordingQuiet: exportSounds.recordingQuiet }));
       waiting.clear();
       changed.forEach(({ path }) => waiting.add(path));
@@ -4483,8 +4496,10 @@ function App() {
     // Written files whose added sounds and muted parts aren't in yet: they'd look finished, so they go if the export stops.
     const waitingForSounds = new Set<string>();
     const onFileWritten = (path: string) => { if (hasExportSounds) waitingForSounds.add(path); };
-    const onClipFileWritten = (path: string) => {
-      onFileWritten(path);
+    // Finished clips that get no sound stay whatever happens to the others.
+    const clipsWithSounds = getClipsWithSounds(segmentsToExport);
+    const onClipFileWritten = (path: string, index: number) => {
+      if (clipsWithSounds[index] !== false) onFileWritten(path);
       if (willMerge && autoDeleteMergedSegments) onMergePartWritten(path);
     };
     // With Overwrite off, a clip file already there is kept rather than written, but it may be an earlier export with
@@ -4581,6 +4596,7 @@ function App() {
           );
         }
 
+        const fittedClipsWithSounds = getClipsWithSounds(sizeLimitedSegmentsForExport);
         const results: SizeLimitedExecutionResult[] = [];
         const shouldProduceSeparateOutputs = !willMerge || !autoDeleteMergedSegments;
         const totalJobs = (shouldProduceSeparateOutputs
@@ -4690,6 +4706,7 @@ function App() {
                 filePath,
                 signal,
                 sideBySide,
+                readStart: hasExportSounds,
                 gpuAcceleration: exportGpuAcceleration,
                 outPath,
                 segment,
@@ -4728,7 +4745,7 @@ function App() {
                 onProgress: (jobProgress, metadata) => updateJobProgress({ jobIndex: index, jobProgress, metadata }),
               });
               jobProgresses.set(index, 1);
-              if (result.created) onFileWritten(result.path);
+              if (result.created && fittedClipsWithSounds[index] !== false) onFileWritten(result.path);
               return result;
             } finally {
               runningJobs.delete(index);
@@ -4830,9 +4847,12 @@ function App() {
         }
 
         // The sounds go in before the files are named after their sizes; each remade file's size is what it is now.
+        const clipFileResults = shouldProduceSeparateOutputs ? results.slice(0, sizeLimitedSegmentsForExport.length) : [];
         const { sizes: remadeSizes, incomplete: soundsIncomplete } = await putExportSounds({
           segments: sizeLimitedSegmentsForExport,
-          files: shouldProduceSeparateOutputs ? results.slice(0, sizeLimitedSegmentsForExport.length) : [],
+          files: clipFileResults,
+          clipFiles: readExportClipFiles(sizeLimitedSegmentsForExport, clipFileResults),
+          joinsClipFiles: false,
           merged: willMerge ? results.at(-1) : undefined,
           waiting: waitingForSounds,
           signal: exportAbort.signal,
@@ -5009,7 +5029,7 @@ function App() {
         // Read here, where they're known to be set: the closure below can't see that.
         const { index: videoStreamIndex, width: videoWidth, height: videoHeight } = textPicture;
         const videoFormat: Pick<FFprobeStream, 'codec_name' | 'pix_fmt'> = textPicture;
-        const cutWithTexts = (segments: typeof segmentsToExport, names: string[], onClipWritten: ((path: string) => void) | undefined) => cutMultipleWithTextOverlays({
+        const cutWithTexts = (segments: typeof segmentsToExport, names: string[], onClipWritten: ((path: string, index: number) => void) | undefined) => cutMultipleWithTextOverlays({
           outputDir,
           segments,
           cutFileNames: names,
@@ -5260,7 +5280,7 @@ function App() {
       // throw (() => { const err = new Error('test'); err.code = 'ENOENT'; return err; })();
       exportAbort.signal.throwIfAborted();
       setExportWorking({ text: getCuttingText(segmentsToExport.length), detailText: withQuickExportLabel(undefined), phase: 'cutting' });
-      const cutClips = (segments: typeof segmentsToExport, names: string[], onClipWritten: ((path: string) => void) | undefined) => (soundOnly != null ? cutSoundOnlyClips({
+      const cutClips = (segments: typeof segmentsToExport, names: string[], onClipWritten: ((path: string, index: number) => void) | undefined) => (soundOnly != null ? cutSoundOnlyClips({
         outputDir,
         segments,
         fileDuration,
@@ -5607,6 +5627,7 @@ function App() {
     preserveMetadataOnMerge,
     preserveMovData,
     prefersReducedMotion,
+    getClipsWithSounds,
     putExportSounds,
     readExportClipFiles,
     resolveSafeOutPaths,

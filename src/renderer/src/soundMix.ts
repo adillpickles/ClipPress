@@ -174,11 +174,13 @@ export function buildSoundMixArgs({ inputPath, outputPath, duration, streams, bi
   const audioStreams = streams.filter((stream) => stream.codec_type === 'audio');
   // From the file's start, whenever the track itself starts (an encoded clip volume starts with the clip, after a copied
   // picture's keyframe), and padded to its end: the mix lasts as long as this track, which can end before the picture.
-  // Every gap over 10 ms is filled: the small ones a join leaves add up, and the sound would run ahead of the picture.
+  // Gaps are filled. A join leaves small ones that add up (the sound would run ahead of the picture), so there every one over
+  // 10 ms; in a single clip only what's worth it, as each one filled is a tiny break (a recorder's times can wobble).
+  const smallestGap = clips.length > 1 ? 0.01 : 0.04;
   const changed = quietWindows.length > 0 ? audioStreams : audioStreams.slice(0, 1);
   changed.forEach((stream, index) => {
     const mixed = index === 0 && placed.length > 0;
-    const filters = [`aresample=${mixed ? '48000:' : ''}async=1:min_hard_comp=0.01:first_pts=0`, ...volumeWindows(quietWindows), `apad=whole_dur=${f(duration)}`];
+    const filters = [`aresample=${mixed ? '48000:' : ''}async=1:min_hard_comp=${smallestGap}:first_pts=0`, ...volumeWindows(quietWindows), `apad=whole_dur=${f(duration)}`];
     graph.push(`[0:${stream.index}]${filters.join(',')}[rec${index}]`);
   });
 
