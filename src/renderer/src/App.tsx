@@ -7467,7 +7467,7 @@ function App() {
           outDir: customOutDir,
         });
         if (newCustomOutDir == null) {
-          errorToast(i18n.t('Please select a working directory first'));
+          errorToast(i18n.t('Choose a folder under "Save exports to" in Settings first'));
           return;
         }
         const outPath = getDownloadMediaOutPath(

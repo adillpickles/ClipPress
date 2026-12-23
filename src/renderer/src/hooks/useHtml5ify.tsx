@@ -119,7 +119,7 @@ export default function useHtml5ify({ filePath, hasVideo, hasAudio, workingRef, 
             <Dialog.Description>
               {batch
                 ? t('ClipPress makes a preview copy of each file in the batch list. Exports always use the original recordings.')
-                : t('ClipPress can\'t play this file directly. Exports still use the original.')}
+                : t('For a recording that doesn\'t play, or plays badly. Exports still use the original.')}
             </Dialog.Description>
 
             <div className={styles['options']} role="radiogroup" aria-label={t('Preview method')}>

@@ -87,7 +87,7 @@ export default function useDirectoryAccess({ setCustomOutDir }: { setCustomOutDi
         setCustomOutDir(newOutDir);
         newCustomOutDir = newOutDir;
       } else {
-        errorToast(i18n.t('You have no write access to the directory of this file, please select a custom working dir'));
+        errorToast(i18n.t('ClipPress can\'t save to {{folder}}. Choose another folder under "Save exports to" in Settings.', { folder: effectiveOutDirPath }));
         setCustomOutDir(undefined);
         throw new DirectoryAccessDeclinedError();
       }

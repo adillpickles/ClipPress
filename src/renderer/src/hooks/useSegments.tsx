@@ -881,7 +881,7 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     const firstSelectedSegment = selectedSegments[0];
     if (firstSelectedSegment == null) return;
     const { name } = firstSelectedSegment;
-    const value = await labelSegmentDialog({ currentName: name, maxLength: maxLabelLength });
+    const value = await labelSegmentDialog({ currentName: name, maxLength: maxLabelLength, title: i18n.t('Label selected segments') });
     if (value == null) return;
     safeSetCutSegments((existingSegments) => existingSegments.map((existingSegment) => {
       if (!existingSegment.selected) return existingSegment;
