@@ -1,6 +1,6 @@
 import type { FormEventHandler } from 'react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import useTranslation from './useTranslation';
 
 import type { FormatTimecode, ParseTimecode } from '../types';
 import { getFrameCountRaw } from '../edlFormats';

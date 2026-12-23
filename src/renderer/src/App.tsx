@@ -9,7 +9,6 @@ import { FaRegTimesCircle } from 'react-icons/fa';
 import { MdRotate90DegreesCcw } from 'react-icons/md';
 import { AnimatePresence, MotionConfig } from 'motion/react';
 import i18n from 'i18next';
-import { useTranslation } from 'react-i18next';
 import { produce } from 'immer';
 import screenfull from 'screenfull';
 import type { IpcRendererEvent } from 'electron';
@@ -20,6 +19,7 @@ import omit from 'lodash/omit';
 import invariant from 'tiny-invariant';
 import type { SweetAlertOptions } from 'sweetalert2';
 import { nanoid } from 'nanoid';
+import useTranslation from './hooks/useTranslation';
 
 import useTimelineScroll from './hooks/useTimelineScroll';
 import useUserSettingsRoot from './hooks/useUserSettingsRoot';
@@ -327,7 +327,8 @@ import TooltipLayer from './components/TooltipLayer';
 import ClipsPanelTab from './components/ClipsPanelTab';
 import MenuHost from './components/Menu';
 import { pickHintKeyBindings } from './util/keyNames';
-import useAudioPeaks from './hooks/useAudioPeaks';
+import { useAudioPeaksStore } from './hooks/useAudioPeaks';
+import { useStoredValueWhile } from './valueStore';
 import AudioTrackHeader from './components/AudioTrackHeader';
 import ClipVolumePopover from './components/ClipVolumePopover';
 import MagnifyLayer from './components/MagnifyLayer';
@@ -368,7 +369,8 @@ import { DirectoryAccessDeclinedError, EmptyExportError, UnsupportedFileError, U
 import SwalContainer from './components/SwalContainer';
 import ErrorDialog from './components/ErrorDialog';
 import useErrorHandling from './hooks/useErrorHandling';
-import GenericDialog, { closeFadeMs, useDialog } from './components/GenericDialog';
+import useStableHandlers from './hooks/useStableHandlers';
+import GenericDialog, { useDialog } from './components/GenericDialog';
 import useHtml5ify from './hooks/useHtml5ify';
 import WhatsNew from './components/WhatsNew';
 import UpdateNotice from './components/UpdateNotice';
@@ -1562,8 +1564,9 @@ function App() {
   // Finishes crop editing like its Done button (set by the crop editor while it's open).
   const cropFinishRef = useRef<() => void>();
   const editingCropSegment = !invertCutSegments && currentCutSeg?.segId === editingCropSegmentId ? currentCutSeg : undefined;
-  const previewSegment = useTimeSelector(timeStore, ({ relevantTime }) => (invertCutSegments ? undefined : getPreviewSegment(cutSegments, currentSegIndexSafe, relevantTime, fileDuration)));
-  const previewCrop = useMemo(() => fitCropToRatio((editingCropSegment ?? previewSegment)?.crop, cropRatio), [cropRatio, editingCropSegment, previewSegment]);
+  // Its zoom only, not the clip: a playhead crossing clips without one leaves the preview as it is.
+  const shownCrop = useTimeSelector(timeStore, ({ relevantTime }) => (editingCropSegment ?? (invertCutSegments ? undefined : getPreviewSegment(cutSegments, currentSegIndexSafe, relevantTime, fileDuration)))?.crop);
+  const previewCrop = useMemo(() => fitCropToRatio(shownCrop, cropRatio), [cropRatio, shownCrop]);
 
   const editSegmentCrop = useCallback((index: number) => {
     const segment = cutSegments[index];
@@ -2178,13 +2181,6 @@ function App() {
     [maybeCreateFullLengthSegment],
   );
 
-  const firstSegmentAtCursor = useTimeSelector(timeStore, ({ commandedTime }) => cutSegments[findSegmentsAtCursor(commandedTime)[0] ?? -1]);
-
-  const segmentAtCursorRef = useRef<StateSegment>();
-  useEffect(() => {
-    segmentAtCursorRef.current = firstSegmentAtCursor;
-  }, [firstSegmentAtCursor]);
-
   // The Split button: the playhead has to be inside a clip, not on its edge, where splitting does nothing.
   // Asked with the same time and clip as splitCurrentSegment.
   const canSplitAt = useCallback((time: number) => {
@@ -2558,11 +2554,12 @@ function App() {
     timeOffset: filmstripTimeOffset,
     cacheKey: timelineCacheKey,
     aspect: filmstripAspect,
+    whenReady: whenVideoLoaded,
   });
 
   // The audio track under the clips: its waveform, made once per open recording.
   const showAudioLane = hasAudio;
-  const { peaks: audioPeaks, done: audioPeaksDone } = useAudioPeaks({
+  const { store: audioPeaks, done: audioPeaksDone } = useAudioPeaksStore({
     filePath,
     streamIndex: activeAudioStreams[0]?.index ?? mainAudioStream?.index,
     duration: openDuration,
@@ -2573,21 +2570,25 @@ function App() {
   // An export's card shows the clips being made as its progress (Settings > Appearance > Export progress), from what
   // the timeline already made: as many pictures as fit the strip (2.75rem high, ~23rem wide), or for a sound-only
   // file its waveform; joined clips each in their timeline colour.
+  const exportStripShown = working?.phase != null && exportProgressStyle !== 'bar';
+  const exportStripPeaks = useStoredValueWhile(audioPeaks, exportStripShown && !hasVideo);
+  const exportStripFilm = useStoredValueWhile(filmstrip.store, exportStripShown && hasVideo);
   const exportStrip = useMemo<ExportStrip | undefined>(() => {
-    if (working?.phase == null || exportProgressStyle === 'bar') return undefined;
+    if (!exportStripShown) return undefined;
     const clips = segmentsToExport.map((segment) => ({ start: segment.start, end: segment.end, outputDuration: getSegmentOutputDuration(segment, outputPlaybackRate) }));
     const tints = clips.length > 1
       ? getExportClipSpans(clips).map((span, index) => ({ ...span, color: segColorsContext.getSegColor(cutSegments[segmentsToExport[index]!.originalIndex]).hex() }))
       : undefined;
     const sparks = exportProgressStyle === 'pictures-sparks';
     if (hasVideo) {
-      if (filmstrip.aspect == null) return undefined;
-      const frames = pickExportFrames(filmstrip.frames, clips, Math.min(8, Math.max(3, Math.round(23 / (2.75 * filmstrip.aspect)))));
+      const aspect = exportStripFilm?.aspect ?? filmstrip.aspect;
+      if (exportStripFilm == null || aspect == null) return undefined;
+      const frames = pickExportFrames(exportStripFilm.frames, clips, Math.min(8, Math.max(3, Math.round(23 / (2.75 * aspect)))));
       return frames.length > 0 ? { frames, tints, sparks } : undefined;
     }
-    const waveform = audioPeaks != null ? pickExportWaveform(audioPeaks, clips, 64) : [];
+    const waveform = exportStripPeaks != null ? pickExportWaveform(exportStripPeaks, clips, 64) : [];
     return waveform.length > 0 ? { waveform, tints, sparks } : undefined;
-  }, [audioPeaks, cutSegments, exportProgressStyle, filmstrip.aspect, filmstrip.frames, hasVideo, outputPlaybackRate, segColorsContext, segmentsToExport, working?.phase]);
+  }, [cutSegments, exportProgressStyle, exportStripFilm, exportStripPeaks, exportStripShown, filmstrip.aspect, hasVideo, outputPlaybackRate, segColorsContext, segmentsToExport]);
 
   // While the filmstrip and the waveform of a recording that's opening are made, background work waits (keyframes,
   // FFmpeg's self-check, the encoder check).
@@ -2677,7 +2678,9 @@ function App() {
     fileDuration,
   });
 
+  // For the colour of the advanced editor's keyframe buttons.
   const currentFrame = useTimeSelector(timeStore, ({ commandedTime }) => {
+    if (simpleMode) return undefined;
     const frameNum = getFrameCount(commandedTime);
     if (frameNum == null) return undefined;
     return keyframeByNumber[frameNum];
@@ -2998,8 +3001,9 @@ function App() {
       // If we are using a special playback mode, we might need to do more:
       if (playbackModeRef.current != null) {
         const selectedSegmentsWithoutMarkers = filterNonMarkers(selectedSegments);
+        const segmentAtCursor = cutSegments[findSegmentsAtCursor(commandedTimeRef.current)[0] ?? -1];
         const selectedSegmentAtCursor = selectedSegmentsWithoutMarkers.find(
-          (selectedSegment) => selectedSegment.segId === segmentAtCursorRef.current?.segId,
+          (selectedSegment) => selectedSegment.segId === segmentAtCursor?.segId,
         );
         const isSomeSegmentAtCursor = selectedSegmentAtCursor != null
           && commandedTimeRef.current != null
@@ -3038,6 +3042,7 @@ function App() {
       commandedTimeRef,
       currentCutSeg,
       cutSegments,
+      findSegmentsAtCursor,
       setCurrentSegIndex,
       seekAbs,
     ],
@@ -3782,7 +3787,7 @@ function App() {
       ? (first.name || (filePath != null ? parsePath(filePath).name : ''))
       : t('{{count}} clips', { count: segmentsToExport.length });
     const picture = first != null && first.end != null
-      ? pickExportFrames(filmstrip.frames, [{ start: first.start, end: first.end, outputDuration: getSegmentOutputDuration(first, outputPlaybackRate) }], 1)[0]?.url
+      ? pickExportFrames(filmstrip.store.get().frames, [{ start: first.start, end: first.end, outputDuration: getSegmentOutputDuration(first, outputPlaybackRate) }], 1)[0]?.url
       : undefined;
     const reason = (() => {
       if (err instanceof EmptyExportError) return t('The export came out empty.');
@@ -3810,14 +3815,14 @@ function App() {
     openExportFailedDialog({ name, picture, reason, details }).then((choice) => {
       if (choice === 'retry') retry();
       // Once the card is gone: closing, it takes the focus back, and Escape wouldn't reach the report.
-      if (choice === 'report' && !simpleMode) setTimeout(() => openSendReportDialogWithState(err), closeFadeMs);
+      if (choice === 'report' && !simpleMode) setTimeout(() => openSendReportDialogWithState(err), Dialog.closeFadeMs);
       else if (choice === 'report') {
         mainApi.writeClipboardText(details).catch((copyErr: unknown) => console.error('Could not copy to the clipboard', copyErr));
         electron.shell.openExternal(publicBugReportUrl).catch((openErr: unknown) => console.error('Could not open the bug report page', openErr));
         showNotification({ icon: 'info', text: t('The details are copied: paste them into the report.') });
       }
     }, (dialogErr: unknown) => console.error('Could not show the failed export', dialogErr));
-  }, [filePath, filmstrip.frames, openExportFailedDialog, openSendReportDialogWithState, outputPlaybackRate, safeOutputFileName, segmentsToExport, showNotification, simpleMode, t]);
+  }, [filePath, filmstrip.store, openExportFailedDialog, openSendReportDialogWithState, outputPlaybackRate, safeOutputFileName, segmentsToExport, showNotification, simpleMode, t]);
 
   /**
    * Settings > Export > After exporting > "Move the original to the Recycle Bin". Only after every planned file was
@@ -8184,65 +8189,45 @@ function App() {
     ],
   );
 
-  useEffect(() => {
-    const openFiles = async (filePaths: string[]) => userOpenFiles(filePaths.map((p) => resolvePathIfNeeded(p)));
-
-    async function actionWithCatch(fn: () => Promise<void>) {
-      try {
-        await fn();
-      } catch (err) {
-        handleError({ err });
-      }
-    }
-
-    const allActions = [
+  // What the menus and the HTTP API can run, by name. Subscribed once (there are over a hundred, and they change with every
+  // edit); each runs the latest.
+  const [mainActionNames] = useState(() => Object.keys(mainActions));
+  const { runNamedAction, handleActionError, openDroppedFiles } = useStableHandlers({
+    runNamedAction: async (action: string, args: unknown[]) => {
       // actions with arguments:
-      [
-        'openFiles',
-        async (...argsRaw: unknown[]) => {
-          await openFiles(...openFilesActionArgsSchema.parse(argsRaw));
-        },
-      ] as const,
-      [
-        'goToTimecodeDirect',
-        async (...argsRaw: unknown[]) => {
-          await goToTimecodeDirect(
-            ...goToTimecodeDirectArgsSchema.parse(argsRaw),
-          );
-        },
-      ] as const,
-      ...Object.entries({
-        // todo separate actions per type and move them into mainActions? https://github.com/mifi/lossless-cut/issues/254#issuecomment-932649424
-        importEdlFile,
-        exportEdlFile: tryExportEdlFile,
-        promptDownloadMediaUrl: promptDownloadMediaUrlWrapper,
-      }).map(
-        ([key, fn]) => [
-          key,
-          async (...args: unknown[]) => {
-            await (fn as (...args2: unknown[]) => Promise<void>)(...args);
-          },
-        ] as const,
-      ),
-      // all main actions (no arguments):
-      ...Object.entries(mainActions).map(
-        ([key, fn]) => [
-          key,
-          async () => {
-            fn();
-          },
-        ] as const,
-      ),
-    ];
-
-    const allActionsMap = Object.fromEntries(allActions);
-
-    const actionsWithCatch = allActions.map(
-      ([key, fn]) => [
-        key,
-        (...args: Parameters<typeof fn>) => actionWithCatch(() => fn(...args)),
-      ] as const,
-    );
+      // todo separate actions per type and move them into mainActions? https://github.com/mifi/lossless-cut/issues/254#issuecomment-932649424
+      switch (action) {
+        case 'openFiles': {
+          await userOpenFiles(openFilesActionArgsSchema.parse(args)[0].map((p) => resolvePathIfNeeded(p)));
+          break;
+        }
+        case 'goToTimecodeDirect': {
+          await goToTimecodeDirect(...goToTimecodeDirectArgsSchema.parse(args));
+          break;
+        }
+        case 'importEdlFile': {
+          await (importEdlFile as (...args2: unknown[]) => Promise<void>)(...args);
+          break;
+        }
+        case 'exportEdlFile': {
+          await (tryExportEdlFile as (...args2: unknown[]) => Promise<void>)(...args);
+          break;
+        }
+        case 'promptDownloadMediaUrl': {
+          await (promptDownloadMediaUrlWrapper as (...args2: unknown[]) => Promise<void>)(...args);
+          break;
+        }
+        default: {
+          // all main actions (no arguments):
+          mainActions[action as keyof typeof mainActions]();
+        }
+      }
+    },
+    handleActionError: (err: unknown) => handleError({ err }),
+    openDroppedFiles: (filePaths: string[]) => { userOpenFiles(filePaths); },
+  });
+  useEffect(() => {
+    const names = ['openFiles', 'goToTimecodeDirect', 'importEdlFile', 'exportEdlFile', 'promptDownloadMediaUrl', ...mainActionNames];
 
     async function tryApiAction(
       event: IpcRendererEvent,
@@ -8250,10 +8235,9 @@ function App() {
     ) {
       console.log('API action:', action, args);
       try {
-        const fn = allActionsMap[action];
-        if (!fn) throw new Error(`Action not found: ${action}`);
+        if (!names.includes(action)) throw new Error(`Action not found: ${action}`);
         // todo validate arguments
-        await (args != null ? fn(...args) : fn());
+        await runNamedAction(action, args ?? []);
       } catch (err) {
         console.error(err);
       } finally {
@@ -8262,10 +8246,10 @@ function App() {
       }
     }
 
-    const ipcActions = actionsWithCatch.map(
-      ([key, fn]) => [
-        key,
-        (_event: IpcRendererEvent, ...args: Parameters<typeof fn>) => actionWithCatch(() => fn(...args)),
+    const ipcActions = names.map(
+      (name) => [
+        name,
+        (_event: IpcRendererEvent, ...args: unknown[]) => { runNamedAction(name, args).catch(handleActionError); },
       ] as const,
     );
 
@@ -8276,24 +8260,7 @@ function App() {
       ipcActions.forEach(([key, action]) => electron.ipcRenderer.off(key, action));
       electron.ipcRenderer.off('apiAction', tryApiAction);
     };
-  }, [
-    checkFileOpened,
-    customOutDir,
-    detectedFps,
-    filePath,
-    getFrameCount,
-    getKeyboardAction,
-    goToTimecodeDirect,
-    handleError,
-    importEdlFile,
-    loadCutSegments,
-    mainActions,
-    promptDownloadMediaUrlWrapper,
-    selectedSegments,
-    toggleKeyboardShortcuts,
-    tryExportEdlFile,
-    userOpenFiles,
-  ]);
+  }, [handleActionError, mainActionNames, runNamedAction]);
 
   // Edit > Undo/Redo (see menu.ts): typing in a focused text field, otherwise the editor's changes.
   useEffect(() => {
@@ -8350,12 +8317,12 @@ function App() {
         .filter(Boolean);
       if (filePaths.length === 0) return;
       await mainApi.focusWindow();
-      userOpenFiles(filePaths);
+      openDroppedFiles(filePaths);
     }
     const element = appDropRef.current;
     element?.addEventListener('drop', onDrop);
     return () => element?.removeEventListener('drop', onDrop);
-  }, [userOpenFiles]);
+  }, [openDroppedFiles]);
 
   // Show where a dragged file will go: the overlay while a clip is open, the welcome screen's drop card otherwise.
   useEffect(() => {
@@ -8556,6 +8523,8 @@ function App() {
   ), [playbackVolume, previewAudioGainControls, setPlaybackVolume, setTrackVolume, toggleMuted]);
   const editCurrentSegmentCrop = useCallback(() => editSegmentCrop(currentSegIndexSafe), [currentSegIndexSafe, editSegmentCrop]);
   const closeConcatDialog = useCallback(() => setConcatDialogOpen(false), []);
+  const onGenericDialogOpenChange = useCallback((open: boolean) => { if (!open) closeGenericDialog(); }, [closeGenericDialog]);
+  const onErrorDialogOpenChange = useCallback((open: boolean) => { if (!open) setGenericError(undefined); }, [setGenericError]);
   const closeKeyboardShortcuts = useCallback(() => {
     setKeyboardShortcutsVisible(false);
     setKeyboardShortcutsView(undefined);
@@ -9239,7 +9208,7 @@ function App() {
                 hasOverlayClips={hasOverlayClips}
               />
 
-              <Dialog.Root
+              <Dialog.OpenedRoot
                 open={streamsSelectorShown}
                 onOpenChange={setStreamsSelectorShown}
               >
@@ -9291,7 +9260,7 @@ function App() {
                     <Dialog.CloseButton />
                   </Dialog.Content>
                 </Dialog.Portal>
-              </Dialog.Root>
+              </Dialog.OpenedRoot>
 
               <LastCommands
                 visible={lastCommandsVisible}
@@ -9300,7 +9269,7 @@ function App() {
                 setFfmpegCommandLog={setFfmpegCommandLog}
               />
 
-              <Dialog.Root open={settingsVisible} onOpenChange={toggleSettings}>
+              <Dialog.OpenedRoot open={settingsVisible} onOpenChange={toggleSettings}>
                 <Dialog.Portal>
                   <Dialog.Overlay />
                   <Dialog.Content
@@ -9339,7 +9308,7 @@ function App() {
                     <Dialog.CloseButton />
                   </Dialog.Content>
                 </Dialog.Portal>
-              </Dialog.Root>
+              </Dialog.OpenedRoot>
 
               <ConcatDialog
                 isShown={batchFiles.length > 0 && concatDialogOpen}
@@ -9401,7 +9370,7 @@ function App() {
 
               <GenericDialog
                 dialog={genericDialog}
-                onOpenChange={(open) => !open && closeGenericDialog()}
+                onOpenChange={onGenericDialogOpenChange}
               />
 
               {/* Kept with its clip while it fades out. */}
@@ -9425,7 +9394,7 @@ function App() {
 
               <ErrorDialog
                 error={genericError}
-                onOpenChange={(open) => !open && setGenericError(undefined)}
+                onOpenChange={onErrorDialogOpenChange}
               />
             </div>
 

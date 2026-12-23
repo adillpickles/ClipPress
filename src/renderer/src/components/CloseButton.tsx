@@ -1,6 +1,6 @@
 import { FiX } from 'react-icons/fi';
 import type { DetailedHTMLProps, ButtonHTMLAttributes } from 'react';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import styles from './CloseButton.module.css';
 

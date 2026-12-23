@@ -1,7 +1,7 @@
 import type { ChangeEventHandler, ChangeEvent, MouseEventHandler } from 'react';
 import { memo, useState, useCallback } from 'react';
 import { LuCaptions } from 'react-icons/lu';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import AnchoredPopover from './AnchoredPopover';
 import PreviewButton from './PreviewButton';

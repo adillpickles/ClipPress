@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 import { Fragment, memo, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Trans, useTranslation } from 'react-i18next';
+import { Trans } from 'react-i18next';
 import { FiDownload, FiFolder, FiScissors, FiShare, FiType } from 'react-icons/fi';
+import useTranslation from './hooks/useTranslation';
 
 import type { KeyBinding } from '../../common/types';
 import { isMac, splitKeyboardKeys } from './util';

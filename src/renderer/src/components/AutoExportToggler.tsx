@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import useUserSettings from '../hooks/useUserSettings';
 import Select from './Select';

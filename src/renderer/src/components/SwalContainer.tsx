@@ -1,7 +1,8 @@
+import { memo } from 'react';
 import type { HTMLAttributes } from 'react';
 import { swalContainerWrapperId } from '../swal';
 
-export default function SwalContainer({ darkMode, ...props }: HTMLAttributes<HTMLDivElement> & { darkMode: boolean }) {
+function SwalContainer({ darkMode, ...props }: HTMLAttributes<HTMLDivElement> & { darkMode: boolean }) {
   return (
     <div
       id={swalContainerWrapperId}
@@ -11,3 +12,5 @@ export default function SwalContainer({ darkMode, ...props }: HTMLAttributes<HTM
     />
   );
 }
+
+export default memo(SwalContainer);

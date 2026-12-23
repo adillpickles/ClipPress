@@ -1,8 +1,8 @@
 import type { RefObject } from 'react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FiArrowUp, FiCheck, FiFilm, FiFolder, FiUpload } from 'react-icons/fi';
-import { useTranslation } from 'react-i18next';
 import prettyBytes from 'pretty-bytes';
+import useTranslation from '../hooks/useTranslation';
 
 import type { ShelfFile, ShelfItem } from '../shelf';
 import { parseShelfOrder, shelfPathKey, toggleShelfOrder } from '../shelf';

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiCheck, FiChevronDown, FiChevronRight, FiCopy, FiFilm, FiXCircle } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import mainApi from '../mainApi';
 import Button from './Button';

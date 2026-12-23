@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiChevronLeft, FiChevronRight, FiFilm, FiList, FiMusic, FiPlus, FiScissors } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import styles from './FileOpenChoice.module.css';
 

@@ -3,7 +3,7 @@ import { memo, useCallback } from 'react';
 import { FaClipboard } from 'react-icons/fa';
 import type { MotionStyle } from 'motion/react';
 import { motion, useAnimation } from 'motion/react';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import mainApi from '../mainApi';
 

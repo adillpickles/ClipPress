@@ -1,6 +1,5 @@
 import type { DragEventHandler, PointerEvent as ReactPointerEvent } from 'react';
 import { memo, useCallback, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { motion } from 'motion/react';
 import { FaSortAlphaDown, FaSortAlphaUp } from 'react-icons/fa';
 import { FiX } from 'react-icons/fi';
@@ -8,6 +7,7 @@ import type { DragEndEvent, DragStartEvent, UniqueIdentifier } from '@dnd-kit/co
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
+import useTranslation from '../hooks/useTranslation';
 
 import BatchFile from './BatchFile';
 import Button from './Button';
@@ -17,6 +17,10 @@ import styles from './BatchFilesList.module.css';
 
 const minWidth = 200;
 const maxWidth = 600;
+
+// One object for every render: dnd-kit remembers its sensors by it, and with new ones each time every file would render
+// whenever the list does.
+const dragSensorOptions = { activationConstraint: { distance: 10 } };
 
 function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBatchFiles, onBatchFileSelect, batchListRemoveFile, closeBatch, onMergeFilesClick, onBatchConvertToSupportedFormatClick, onDrop, tipKeys }: {
   selectedBatchFiles: string[],
@@ -53,11 +57,7 @@ function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBa
 
   const SortIcon = sortDesc ? FaSortAlphaDown : FaSortAlphaUp;
 
-  const sensors = useSensors(useSensor(PointerSensor, {
-    activationConstraint: {
-      distance: 10,
-    },
-  }));
+  const sensors = useSensors(useSensor(PointerSensor, dragSensorOptions));
 
   const handleDragStart = (event: DragStartEvent) => {
     setDraggingId(event.active.id);

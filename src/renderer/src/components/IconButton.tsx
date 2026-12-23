@@ -1,12 +1,13 @@
 import type { MouseEventHandler, ReactNode } from 'react';
+import { memo } from 'react';
 
 import styles from './IconButton.module.css';
 
 /**
  * A quiet icon button of advanced mode's rows: no box until it's hovered. Its hint is the app's own (`title`), with the
- * action's real shortcut, and names it for screen readers.
+ * action's real shortcut, and names it for screen readers. Given the same icon and handler, an edit doesn't redraw it.
  */
-export default function IconButton({ title, tipKeys, onClick, disabled, pressed, lit = false, danger = false, small = false, children }: {
+function IconButton({ title, tipKeys, onClick, disabled, pressed, lit = false, danger = false, small = false, children }: {
   title: string,
   tipKeys?: string | undefined,
   onClick: MouseEventHandler<HTMLButtonElement>,
@@ -36,3 +37,5 @@ export default function IconButton({ title, tipKeys, onClick, disabled, pressed,
     </button>
   );
 }
+
+export default memo(IconButton);

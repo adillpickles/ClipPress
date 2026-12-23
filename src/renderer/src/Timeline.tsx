@@ -1,10 +1,11 @@
 import type { MutableRefObject, CSSProperties, ReactNode, WheelEventHandler, MouseEventHandler, MouseEvent as ReactMouseEvent } from 'react';
 import { memo, useRef, useMemo, useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useMotionValue, useSpring } from 'motion/react';
 import debounce from 'lodash/debounce';
-import { useTranslation } from 'react-i18next';
 import invariant from 'tiny-invariant';
 import { FiMusic, FiZoomIn } from 'react-icons/fi';
+import useTranslation from './hooks/useTranslation';
 import { useCommandedTime, type TimeStore } from './timeStore';
 
 import TimelineSeg from './TimelineSeg';
@@ -22,7 +23,7 @@ import type { AddedSound, QuietStretch, FormatTimecode, InverseCutSegment, Overv
 import Button from './components/Button';
 import type { UseSegments } from './hooks/useSegments';
 import { makeMouseGestureFinder } from './shortcutKeys';
-import useGlidingSegments from './hooks/useGlidingSegments';
+import useGlide from './hooks/useGlidingSegments';
 import useStableHandlers from './hooks/useStableHandlers';
 import { snapDraggedEdge } from './clipEdgeSnap';
 import { getTextLaneRows, minTextOverlayDuration } from './textOverlays';
@@ -34,10 +35,11 @@ import formatClockTime from './util/clockTime';
 import { getSegmentOutputDuration, getSegmentSpeed, getSpeedForOutputDuration } from './segmentSpeed';
 import { createTimelineMap, getMaxScale, getMovedSegments, getRetimeAutoScrollStep, getSourceRanges, getWarpedImageSpans } from './timelineMap';
 import type { TimelineMap } from './timelineMap';
-import { fadeInArrivingFrame, filmTileHeight, getFilmTileSlots, getFilmTiles } from './filmstrip';
+import { fadeInArrivingFrame, filmTileHeight, getFilmTileSlots, getFilmTiles, pickClipTiles } from './filmstrip';
 import type { FilmTile } from './filmstrip';
+import { useFilmstripSnapshot } from './hooks/useFilmstrip';
 import type { Filmstrip } from './hooks/useFilmstrip';
-import type { AudioPeaks } from './audioPeaks';
+import type { AudioPeaksStore } from './hooks/useAudioPeaks';
 import AudioLane from './components/AudioLane';
 import SoundLane from './components/SoundLane';
 import type { SoundChange } from './components/SoundLane';
@@ -92,6 +94,8 @@ const Waveforms = memo(({ timelineMap, laneDuration, fileDurationNonZero, wavefo
 
 const fadeInFilmTile = fadeInArrivingFrame(styles['arriving']!);
 
+const noTiles: readonly FilmTile[] = [];
+
 /** The whole recording as a dimmed, hatched strip of frames behind the clip blocks (simple mode). */
 // eslint-disable-next-line react/display-name
 const FilmTape = memo(({ tiles, loading }: { tiles: readonly FilmTile[], loading: boolean }) => (
@@ -125,6 +129,9 @@ function Playhead({ playing, timeStore, getCurrentTime, calculateTimelinePos, la
   const ref = useRef<HTMLDivElement>(null);
   const calculateTimelinePosRef = useRef(calculateTimelinePos);
   const lanePxRef = useRef(lanePx);
+  // Where it was last put, in pixels. While playing, it's only written again once it has moved a quarter of a screen
+  // pixel: zoomed out it moves a few pixels a second, and each write costs the browser a style and compositing pass.
+  const writtenXRef = useRef<number>();
 
   useLayoutEffect(() => {
     calculateTimelinePosRef.current = calculateTimelinePos;
@@ -132,7 +139,9 @@ function Playhead({ playing, timeStore, getCurrentTime, calculateTimelinePos, la
     const el = ref.current;
     if (el == null) return;
     const pos = calculateTimelinePos(playing ? getCurrentTime() : commandedTime);
-    el.style.transform = `translateX(${(pos ?? 0) * lanePx}px)`;
+    const x = (pos ?? 0) * lanePx;
+    writtenXRef.current = x;
+    el.style.transform = `translateX(${x}px)`;
   }, [calculateTimelinePos, commandedTime, getCurrentTime, lanePx, playing]);
 
   useEffect(() => {
@@ -141,7 +150,11 @@ function Playhead({ playing, timeStore, getCurrentTime, calculateTimelinePos, la
       const el = ref.current;
       if (el != null) {
         const pos = calculateTimelinePosRef.current(getCurrentTime());
-        if (pos != null) el.style.transform = `translateX(${pos * lanePxRef.current}px)`;
+        const x = pos != null ? pos * lanePxRef.current : undefined;
+        if (x != null && (writtenXRef.current == null || Math.abs(x - writtenXRef.current) * window.devicePixelRatio >= 0.25)) {
+          writtenXRef.current = x;
+          el.style.transform = `translateX(${x}px)`;
+        }
       }
       frame = requestAnimationFrame(follow);
     });
@@ -184,13 +197,6 @@ function getStackedTextGeometry({ row, rows }: TextLaneRow, laneHeight: number) 
   return { top: stackedTextInset + (row * (height + stackedTextGap)), height };
 }
 
-/**
- * The speed band's inset from its clip's edges. It clears TimelineSeg's 10px trim handles, so pressing a selected
- * clip's edge always trims. Every band has it, selected clip or not: pressing a band selects its clip, and the
- * band mustn't then move under the cursor.
- */
-const retimeOverlayInset = 12;
-
 function Timeline({
   fileDurationNonZero,
   startTimeOffset,
@@ -211,7 +217,7 @@ function Timeline({
   overviewWaveform,
   shouldShowWaveform,
   shouldShowKeyframes,
-  filmstrip,
+  filmstrip: filmstripSource,
   audioPeaks,
   audioTrackGainDb,
   showAudioLane,
@@ -289,7 +295,7 @@ function Timeline({
   /** Frames of the whole recording for the clips lane. */
   filmstrip: Filmstrip,
   /** The audio track under the clips. */
-  audioPeaks: AudioPeaks | undefined,
+  audioPeaks: AudioPeaksStore,
   /** The drawn track's volume, which scales its waveform. */
   audioTrackGainDb: number | undefined,
   showAudioLane: boolean,
@@ -424,7 +430,7 @@ function Timeline({
 
   const retimeDragging = retimeDrag != null;
   // What the lanes draw: an edit's new edges glide in, on every lane together.
-  const drawnSegments = useGlidingSegments(cutSegments, retimeDragging || segmentDragging);
+  const glide = useGlide(cutSegments, retimeDragging || segmentDragging);
   const timelineMapRef = useRef(timelineMap);
   useEffect(() => {
     timelineMapRef.current = timelineMap;
@@ -457,6 +463,7 @@ function Timeline({
   const clipHandlers = useStableHandlers({
     onSegClick: setCurrentSegIndex,
     onEditSpeed: onEditSegmentSpeed,
+    onChangeSpeed: onChangeSegmentSpeed,
     onRemoveSpeed: onRemoveSegmentSpeed,
     onToggleSpeedControls: onToggleSegmentSpeedControls,
     onEditCrop: onEditSegmentCrop,
@@ -775,19 +782,22 @@ function Timeline({
         onScrubbingChange(true);
       }
       const mouseDragTimelinePos = getMouseTimelinePos(e2);
-      seekAbs(mouseDragTimelinePos);
-      try {
-        // eslint-disable-next-line unicorn/prefer-switch
-        if (resizingSegmentRef.current?.operation === 'start') {
-          setCutTime('start', mouseDragTimelinePos, undo);
-        } else if (resizingSegmentRef?.current?.operation === 'end') {
-          setCutTime('end', mouseDragTimelinePos, undo);
-        } else if (resizingSegmentRef?.current?.operation === 'move') {
-          setCutTime('move', mouseDragTimelinePos - (resizingSegmentRef.current.offset ?? 0), undo);
+      // One render for the clip's edge and the playhead (see onTrimHandleMouseDown).
+      flushSync(() => {
+        try {
+          // eslint-disable-next-line unicorn/prefer-switch
+          if (resizingSegmentRef.current?.operation === 'start') {
+            setCutTime('start', mouseDragTimelinePos, undo);
+          } else if (resizingSegmentRef?.current?.operation === 'end') {
+            setCutTime('end', mouseDragTimelinePos, undo);
+          } else if (resizingSegmentRef?.current?.operation === 'move') {
+            setCutTime('move', mouseDragTimelinePos - (resizingSegmentRef.current.offset ?? 0), undo);
+          }
+        } catch (err) {
+          console.warn('Error while resizing segment:', err instanceof Error ? err.message : err);
         }
-      } catch (err) {
-        console.warn('Error while resizing segment:', err instanceof Error ? err.message : err);
-      }
+        seekAbs(mouseDragTimelinePos);
+      });
     }
 
     function onMouseUp(upEvent?: Event) {
@@ -826,7 +836,7 @@ function Timeline({
   }, [cutSegments, fileDurationNonZero, findMouseGesture, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, setCutTime, simpleMode, timelineMap, zoom]);
 
   // Drag an edge handle of the active clip to trim it (no modifier key needed).
-  const onTrimHandleMouseDown = useCallback((edge: 'start' | 'end') => (e: ReactMouseEvent<HTMLElement>) => {
+  const onTrimHandleMouseDown = useCallback((edge: 'start' | 'end', e: ReactMouseEvent<HTMLElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
@@ -887,12 +897,16 @@ function Timeline({
       const x = laneX(e2);
       // A clip shown out of order doesn't lock onto other clips.
       const time = movedPiece != null ? timeAt(x) : snap(x, timeAt(x));
-      seekAbs(time);
-      try {
-        setCutTime(edge, time, undo);
-      } catch (err) {
-        console.warn('Error while trimming clip:', err instanceof Error ? err.message : err);
-      }
+      // Together, so the editor renders once a move: with the playhead first, it renders for a playhead past the clip's old
+      // end, and then again for the new one.
+      flushSync(() => {
+        try {
+          setCutTime(edge, time, undo);
+        } catch (err) {
+          console.warn('Error while trimming clip:', err instanceof Error ? err.message : err);
+        }
+        seekAbs(time);
+      });
     }
 
     function onMouseUp() {
@@ -994,7 +1008,10 @@ function Timeline({
     window.addEventListener('mousemove', onMouseMove);
   }, [fileDurationNonZero, getMouseTimelinePos, onScrubbingChange, onSelectOverlay, onUpdateOverlayClip, seekAbs]);
 
-  const onRetimeHandleMouseDown = useCallback((seg: Omit<StateSegment, 'end'> & { end: number }, index: number) => (event: ReactMouseEvent<HTMLElement>) => {
+  const onRetimeHandleMouseDown = useCallback((segId: string, event: ReactMouseEvent<HTMLElement>) => {
+    const retimed = retimeSegments.find(({ seg }) => seg.segId === segId);
+    if (retimed == null) return;
+    const { seg, index } = retimed;
     const scroller = timelineScrollerRef.current;
     const wrapper = timelineWrapperRef.current;
     if (event.button !== 0 || scroller == null || wrapper == null) return;
@@ -1052,7 +1069,10 @@ function Timeline({
       keyEvent.stopPropagation();
       finish(false);
     }, { capture: true, signal: listeners.signal });
-  }, [onChangeSegmentSpeed, setCurrentSegIndex]);
+  }, [onChangeSegmentSpeed, retimeSegments, setCurrentSegIndex]);
+
+  // Steady like clipHandlers, for the clip blocks and the speed bands: these change with every edit.
+  const edgeHandlers = useStableHandlers({ onTrimHandleMouseDown, onRetimeHandleMouseDown });
 
   const onOverlayContextMenu = useCallback((overlayClip: OverlayClip) => (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();
@@ -1124,6 +1144,7 @@ function Timeline({
 
   // The filmstrip: tiles of the video's shape at the clip blocks' height, side by side, made only for the visible
   // stretch and a few tiles either side (in steps of 8 tiles, so scrolling re-renders them rarely).
+  const filmstrip = useFilmstripSnapshot(filmstripSource);
   // (The simple editor shows none while it cuts clips away.)
   const showFilm = !invertCutSegments || !simpleMode;
   const filmTileWidth = filmTileHeight * (filmstrip.aspect ?? 16 / 9);
@@ -1134,9 +1155,24 @@ function Timeline({
   const filmTiles = useMemo(() => (showFilm && filmstrip.frames.length > 0
     ? getFilmTiles({ frames: filmstrip.frames, covered: filmstrip.covered, tileWidth: filmTileWidth, fromPx: filmFromPx, toPx: filmToPx, lanePx, pxToTime })
     : []), [filmFromPx, filmTileWidth, filmToPx, filmstrip.covered, filmstrip.frames, lanePx, pxToTime, showFilm]);
+  // Each clip's own tiles, so frames coming in and scrolling redraw only the clips they show in (off-screen ones have none).
+  const [lastClipTiles] = useState(() => ({ current: new Map<string, readonly FilmTile[]>() }));
+  const clipTiles = useMemo(() => {
+    const next = pickClipTiles(filmTiles, cutSegments.flatMap((seg) => {
+      if (seg.end == null) return [];
+      const segLanePercent = getSegmentLanePercent(seg.segId);
+      // From where it's drawn now to where it is: all of what a glide between them shows.
+      const shown = glide.edges.get().get(seg.segId);
+      const start = Math.min(seg.start, shown?.start ?? seg.start);
+      const end = Math.max(seg.end, shown?.end ?? seg.end);
+      return [{ id: seg.segId, left: (segLanePercent(start) / 100) * lanePx, right: (segLanePercent(end) / 100) * lanePx }];
+    }), lastClipTiles.current);
+    lastClipTiles.current = next;
+    return next;
+  }, [cutSegments, filmTiles, getSegmentLanePercent, glide.edges, lanePx, lastClipTiles]);
   // The filmstrip does what's in view first, and makes denser frames when zoomed in past its own: as dense as the
   // most stretched part of the view needs (a slowed clip's tiles each span less of the recording).
-  const { setView: setFilmstripView } = filmstrip;
+  const { setView: setFilmstripView } = filmstripSource;
   const filmTileSeconds = lanePx > 0 ? ((laneDuration / lanePx) * filmTileWidth) / getMaxScale(timelineMap, visibleStart, visibleEnd) : 0;
   useEffect(() => {
     if (!showFilm || !(filmTileSeconds > 0) || !(visibleEnd > visibleStart)) return;
@@ -1294,11 +1330,14 @@ function Timeline({
               {cutSegments.map((seg, i) => {
                 // With no clip ticked, the export takes all of them (useSegments).
                 const selected = invertCutSegments || seg.selected || noneTicked;
+                const ownTiles = clipTiles.get(seg.segId);
+                const hasTiles = ownTiles != null && ownTiles.length > 0;
 
                 return (
                   <TimelineSeg
                     key={seg.segId}
-                    seg={drawnSegments[i] ?? seg}
+                    seg={seg}
+                    glide={glide}
                     segNum={i}
                     onSegClick={clipHandlers.onSegClick}
                     isActive={i === currentSegIndexSafe}
@@ -1314,10 +1353,10 @@ function Timeline({
                     onToggleSpeedControls={clipHandlers.onToggleSpeedControls}
                     onEditCrop={clipHandlers.onEditCrop}
                     onEditVolume={clipHandlers.onEditVolume}
-                    filmTiles={filmTiles}
-                    filmLoading={!filmstrip.done}
-                    lanePx={lanePx}
-                    onTrimHandleMouseDown={onTrimHandleMouseDown}
+                    filmTiles={hasTiles ? ownTiles : noTiles}
+                    filmLoading={hasTiles && !filmstrip.done}
+                    lanePx={hasTiles ? lanePx : 0}
+                    onTrimHandleMouseDown={edgeHandlers.onTrimHandleMouseDown}
                     onRemove={clipHandlers.onRemove}
                     removeKeys={removeSegmentKeys}
                     speedKeys={menuKeys?.changeSpeed}
@@ -1327,28 +1366,28 @@ function Timeline({
               })}
 
               {retimeSegments.map(({ seg, index }) => {
-                const drawn = drawnSegments[index] ?? seg;
-                const segLanePercent = getSegmentLanePercent(seg.segId);
-                const left = segLanePercent(drawn.start);
                 const dragging = retimeDrag?.segId === seg.segId;
                 const speed = dragging ? retimeDrag.speed : getSegmentSpeed(seg);
                 return (
                   <SegmentRetimeBar
                     key={seg.segId}
-                    left={`calc(${left}% + ${retimeOverlayInset}px)`}
-                    // max(): a clip narrower than the insets gets no band rather than a negative width.
-                    width={`max(0px, calc(${segLanePercent(drawn.end ?? seg.end) - left}% - ${retimeOverlayInset * 2}px))`}
+                    segId={seg.segId}
+                    index={index}
+                    start={seg.start}
+                    end={seg.end}
+                    glide={glide}
+                    toLanePercent={getSegmentLanePercent(seg.segId)}
                     speed={speed}
                     committedSpeed={getSegmentSpeed(seg)}
                     outputDuration={getSegmentOutputDuration({ ...seg, speed })}
                     isActive={index === currentSegIndexSafe}
                     dragging={dragging}
-                    onHandleMouseDown={onRetimeHandleMouseDown(seg, index)}
-                    onSelect={() => setCurrentSegIndex(index)}
-                    onChange={(nextSpeed) => onChangeSegmentSpeed(seg.segId, nextSpeed)}
-                    onEdit={() => onEditSegmentSpeed(index)}
-                    onRemove={() => onRemoveSegmentSpeed(seg.segId)}
-                    onHide={() => onToggleSegmentSpeedControls(seg.segId)}
+                    onHandleMouseDown={edgeHandlers.onRetimeHandleMouseDown}
+                    onSelect={clipHandlers.onSegClick}
+                    onChange={clipHandlers.onChangeSpeed}
+                    onEdit={clipHandlers.onEditSpeed}
+                    onRemove={clipHandlers.onRemoveSpeed}
+                    onHide={clipHandlers.onToggleSpeedControls}
                   />
                 );
               })}
@@ -1358,10 +1397,11 @@ function Timeline({
 
             {showAudioLane && (
               <AudioLane
-                peaks={audioPeaks}
+                peaksStore={audioPeaks}
                 trackGainDb={audioTrackGainDb}
                 height={audioHeight}
-                segments={drawnSegments}
+                segments={cutSegments}
+                glide={glide}
                 activeIndex={currentSegIndexSafe}
                 noneTicked={noneTicked}
                 invertCutSegments={invertCutSegments}

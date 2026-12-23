@@ -3,11 +3,13 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import type { MotionStyle } from 'motion/react';
 import { motion, AnimatePresence } from 'motion/react';
 import { FaTrashAlt } from 'react-icons/fa';
-import { useTranslation } from 'react-i18next';
 import type { ColorInstance } from 'color';
+import useTranslation from './hooks/useTranslation';
 
 import useUserSettings from './hooks/useUserSettings';
 import { useSegColors } from './contexts';
+import { useShownEdges } from './hooks/useGlidingSegments';
+import type { Glide } from './hooks/useGlidingSegments';
 import type { FormatTimecode, StateSegment } from './types';
 import { getSegmentSpeed } from './segmentSpeed';
 import { fadeInArrivingFrame } from './filmstrip';
@@ -149,7 +151,7 @@ function Segment({
   filmLoading: boolean,
   toLanePercent: (time: number) => number,
   lanePx: number,
-  onTrimHandleMouseDown: ((edge: 'start' | 'end') => (event: ReactMouseEvent<HTMLElement>) => void) | undefined,
+  onTrimHandleMouseDown: ((edge: 'start' | 'end', event: ReactMouseEvent<HTMLElement>) => void) | undefined,
   onRemove: ((index: number, wholeSegment?: true) => void) | undefined,
   removeKeys: string | undefined,
   /** The keys of the menu's Change speed… and Zoom / Crop…. */
@@ -295,8 +297,8 @@ function Segment({
         </span>
         {isActive && !excluded && onTrimHandleMouseDown != null && (
           <>
-            <button type="button" tabIndex={-1} className={[styles['handle'], styles['handleStart']].join(' ')} aria-label={t('Drag to change where the clip starts')} title={t('Drag to change where the clip starts')} onMouseDown={onTrimHandleMouseDown('start')} />
-            <button type="button" tabIndex={-1} className={[styles['handle'], styles['handleEnd']].join(' ')} aria-label={t('Drag to change where the clip ends')} title={t('Drag to change where the clip ends')} onMouseDown={onTrimHandleMouseDown('end')} />
+            <button type="button" tabIndex={-1} className={[styles['handle'], styles['handleStart']].join(' ')} aria-label={t('Drag to change where the clip starts')} title={t('Drag to change where the clip starts')} onMouseDown={(e) => onTrimHandleMouseDown('start', e)} />
+            <button type="button" tabIndex={-1} className={[styles['handle'], styles['handleEnd']].join(' ')} aria-label={t('Drag to change where the clip ends')} title={t('Drag to change where the clip ends')} onMouseDown={(e) => onTrimHandleMouseDown('end', e)} />
           </>
         )}
       </motion.div>
@@ -344,9 +346,11 @@ function Segment({
 }
 
 function SegmentOrMarker({
-  seg, toLanePercent, instant, isActive, picked = false, segNum, onSegClick, invertCutSegments, formatTimecode, selected, speedControlsVisible, onEditSpeed, onRemoveSpeed, onToggleSpeedControls, onEditCrop, onEditVolume, filmTiles, filmLoading, lanePx, onTrimHandleMouseDown, onRemove, removeKeys, speedKeys, cropKeys,
+  seg: segAsItIs, glide, toLanePercent, instant, isActive, picked = false, segNum, onSegClick, invertCutSegments, formatTimecode, selected, speedControlsVisible, onEditSpeed, onRemoveSpeed, onToggleSpeedControls, onEditCrop, onEditVolume, filmTiles, filmLoading, lanePx, onTrimHandleMouseDown, onRemove, removeKeys, speedKeys, cropKeys,
 } : {
   seg: StateSegment,
+  /** Where its edges are drawn meanwhile, when an edit moves them. */
+  glide: Glide,
   toLanePercent: (time: number) => number,
   instant: boolean,
   isActive: boolean,
@@ -362,12 +366,13 @@ function SegmentOrMarker({
   onToggleSpeedControls: (segmentId: string) => void,
   onEditCrop: (index: number) => void,
   onEditVolume?: ((index: number, point: { x: number, y: number }) => void) | undefined,
+  /** The tiles this clip shows; without any, `lanePx` doesn't matter (0). */
   filmTiles: readonly FilmTile[],
   /** The filmstrip is still being made: its tiles fade in as they show up. */
   filmLoading: boolean,
   lanePx: number,
   /** Start dragging an edge of the active clip. */
-  onTrimHandleMouseDown?: ((edge: 'start' | 'end') => (event: ReactMouseEvent<HTMLElement>) => void) | undefined,
+  onTrimHandleMouseDown?: ((edge: 'start' | 'end', event: ReactMouseEvent<HTMLElement>) => void) | undefined,
   /** Simple mode's clip menu: remove the clip (and the keys that do it, for the menu). */
   onRemove?: ((index: number, wholeSegment?: true) => void) | undefined,
   removeKeys?: string | undefined,
@@ -376,9 +381,12 @@ function SegmentOrMarker({
 }) {
   const { getSegColor } = useSegColors();
 
-  const segColor = useMemo(() => getSegColor(seg), [getSegColor, seg]);
+  const { start, end } = useShownEdges(glide, segAsItIs.segId, segAsItIs.start, segAsItIs.end);
+  const seg = useMemo(() => (start === segAsItIs.start && end === segAsItIs.end ? segAsItIs : { ...segAsItIs, start, end }), [end, segAsItIs, start]);
 
-  const getTimePercent = (t: number) => `${toLanePercent(t)}%`;
+  const segColor = useMemo(() => getSegColor(segAsItIs), [getSegColor, segAsItIs]);
+
+  const getTimePercent = useCallback((t: number) => `${toLanePercent(t)}%`, [toLanePercent]);
 
   const onThisSegClick = useCallback(() => onSegClick(segNum), [onSegClick, segNum]);
 

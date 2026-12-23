@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { FilmstripStreamReader, MultipartJpegReader, fadeInArrivingFrame, getDetailRequest, getFilmTiles, getFilmstripArgs, getFilmstripChunks, getFilmstripDetailArgs, getFilmstripFallbackArgs, getFilmstripFrameHeight, getFilmstripInterval, getFrameAt, getKeyframeSpacing, isCovered, mergeRanges, parseShowinfoLine, servesView } from './filmstrip';
+import { FilmstripStreamReader, MultipartJpegReader, fadeInArrivingFrame, getDetailRequest, getFilmTiles, getFilmstripArgs, getFilmstripChunks, getFilmstripDetailArgs, getFilmstripFallbackArgs, getFilmstripFrameHeight, getFilmstripInterval, getFrameAt, getKeyframeSpacing, isCovered, mergeRanges, parseShowinfoLine, pickClipTiles, servesView } from './filmstrip';
 
 const encoder = new TextEncoder();
 const part = (image: number[], withLength = true) => [
@@ -245,5 +245,28 @@ describe('filmstrip', () => {
     expect(getDetailRequest({ view: { from: 1788, to: 1812, tileSeconds: 1.56 }, baseFrames, duration: 3600, keyframeSpacing })).toMatchObject({ spacing: 1, keyframes: false });
     // Too long to decode all of (a wider timeline): the keyframes are still closer together than the strip's frames.
     expect(getDetailRequest({ view: { from: 1760, to: 1840, tileSeconds: 2.86 }, baseFrames, duration: 3600, keyframeSpacing })).toMatchObject({ spacing: 2, keyframes: true });
+  });
+});
+
+describe('pickClipTiles', () => {
+  const tile = (left: number, url: string | undefined = `blob:${left}`) => ({ left, width: 100, url });
+  const clips = [{ id: 'a', left: 50, right: 150 }, { id: 'b', left: 150, right: 200 }, { id: 'far', left: 900, right: 990 }];
+
+  it('gives each clip the tiles it shows, and none to one further along', () => {
+    const own = pickClipTiles([tile(0), tile(100), tile(200)], clips, new Map());
+    expect(own.get('a')?.map(({ left }) => left)).toEqual([0, 100]);
+    expect(own.get('b')?.map(({ left }) => left)).toEqual([100]);
+    expect(own.get('far')).toEqual([]);
+  });
+
+  it('keeps the array of a clip whose tiles stayed, and not of one that got a new frame, or moved to others', () => {
+    const first = pickClipTiles([tile(0), tile(100, undefined)], clips, new Map());
+    const second = pickClipTiles([tile(0), tile(100, 'blob:new')], clips, first);
+    expect(second.get('a')?.map(({ url }) => url)).toEqual(['blob:0', 'blob:new']);
+    expect(second.get('far')).toBe(first.get('far'));
+    const third = pickClipTiles([tile(0), tile(100, 'blob:new'), tile(200)], clips, second);
+    expect(third.get('a')).toBe(second.get('a'));
+    expect(third.get('b')).toBe(second.get('b'));
+    expect(pickClipTiles([tile(0), tile(100, 'blob:denser')], clips, third).get('a')).not.toBe(third.get('a'));
   });
 });

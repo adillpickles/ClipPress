@@ -11,8 +11,9 @@ import {
   FaInfoCircle,
 } from 'react-icons/fa';
 import i18n from 'i18next';
-import { useTranslation, Trans } from 'react-i18next';
+import { Trans } from 'react-i18next';
 import { FiChevronDown, FiChevronRight, FiFilm, FiSettings, FiVolume2 } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 import { getSegmentOutputDuration, getSegmentSpeed } from '../segmentSpeed';
 import { hasSegmentCrop } from '../segmentCrop';
 import getExportActionLabel from '../exportActionLabel';

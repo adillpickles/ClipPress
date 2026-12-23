@@ -1,7 +1,7 @@
 import { memo, useId, useRef, useState } from 'react';
 import { FaUndo } from 'react-icons/fa';
 import { FiVolume1, FiVolume2, FiVolumeX } from 'react-icons/fi';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import AnchoredPopover from './AnchoredPopover';
 import HelpTip from './HelpTip';

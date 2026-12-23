@@ -1,7 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { memo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import sortBy from 'lodash/sortBy.js';
+import useTranslation from './hooks/useTranslation';
 
 import type { FfmpegCommandLog } from './types';
 import Button from './components/Button';

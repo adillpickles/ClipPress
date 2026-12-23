@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { memo, useMemo } from 'react';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import type { FfmpegFormat } from '../outFormats';
 import allOutFormats from '../outFormats';

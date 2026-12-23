@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DragEvent, MouseEvent, ReactNode, SyntheticEvent } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { Trans } from 'react-i18next';
 import { FaDiscord } from 'react-icons/fa';
 import { FiAlertTriangle, FiCheck, FiChevronDown, FiChevronRight, FiCopy, FiFilm, FiFolder } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import mainApi from '../mainApi';
 import { getDuration, readExportedFile } from '../ffmpeg';

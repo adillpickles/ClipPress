@@ -1,11 +1,15 @@
 import { memo, useLayoutEffect, useRef } from 'react';
 import { FiVolumeX } from 'react-icons/fi';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import { peakBetween } from '../audioPeaks';
-import type { AudioPeaks } from '../audioPeaks';
 import type { QuietStretch, StateSegment } from '../types';
 import { getQuietFactor, getQuietFactorAt } from '../addedSounds';
+import createClipLookup from '../clipLookup';
+import type { AudioPeaksStore } from '../hooks/useAudioPeaks';
+import { useShownSegments } from '../hooks/useGlidingSegments';
+import type { Glide } from '../hooks/useGlidingSegments';
+import { useStoredValue } from '../valueStore';
 import { getPreviewGainFactor } from '../hooks/usePreviewAudioGain';
 import { combineAudioGain, dbToPercent, isClipVolumeChanged } from '../util/audioGain';
 import useUserSettings from '../hooks/useUserSettings';
@@ -17,12 +21,14 @@ import styles from './AudioLane.module.css';
  * The track volume scales the whole waveform, and a clip's own volume its stretch on top (as they play); a clip's
  * volume also shows as a small badge. Right-click a clip to change it.
  */
-function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTicked, invertCutSegments, toLanePercent, getSegmentLanePercent, pxToTime, movedClips, lanePx, visibleStartPx, viewportPx, onClipContextMenu, onClipClick, quiet, pendingQuiet, onEditQuiet }: {
-  peaks: AudioPeaks | undefined,
+function AudioLane({ peaksStore, trackGainDb, height, segments: clipsAsTheyAre, glide, activeIndex, noneTicked, invertCutSegments, toLanePercent, getSegmentLanePercent, pxToTime, movedClips, lanePx, visibleStartPx, viewportPx, onClipContextMenu, onClipClick, quiet, pendingQuiet, onEditQuiet }: {
+  peaksStore: AudioPeaksStore,
   /** The volume of the drawn track, under every clip's. */
   trackGainDb: number | undefined,
   height: number,
   segments: readonly StateSegment[],
+  /** Where they're drawn meanwhile, when an edit moves their edges. */
+  glide: Glide,
   activeIndex: number,
   /** With no clip ticked, the export takes all of them. */
   noneTicked: boolean,
@@ -49,6 +55,8 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
 }) {
   const { t } = useTranslation();
   const { darkMode } = useUserSettings();
+  const peaks = useStoredValue(peaksStore);
+  const segments = useShownSegments(glide, clipsAsTheyAre);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Within the lane: the scroll position can still be the one from before a zoom-out, and a canvas sticking out
   // past the lane's end would make the timeline scrollable beyond it.
@@ -83,20 +91,24 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
     const clips = segments.filter((seg) => seg.end != null && !(invertCutSegments && seg.initial));
     const exported = clips.filter((seg) => noneTicked || seg.selected);
     // A moved clip's sound is under it where it was put; the place it came from is cut, like its picture above.
-    const clipAt = <T extends { segId: string, start: number, end?: number | undefined }>(list: readonly T[], px: number, time: number) => {
-      const movedId = movedClips?.atPx(px);
-      if (movedId != null) return list.find((seg) => seg.segId === movedId);
-      return list.find((seg) => movedClips?.ids.has(seg.segId) !== true && time >= seg.start && time < seg.end!);
+    const createClipAt = <T extends { segId: string, start: number, end?: number | undefined }>(list: readonly T[]) => {
+      const unmovedAt = createClipLookup(movedClips != null ? list.filter((seg) => !movedClips.ids.has(seg.segId)) : list);
+      return (px: number, time: number) => {
+        const movedId = movedClips?.atPx(px);
+        return movedId != null ? list.find((seg) => seg.segId === movedId) : unmovedAt(time);
+      };
     };
+    const exportedAt = createClipAt(exported);
     const isKept = invertCutSegments
       ? (_px: number, time: number) => !clips.some((seg) => time >= seg.start && time < seg.end!)
-      : (px: number, time: number) => clipAt(exported, px, time) != null;
+      : (px: number, time: number) => exportedAt(px, time) != null;
     // The selected clip wins where clips overlap, as in the preview.
     const active = segments[activeIndex];
     const ordered = active != null ? [active, ...segments.filter((seg) => seg !== active)] : segments;
     const louder = invertCutSegments ? [] : ordered.flatMap((seg) => (seg.end != null ? [{ segId: seg.segId, start: seg.start, end: seg.end, factor: getPreviewGainFactor(combineAudioGain(undefined, seg)) }] : []));
+    const louderAt = createClipAt(louder);
     const trackFactor = getPreviewGainFactor(trackGainDb);
-    const volumeAt = (px: number, time: number) => trackFactor * (clipAt(louder, px, time)?.factor ?? 1) * getQuietFactorAt(quiet, time);
+    const volumeAt = (px: number, time: number) => trackFactor * (louderAt(px, time)?.factor ?? 1) * getQuietFactorAt(quiet, time);
 
     const mid = innerHeight / 2;
     // One path per colour, filled once each.

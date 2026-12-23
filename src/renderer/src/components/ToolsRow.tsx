@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useRef } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiCamera, FiFilm, FiKey, FiPause, FiRepeat, FiRotateCw, FiTrash2 } from 'react-icons/fi';
 import { LuAudioLines, LuGauge } from 'react-icons/lu';
+import useTranslation from '../hooks/useTranslation';
 
 import useUserSettings from '../hooks/useUserSettings';
 import { askForPlaybackRate } from '../dialogs';

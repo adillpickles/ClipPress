@@ -1,9 +1,8 @@
-import type { SetStateAction, Dispatch, MouseEventHandler, KeyboardEventHandler, SyntheticEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { ComponentProps, SetStateAction, Dispatch, MouseEventHandler, KeyboardEventHandler, SyntheticEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { memo, useMemo, useRef, useCallback, useState, useEffect } from 'react';
 import { FiCheck, FiEdit2, FiMinus, FiMoreHorizontal, FiPlus, FiTag } from 'react-icons/fi';
 import { LuListChecks, LuListOrdered, LuPanelRightClose } from 'react-icons/lu';
 import { motion, useReducedMotionConfig } from 'motion/react';
-import { useTranslation } from 'react-i18next';
 import type { DragEndEvent, DragStartEvent, UniqueIdentifier } from '@dnd-kit/core';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable';
@@ -13,6 +12,7 @@ import type { Range } from '@tanstack/react-virtual';
 import { CSS } from '@dnd-kit/utilities';
 import invariant from 'tiny-invariant';
 import prettyBytes from 'pretty-bytes';
+import useTranslation from './hooks/useTranslation';
 
 import useContextMenu from './hooks/useContextMenu';
 import useUserSettings from './hooks/useUserSettings';
@@ -285,6 +285,7 @@ const Segment = memo(({
 
   const duration = useMemo(() => (seg.end == null ? undefined : getSegmentOutputDuration(seg)), [seg]);
   const estimatedSize = useMemo(() => getSegEstimatedSize(seg), [getSegEstimatedSize, seg]);
+  const sizeStr = useMemo(() => (estimatedSize != null ? prettyBytes(estimatedSize, { space: true, maximumFractionDigits: 1, minimumFractionDigits: 0 }) : undefined), [estimatedSize]);
 
   const timeStr = useMemo(() => (
     simpleMode
@@ -367,7 +368,7 @@ const Segment = memo(({
         {duration != null && (
           <div className={styles['keptPartDetails']}>
             {formatClipLength(duration)}
-            {estimatedSize != null && <span> · ~{prettyBytes(estimatedSize, { space: true, maximumFractionDigits: 1, minimumFractionDigits: 0 })}</span>}
+            {sizeStr != null && <span> · ~{sizeStr}</span>}
           </div>
         )}
       </div>
@@ -377,7 +378,6 @@ const Segment = memo(({
   const name = 'name' in seg ? seg.name : '';
   const speed = getSegmentSpeed(seg);
   const speedStr = `${Math.round(speed * 100)}%`;
-  const sizeStr = estimatedSize != null ? prettyBytes(estimatedSize, { space: true, maximumFractionDigits: 1, minimumFractionDigits: 0 }) : undefined;
 
   const details = getSegmentCardDetails({ seg, simpleMode, timeStr, duration, frameCount: duration != null ? getFrameCount(duration) : undefined, sizeStr, formatTimecode, t });
   const tooltip = [
@@ -475,6 +475,49 @@ const Segment = memo(({
     </div>
   );
 });
+
+/** Advanced mode's buttons under the segments. Their own component, so trimming a segment redraws only the total beside them. */
+// eslint-disable-next-line react/display-name
+const FooterButtons = memo(({ menuKeys, currentSegIndex, count, invertCutSegments, addSegment, removeSegment, onReorderSegs, onLabelSegment, onInvertSelectedSegments }: {
+  menuKeys: ComponentProps<typeof Segment>['menuKeys'],
+  currentSegIndex: number,
+  count: number,
+  invertCutSegments: boolean,
+  addSegment: () => void,
+  removeSegment: (index: number) => void,
+  onReorderSegs: (index: number) => void,
+  onLabelSegment: (index: number) => void,
+  onInvertSelectedSegments: () => void,
+}) => {
+  const { t } = useTranslation();
+  return (
+    <div className={styles['footerButtons']}>
+      <IconButton title={t('Add segment')} tipKeys={menuKeys?.add} onClick={() => addSegment()}>
+        <FiPlus aria-hidden />
+      </IconButton>
+      <IconButton title={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })} tipKeys={menuKeys?.removeCutpoint} disabled={count === 0} onClick={() => removeSegment(currentSegIndex)}>
+        <FiMinus aria-hidden />
+      </IconButton>
+      {!invertCutSegments && (
+        <>
+          <IconButton title={t('Change segment order')} disabled={count < 2} onClick={() => onReorderSegs(currentSegIndex)}>
+            <LuListOrdered aria-hidden />
+          </IconButton>
+          <IconButton title={t('Label segment')} tipKeys={menuKeys?.rename} disabled={count === 0} onClick={() => onLabelSegment(currentSegIndex)}>
+            <FiTag aria-hidden />
+          </IconButton>
+          <IconButton title={t('Invert segment selection')} tipKeys={menuKeys?.invertSelection} disabled={count === 0} onClick={() => onInvertSelectedSegments()}>
+            <LuListChecks aria-hidden />
+          </IconButton>
+        </>
+      )}
+    </div>
+  );
+});
+
+// One object for every render: dnd-kit remembers its sensors by it, and with new ones each time every card would render
+// whenever the list does.
+const dragSensorOptions = { activationConstraint: { distance: 10 } };
 
 function SegmentList({
   filePath,
@@ -676,41 +719,6 @@ function SegmentList({
     }
   }, [cutSegments.length, t, updateSegOrder]);
 
-  function renderFooter() {
-    return (
-      <>
-        {!simpleMode && (
-          <div className={styles['footerButtons']}>
-            <IconButton title={t('Add segment')} tipKeys={menuKeys?.add} onClick={() => addSegment()}>
-              <FiPlus aria-hidden />
-            </IconButton>
-            <IconButton title={t('Remove cutpoint from segment {{segmentNumber}}', { segmentNumber: currentSegIndex + 1 })} tipKeys={menuKeys?.removeCutpoint} disabled={cutSegments.length === 0} onClick={() => removeSegment(currentSegIndex)}>
-              <FiMinus aria-hidden />
-            </IconButton>
-            {!invertCutSegments && (
-              <>
-                <IconButton title={t('Change segment order')} disabled={cutSegments.length < 2} onClick={() => onReorderSegs(currentSegIndex)}>
-                  <LuListOrdered aria-hidden />
-                </IconButton>
-                <IconButton title={t('Label segment')} tipKeys={menuKeys?.rename} disabled={cutSegments.length === 0} onClick={() => onLabelSegment(currentSegIndex)}>
-                  <FiTag aria-hidden />
-                </IconButton>
-                <IconButton title={t('Invert segment selection')} tipKeys={menuKeys?.invertSelection} disabled={cutSegments.length === 0} onClick={() => onInvertSelectedSegments()}>
-                  <LuListChecks aria-hidden />
-                </IconButton>
-              </>
-            )}
-          </div>
-        )}
-
-        <div className={styles['footer']}>
-          <div className={styles['footerLabel']}>{simpleMode ? t('Export length') : t('Segments total')}</div>
-          <div className={styles['footerValue']}>{simpleMode ? formatClipLength(segmentsTotal) : formatTimecode({ seconds: segmentsTotal })}</div>
-        </div>
-      </>
-    );
-  }
-
   const [editingTag, setEditingTag] = useState<string>();
 
   const onTagsChange = useCallback((keyValues: Record<string, string>) => setEditingSegmentTags((existingTags) => ({
@@ -738,11 +746,7 @@ function SegmentList({
 
   const scrollerRef = useRef<HTMLDivElement>(null);
 
-  const sensors = useSensors(useSensor(PointerSensor, {
-    activationConstraint: {
-      distance: 10,
-    },
-  }));
+  const sensors = useSensors(useSensor(PointerSensor, dragSensorOptions));
 
   const rowVirtualizer = useVirtualizer({
     count: sortableList.length,
@@ -839,6 +843,31 @@ function SegmentList({
   const cardHandlers = useStableHandlers({
     onRemovePicked, onSegClick, addSegment, onRemoveSelected, removeSegment, onReorderSegs, onLabelSegment, jumpSegStart, jumpSegEnd, updateSegOrder, onSelectSingleSegment, onToggleSegmentSelected, onDeselectAllSegments, onSelectAllSegments, onEditSegmentTags, onSelectSegmentsByLabel, onSelectSegmentsByExpr, onMutateSegmentsByExpr, onExtractSegmentsFramesAsImages, onExtractSelectedSegmentsFramesAsImages, onLabelSelectedSegments, onSelectAllMarkers, onInvertSelectedSegments, onDuplicateSegmentClick, onEditSpeed, onEditCrop, onEditVolume, onFinishRename,
   });
+
+  function renderFooter() {
+    return (
+      <>
+        {!simpleMode && (
+          <FooterButtons
+            menuKeys={menuKeys}
+            currentSegIndex={currentSegIndex}
+            count={cutSegments.length}
+            invertCutSegments={invertCutSegments}
+            addSegment={cardHandlers.addSegment}
+            removeSegment={cardHandlers.removeSegment}
+            onReorderSegs={cardHandlers.onReorderSegs}
+            onLabelSegment={cardHandlers.onLabelSegment}
+            onInvertSelectedSegments={cardHandlers.onInvertSelectedSegments}
+          />
+        )}
+
+        <div className={styles['footer']}>
+          <div className={styles['footerLabel']}>{simpleMode ? t('Export length') : t('Segments total')}</div>
+          <div className={styles['footerValue']}>{simpleMode ? formatClipLength(segmentsTotal) : formatTimecode({ seconds: segmentsTotal })}</div>
+        </div>
+      </>
+    );
+  }
 
   function renderSegment({ seg, index, selected, isActive, dragging }: {
     seg: StateSegment | InverseCutSegment,

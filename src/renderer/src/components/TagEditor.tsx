@@ -1,9 +1,9 @@
 import type { FormEventHandler } from 'react';
 import { memo, useRef, useState, useMemo, useCallback, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
 import invariant from 'tiny-invariant';
 import { motion } from 'motion/react';
 import { FiCheck, FiEdit2, FiRotateCcw, FiTrash2 } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import type { SegmentTags } from '../types';
 import { segmentTagsSchema } from '../types';

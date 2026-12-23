@@ -1,9 +1,9 @@
 import type { MouseEventHandler } from 'react';
 import { memo, useRef, useMemo, useCallback } from 'react';
-import { useTranslation } from 'react-i18next';
 import { FiX } from 'react-icons/fi';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import useTranslation from '../hooks/useTranslation';
 
 import useContextMenu from '../hooks/useContextMenu';
 import styles from './BatchFilesList.module.css';

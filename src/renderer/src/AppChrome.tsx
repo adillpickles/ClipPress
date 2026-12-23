@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import i18n from 'i18next';
 import isEqual from 'lodash/isEqual';
 import { FiArrowLeft, FiCopy, FiMinus, FiSquare, FiX } from 'react-icons/fi';
+import useTranslation from './hooks/useTranslation';
 
 import { openMenu } from './components/Menu';
 import type { MenuEntry } from './components/Menu';

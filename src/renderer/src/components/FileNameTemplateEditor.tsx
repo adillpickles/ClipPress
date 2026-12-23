@@ -1,8 +1,8 @@
 import type { ChangeEventHandler, FocusEvent, KeyboardEvent, ReactNode } from 'react';
 import { memo, useState, useEffect, useLayoutEffect, useCallback, useId, useRef, useMemo } from 'react';
 import { useDebounce } from 'use-debounce';
-import { useTranslation } from 'react-i18next';
 import { FaExclamationTriangle } from 'react-icons/fa';
+import useTranslation from '../hooks/useTranslation';
 
 import type { GenerateOutFileNames, GeneratedOutFileNames } from '../util/outputNameTemplate';
 import { segNumVariable, segSuffixVariable, extVariable, segTagsVariable, segNumIntVariable, selectedSegNumVariable, selectedSegNumIntVariable } from '../util/outputNameTemplate';

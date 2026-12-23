@@ -1,5 +1,5 @@
 import { FiAlertTriangle } from 'react-icons/fi';
-import { useTranslation } from 'react-i18next';
+import useTranslation from '../hooks/useTranslation';
 
 import Button from './Button';
 import styles from './PreviewFailedCard.module.css';

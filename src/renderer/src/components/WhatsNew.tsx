@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from 'react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FiCode, FiFileText } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import * as Dialog from './Dialog';
 import useUserSettings from '../hooks/useUserSettings';
@@ -26,7 +26,7 @@ const versions: { version: string, highlightsMd?: string | undefined }[] = versi
 const remote = window.require('@electron/remote');
 const shell = lazyRemote(() => remote.shell);
 
-export default function WhatsNew() {
+function WhatsNew() {
   const { t } = useTranslation();
   const { lastAppVersion, setLastAppVersion } = useUserSettings();
 
@@ -98,3 +98,5 @@ export default function WhatsNew() {
     </Dialog.Root>
   );
 }
+
+export default memo(WhatsNew);

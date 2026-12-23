@@ -1,5 +1,5 @@
-import { useTranslation } from 'react-i18next';
 import { FiZoomIn, FiZoomOut } from 'react-icons/fi';
+import useTranslation from '../hooks/useTranslation';
 
 import { withBlur } from '../util';
 import { zoomMax } from '../util/constants';
