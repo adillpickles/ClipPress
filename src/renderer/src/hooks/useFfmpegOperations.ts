@@ -1409,13 +1409,14 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         : finalOutPath;
 
       // for smart cut we need to use keyframe cut here, and no avoid_negative_ts
-      await losslessCutSingle({
+      const cutLosslessPart = async () => losslessCutSingle({
         // The copied part of a smart cut is joined and deleted: no index move for it.
         cutFrom: losslessCutFrom, cutTo, chaptersPath, outPath: losslessPartOutPath, copyFileStreams: copyFileStreamsFiltered, keyframeCut: true, avoidNegativeTs: undefined, fileDuration, rotation, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMovData, preserveChapters, movFastStart: movFastStart && !segmentNeedsSmartCut, customTagsByFile, paramsByStreamId, videoTimebase, clipVolume, forceAudioEncode: encodeAllAudio, onProgress,
       });
 
       // We don't need to concat, just return the single cut file (we may need smart cut in other segments though)
       if (!segmentNeedsSmartCut) {
+        await cutLosslessPart();
         onSingleProgress(i, 1);
         return { path: finalOutPath, created: true };
       }
@@ -1431,7 +1432,15 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         const encodeCutToSafe = Math.max(desiredCutFrom + frameDuration, losslessCutFrom - frameDuration);
 
         console.log('Cutting/encoding smart part', { from: desiredCutFrom, to: encodeCutToSafe });
-        await cutEncodeSmartPartWrapper({ cutFrom: desiredCutFrom, cutTo: encodeCutToSafe, outPath: smartCutEncodedPartOutPath });
+        // Both at once: copying barely needs the processor. Cancel stops both, and whichever fails, the other is let
+        // finish first: nothing may still be writing when the parts are deleted below.
+        const parts = await Promise.allSettled([
+          cutLosslessPart(),
+          cutEncodeSmartPartWrapper({ cutFrom: desiredCutFrom, cutTo: encodeCutToSafe, outPath: smartCutEncodedPartOutPath }),
+        ]);
+        const failedPart = parts.find((part) => part.status === 'rejected');
+        if (failedPart != null) throw failedPart.reason;
+        signal?.throwIfAborted();
 
         // need to re-read streams because indexes may have changed. Using main file as source of streams and metadata
         const { streams: streamsAfterCut } = await readFileFfprobeMeta(losslessPartOutPath);
