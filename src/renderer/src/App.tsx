@@ -2026,18 +2026,29 @@ function App() {
     })().catch((err) => console.warn('Could not move an old project file to the Recycle Bin', err));
   }, [autoSaveProjectFile, hasSavedProject, projectFileSavePaths, projectSession, saveProjectNow, whenProjectSaved]);
 
+  const isExportCancellable = working?.abortController != null;
   // The window (and with it the app, and a downloaded update's installation) only closes once
   // the project is saved, or the user has chosen to close without saving.
   useEffect(() => setCloseRequestHandlers({
-    onCloseRequest: () => saveBeforeClose({
-      flush: flushProject,
-      slowAfterMs: 2000,
-      showSaving: showSavingBeforeClose,
-      showFailed: askAfterFailedSaveBeforeClose,
-    }),
+    onCloseRequest: async () => {
+      const decision = await saveBeforeClose({
+        flush: flushProject,
+        slowAfterMs: 2000,
+        showSaving: showSavingBeforeClose,
+        showFailed: askAfterFailedSaveBeforeClose,
+      });
+      // An export under way is cancelled first, which deletes its unfinished files; otherwise they'd stay beside the recording.
+      if (decision !== 'cancel' && isExportCancellable) {
+        abortWorking();
+        const giveUpAt = Date.now() + 2000;
+        // eslint-disable-next-line no-await-in-loop
+        while (workingRef.current && Date.now() < giveUpAt) await new Promise((resolve) => { setTimeout(resolve, 20); });
+      }
+      return decision;
+    },
     onSaveNow: saveProjectNow,
     hasUnsavedChanges: hasUnsavedProjectChanges,
-  }), [flushProject, hasUnsavedProjectChanges, saveProjectNow]);
+  }), [abortWorking, flushProject, hasUnsavedProjectChanges, isExportCancellable, saveProjectNow, workingRef]);
 
   const {
     nonCopiedExtraStreams,
