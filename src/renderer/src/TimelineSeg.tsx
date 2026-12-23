@@ -19,7 +19,7 @@ import formatClockTime from './util/clockTime';
 import { getSegBadgeStyle, getSegColorVars } from './colors';
 
 
-const markerButtonStyle: React.CSSProperties = { fontSize: 10, minWidth: 0, letterSpacing: '-.1em', color: 'white' };
+const markerButtonStyle: React.CSSProperties = { fontSize: 10, minWidth: 0, letterSpacing: '-.1em' };
 
 function Marker({
   seg, segNum, color, isActive, selected, onClick, getTimePercent, formatTimecode,
@@ -35,7 +35,8 @@ function Marker({
 }) {
   const { darkMode, prefersReducedMotion, springAnimation } = useUserSettings();
 
-  const pinColor = darkMode ? color.saturate(0.2).lightness(40).string() : color.desaturate(0.2).lightness(50).string();
+  // In light, the badge of its card: dark digits on the pale hues, where white ones can't be read.
+  const pinStyle = useMemo(() => (darkMode ? { background: color.saturate(0.2).lightness(40).string(), color: 'white' } : getSegBadgeStyle(color)), [color, darkMode]);
 
   const title = useMemo(() => {
     const parts = [formatTimecode({ seconds: seg.start, shorten: true })];
@@ -63,8 +64,8 @@ function Marker({
   }, [darkMode, isActive]);
 
   const segNumStyle = useMemo<React.CSSProperties>(() => ({
-    borderRadius: '50%', backgroundColor: pinColor, width: 14, height: 14, marginLeft: -7, flexShrink: 0, textAlign: 'center', border: `1px solid ${borderColor}`,
-  }), [pinColor, borderColor]);
+    borderRadius: '50%', backgroundColor: pinStyle.background, color: pinStyle.color, width: 14, height: 14, marginLeft: -7, flexShrink: 0, textAlign: 'center', border: `1px solid ${borderColor}`,
+  }), [pinStyle, borderColor]);
 
   return (
     <motion.div
@@ -73,7 +74,7 @@ function Marker({
       layoutDependency={seg.start}
       transition={springAnimation}
       initial={{ opacity: 0, scale: 0 }}
-      animate={{ opacity: selected ? 1 : 0.5, scale: 1 }}
+      animate={{ opacity: selected ? 1 : (darkMode ? 0.5 : 0.7), scale: 1 }}
       exit={{ opacity: 0, scale: 0 }}
       title={title}
     >

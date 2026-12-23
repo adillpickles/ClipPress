@@ -559,6 +559,15 @@
   text-decoration: line-through;
 }
 
+/* As a track left out in Tracks. */
+:global(.light-theme) .keepToggle:not(.keepToggleOn):not(.moreTracks) {
+  opacity: 1;
+}
+
+:global(.light-theme) .keepToggle:not(.keepToggleOn):not(.moreTracks):not(:hover) {
+  color: var(--cp-text-subtle);
+}
+
 /* Locked on (the export needs it): no pointer, no hover change. */
 .keepToggleLocked,
 .keepToggleLocked:hover {
