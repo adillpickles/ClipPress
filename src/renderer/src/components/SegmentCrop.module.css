@@ -10,6 +10,8 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
+  /* For the toolbar, in a preview too narrow for all of it (below). */
+  container-type: inline-size;
 }
 
 .surface { position: relative; flex-shrink: 0; }
@@ -129,7 +131,6 @@
 .toolbar {
   position: absolute;
   left: 50%;
-  bottom: 14px;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
@@ -147,6 +148,9 @@
 }
 /* Get out of the way while the frame is being dragged. */
 .toolbar[data-dragging="true"] { opacity: .25; pointer-events: none; }
+/* Short of room, the slider gives way and nothing else. */
+.toolbar > * { flex-shrink: 0; }
+.toolbar > .slider { flex-shrink: 1; }
 
 .iconButton, .textButton, .doneButton {
   min-width: 0;
