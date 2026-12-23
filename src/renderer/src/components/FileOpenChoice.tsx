@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FiChevronLeft, FiChevronRight, FiFilm, FiLayers, FiMusic, FiPlus } from 'react-icons/fi';
+import { FiChevronLeft, FiChevronRight, FiFilm, FiList, FiMusic, FiPlus, FiScissors } from 'react-icons/fi';
 
 import styles from './FileOpenChoice.module.css';
 
@@ -8,13 +8,13 @@ export interface FileOpenExtra {
   key: string,
   label: string,
   /** One of the "add to this recording" choices, shown together. */
-  add?: 'audio' | 'video' | 'both' | 'after' | undefined,
+  add?: 'audio' | 'after' | 'segments' | 'batch' | undefined,
 }
 
-const addIcons = { audio: FiMusic, video: FiFilm, both: FiLayers, after: FiFilm };
+const addIcons = { audio: FiMusic, after: FiFilm, segments: FiScissors, batch: FiList };
 
 /**
- * What to do with a file dropped while a recording is open (simple mode): open it, add it after this recording, add
+ * What to do with a file dropped while a recording is open: open it, add it after this recording, add
  * its sound to it, or cancel. It's a small question, so it has a quiet Cancel and no close button, like the others.
  * Any other choices are under "More options", which swaps in place: the dialog keeps its size.
  */
@@ -27,6 +27,14 @@ export default function FileOpenChoice({ fileName, openLabel, extras, onChoose }
 }) {
   const { t } = useTranslation();
   const [more, setMore] = useState(false);
+  // The page swapped out can't hold the focus, and the dialog only hears Escape while something in it has it.
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const swappedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (swappedRef.current) (more ? backRef : moreRef).current?.focus();
+    swappedRef.current = true;
+  }, [more]);
   const adds = extras.filter((extra) => extra.add != null);
   const others = extras.filter((extra) => extra.add == null);
   const firstPageTab = more ? -1 : undefined;
@@ -63,7 +71,7 @@ export default function FileOpenChoice({ fileName, openLabel, extras, onChoose }
             {t('Cancel')}
           </button>
           {others.length > 0 && (
-            <button type="button" className={styles['moreLink']} onClick={() => setMore(true)} tabIndex={firstPageTab}>
+            <button type="button" ref={moreRef} className={styles['moreLink']} onClick={() => setMore(true)} tabIndex={firstPageTab}>
               {t('More options')}
               <FiChevronRight aria-hidden />
             </button>
@@ -78,7 +86,7 @@ export default function FileOpenChoice({ fileName, openLabel, extras, onChoose }
                 {label}
               </button>
             ))}
-            <button type="button" className={styles['moreLink']} onClick={() => setMore(false)} tabIndex={!more ? -1 : undefined}>
+            <button type="button" ref={backRef} className={styles['moreLink']} onClick={() => setMore(false)} tabIndex={!more ? -1 : undefined}>
               <FiChevronLeft aria-hidden />
               {t('Back')}
             </button>

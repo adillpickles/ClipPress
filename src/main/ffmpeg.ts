@@ -14,6 +14,7 @@ import type { FFprobeFormat } from '../common/ffprobe.js';
 import isDev from './isDev.js';
 import logger from './logger.js';
 import { parseFfmpegProgressLine } from './progress.js';
+import { parseBlackScene, parseSilence } from './detectionLines.js';
 import { formatFfmpegNumber, getHwaccelArgs, parseFfprobeDuration } from '../common/util.js';
 import { getFfmpegJpegQuality } from './ffmpegUtil.js';
 import { withCancelId } from './ffmpegCancel.js';
@@ -500,22 +501,7 @@ export async function blackDetect({ streamId, filterOptions, ...rest }: {
 }) {
   return detectIntervals({
     ...rest,
-    matchLineTokens: (line) => {
-      // eslint-disable-next-line unicorn/better-regex
-      const match = line.match(/^[blackdetect\s*@\s*0x[0-9a-f]+] black_start:([\d\\.]+) black_end:([\d\\.]+) black_duration:[\d\\.]+/);
-      if (!match) {
-        return undefined;
-      }
-      const start = parseFloat(match[1]!);
-      const end = parseFloat(match[2]!);
-      if (Number.isNaN(start) || Number.isNaN(end)) {
-        return undefined;
-      }
-      if (start < 0 || end <= 0 || start >= end) {
-        return undefined;
-      }
-      return { start, end };
-    },
+    matchLineTokens: parseBlackScene,
     customArgs: [
       '-map', streamId != null ? `0:${streamId}` : 'v:0',
       '-filter:v', `blackdetect=${mapFilterOptions(filterOptions)}`,
@@ -535,23 +521,7 @@ export async function silenceDetect({ streamId, filterOptions, ...rest }: {
 }) {
   return detectIntervals({
     ...rest,
-    matchLineTokens: (line) => {
-      // eslint-disable-next-line unicorn/better-regex
-      const match = line.match(/^[silencedetect\s*@\s*0x[0-9a-f]+] silence_end: ([\d\\.]+)[|\s]+silence_duration: ([\d\\.]+)/);
-      if (!match) {
-        return undefined;
-      }
-      const end = parseFloat(match[1]!);
-      const silenceDuration = parseFloat(match[2]!);
-      if (Number.isNaN(end) || Number.isNaN(silenceDuration)) {
-        return undefined;
-      }
-      const start = end - silenceDuration;
-      if (start < 0 || end <= 0 || start >= end) {
-        return undefined;
-      }
-      return { start, end };
-    },
+    matchLineTokens: parseSilence,
     customArgs: [
       '-map', streamId != null ? `0:${streamId}` : 'a:0',
       '-filter:a', `silencedetect=${mapFilterOptions(filterOptions)}`,

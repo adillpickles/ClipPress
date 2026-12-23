@@ -64,8 +64,9 @@ export function findBindingClash<B extends { keys: string }>(keys: string, bindi
 interface ModifierFlags { ctrlKey: boolean, shiftKey: boolean, altKey: boolean, metaKey: boolean }
 
 /**
- * Drags the editor does itself, which the clip drag never takes there: a plain one moves the playhead (and in the simple
- * editor a clip to another place), Ctrl+drag copies a clip there in the simple editor.
+ * Drags the editor does itself, which the clip drag never takes there: a plain one moves the playhead, or a clip to
+ * another place, and Ctrl+drag copies a clip there. (In advanced mode Ctrl+drag can still be given to the clip drag, as it
+ * always could: it then trims and moves the clip's times instead of copying it.)
  */
 export const getReservedDrags = (simpleMode: boolean) => (simpleMode ? ['Drag', 'ControlLeft+Drag'] : ['Drag']);
 

@@ -12,15 +12,17 @@ import { FilmstripStreamReader } from './filmstrip';
 import type { FilmstripFrame } from './filmstrip';
 
 import { pcmAudioCodecs, isMov } from './util/streams';
-import { getStdioString, isAbortedError, isExecaError, readFileSize } from './util';
+import { getStdioString, isAbortedError, isExecaError, isMuxNotSupported, isWindows, readFileSize } from './util';
 import { isDurationValid } from './segments';
 import type { FFprobeChapter, FFprobeFormat, FFprobeProbeResult, FFprobeStream } from '../../common/ffprobe';
 import { parseSrt, parseSrtToSegments } from './edlFormats';
 import { classifyFfprobeFailure, getFfprobeFailureDetail } from './util/ffprobeFailure';
+import { hasUncheckedSound, markUndecodableSounds } from './util/undecodableSounds';
 import { UnsupportedFileError, UserFacingError } from '../errors';
 import mainApi from './mainApi';
 import { firstShelfThumbnail } from './shelfThumbnails';
 import runCancellable from './util/ffmpegCancel';
+import getFirstPacketTime from './util/framecrc';
 import { loadProbeFromDisk, saveProbe } from './timelineCacheIo';
 
 const { ffmpeg } = window.require('@electron/remote').require('./index.js');
@@ -50,7 +52,7 @@ function viaCallbacks<K extends RunnerName>(name: K, ...args: Parameters<MainRun
   return new Promise<Awaited<ReturnType<MainRunner<K>>>>((resolve, reject) => ffmpeg.runWithCallbacks(name, args as never, resolve as never, reject));
 }
 
-const runFfprobe = (...args: Parameters<typeof ffmpeg.runFfprobe>) => viaCallbacks('runFfprobe', ...args);
+export const runFfprobe = (...args: Parameters<typeof ffmpeg.runFfprobe>) => viaCallbacks('runFfprobe', ...args);
 
 
 export { mapTimesToSegments, detectSceneChanges, captureFrames, captureFrameToFile, captureFrameToClipboard, getFfCommandLine, getDuration, abortFfmpegs, getFfmpegPath, setCustomFfPath };
@@ -100,6 +102,15 @@ export function safeCreateBlob(array: Uint8Array, options?: BlobPropertyBag) {
  * since Chromium 150 (Electron 43): decode a copy.
  */
 export const decodeText = (array: Uint8Array) => new TextDecoder().decode(new Uint8Array(array));
+
+/**
+ * When a copy's first packet plays, from where its input is seeked to (before it: negative). FFmpeg's own seek, for a
+ * single packet: working out which keyframe it goes to is not the same.
+ */
+export async function readFirstCopiedPacketTime({ inputArgs, streamIndex, signal }: { inputArgs: readonly string[], streamIndex: number, signal: AbortSignal | undefined }) {
+  const { stdout } = await runFfmpeg(['-hide_banner', '-v', 'error', ...inputArgs, '-map', `0:${streamIndex}`, '-c', 'copy', '-frames', '1', '-f', 'framecrc', '-'], { ...(signal != null && { cancelSignal: signal }) });
+  return getFirstPacketTime(decodeText(stdout));
+}
 
 export function logStdoutStderr({ stdout, stderr }: { stdout: Uint8Array, stderr: Uint8Array }) {
   if (stdout.length > 0) {
@@ -461,9 +472,10 @@ async function describeUnreadableFile({ filePath, err }: { filePath: string, err
 
 export async function readFileFfprobeMeta(filePath: string) {
   try {
-    const { stdout } = await runFfprobe([
+    const result = await runFfprobe([
       '-of', 'json', '-show_chapters', '-show_format', '-show_entries', 'stream', '-i', filePath, '-hide_banner',
     ]);
+    const { stdout } = result;
 
     let parsedJson: FFprobeProbeResult;
     let decoded: string | undefined;
@@ -478,7 +490,7 @@ export async function readFileFfprobeMeta(filePath: string) {
     const { format, chapters = [] } = parsedJson;
     invariant(format != null);
 
-    const streams = (parsedJson.streams ?? []).map((s) => {
+    const streams = markUndecodableSounds(parsedJson.streams ?? [], () => decodeText(result.stderr)).map((s) => {
       if (/DJI_[^/\\]+SRT$/.test(filePath)) {
         return { ...s, guessedType: 'dji-gps-srt' as const };
       }
@@ -505,7 +517,8 @@ const savedProbeVersion = 1;
 function isSavedProbe(value: unknown): value is FileFfprobeMeta {
   if (value == null || typeof value !== 'object') return false;
   const { format, streams, chapters } = value as Record<string, unknown>;
-  return format != null && typeof format === 'object' && Array.isArray(streams) && Array.isArray(chapters);
+  // One saved before undecodable sounds were marked is made again, only for a recording that may have one.
+  return format != null && typeof format === 'object' && Array.isArray(streams) && Array.isArray(chapters) && !hasUncheckedSound(streams);
 }
 
 /** The probe saved with the timeline cache by an earlier run (same recording, FFmpeg and format), else ffprobe's. */
@@ -549,23 +562,6 @@ export async function readFileFfprobeMetaCached(filePath: string, stats: { size:
   return structuredClone(await probing);
 }
 export type FileStream = FileFfprobeMeta['streams'][number];
-
-async function renderThumbnail(filePath: string, timestamp: number, signal: AbortSignal) {
-  const args = [
-    '-ss', String(timestamp),
-    '-i', filePath,
-    '-vf', 'scale=-2:200',
-    '-f', 'image2',
-    '-vframes', '1',
-    '-q:v', '10',
-    '-',
-  ];
-
-  const { stdout } = await runFfmpeg(args, { cancelSignal: signal }, { logCli: false });
-
-  const blob = safeCreateBlob(stdout, { type: 'image/jpeg' });
-  return URL.createObjectURL(blob);
-}
 
 /**
  * A small frame for the shelf: the first keyframe a second in (or the first frame of a shorter video). Keyframes
@@ -706,23 +702,6 @@ export async function streamFilmstripFrames({ args, timeOffset, signal, onFrame 
   return count;
 }
 
-export async function renderThumbnails({ filePath, from, duration, onThumbnail, signal }: {
-  filePath: string,
-  from: number,
-  duration: number,
-  onThumbnail: (a: { time: number, url: string }) => void,
-  signal: AbortSignal,
-}) {
-  const numThumbs = 10;
-  const thumbTimes = Array.from({ length: numThumbs }).fill(undefined).map((_unused, i) => (from + ((duration * i) / numThumbs)));
-  // console.log(thumbTimes);
-
-  await pMap(thumbTimes, async (time) => {
-    const url = await renderThumbnail(filePath, time, signal);
-    onThumbnail({ time, url });
-  }, { concurrency: 2 });
-}
-
 export function isIphoneHevc(format: FFprobeFormat, streams: FFprobeStream[]) {
   if (!streams.some((s) => s.codec_name === 'hevc')) return false;
   const makeTag = format.tags && format.tags['com.apple.quicktime.make'];
@@ -840,6 +819,44 @@ export async function runFfmpegStartupCheck() {
   console.log('FFmpeg startup check output:', decodeText(ffmpegStderr));
   const { stdout: ffprobeStout } = await runFfprobe(['-v', '0', '-of', 'json', '-show_program_version']);
   return ffprobeVersionSchema.parse(JSON.parse(decodeText(ffprobeStout)));
+}
+
+const heldSounds = new Map<string, Promise<boolean>>();
+/**
+ * Whether a file of this type can hold a sound copied as it is, asked of FFmpeg itself: it writes one packet of it, to
+ * nowhere. Only for sounds it can't decode (any other is encoded where a file type doesn't take it, or kept as it was).
+ */
+export async function canFormatHoldSound({ filePath, stream, outFormat, signal }: {
+  filePath: string,
+  stream: Pick<FFprobeStream, 'index' | 'codec_name' | 'codec_tag'>,
+  outFormat: string,
+  signal?: AbortSignal | undefined,
+}): Promise<boolean> {
+  const key = `${outFormat}|${stream.codec_name}|${stream.codec_tag}`;
+  let held = heldSounds.get(key);
+  if (held == null) {
+    held = runFfmpeg([
+      '-hide_banner', '-i', filePath, '-map', `0:${stream.index}`, '-c', 'copy', '-frames:a', '1',
+      // Written front to back: there's nothing to seek in.
+      ...(isMov(outFormat) ? ['-movflags', 'empty_moov+default_base_moof'] : []),
+      '-f', outFormat, '-y', isWindows ? 'NUL' : '/dev/null',
+    ], { ...(signal != null && { cancelSignal: signal }) }).then(() => true, (err: unknown) => {
+      if (isExecaError(err) && isMuxNotSupported(err)) return false;
+      // It couldn't be tried: the export finds out, and the next one asks again.
+      heldSounds.delete(key);
+      if (signal?.aborted) throw err;
+      console.warn('Could not check whether the file type holds the sound', outFormat, err);
+      return true;
+    });
+    heldSounds.set(key, held);
+  }
+  try {
+    return await held;
+  } catch (err) {
+    // Cancelled: by whoever asked first, if not by this one.
+    if (signal?.aborted) throw err;
+    return canFormatHoldSound({ filePath, stream, outFormat, signal });
+  }
 }
 
 // https://superuser.com/questions/543589/information-about-ffmpeg-command-line-options

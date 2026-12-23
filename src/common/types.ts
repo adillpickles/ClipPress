@@ -196,7 +196,8 @@ export interface Config {
   cutToAdjustmentFrames: number,
   invertTimelineScroll: boolean | undefined,
   waveformMode: WaveformMode | undefined,
-  thumbnailsEnabled: boolean,
+  /** Advanced mode's filmstrip on the clips lane (the simple editor always has it). */
+  filmstripEnabled: boolean,
   keyframesEnabled: boolean,
   reducedMotion: 'always' | 'never' | 'user',
   ffmpegHwaccel: FfmpegHwAccel,

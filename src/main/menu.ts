@@ -458,7 +458,7 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
       label: esc(t('Tools')),
       submenu: [
         {
-          label: esc(t('Merge/concatenate files')),
+          label: esc(t('Join files…')),
           click() {
             mainWindow.webContents.send('concatBatch');
           },

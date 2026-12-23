@@ -1,21 +1,18 @@
 import { useCallback, useMemo, useState } from 'react';
 import pMap from 'p-map';
 import invariant from 'tiny-invariant';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
 
-import { isStreamThumbnail, shouldCopyStreamByDefault } from '../util/streams';
+import { isSpareSound, isStreamThumbnail, shouldCopyStreamByDefault } from '../util/streams';
 import type StreamsSelector from '../StreamsSelector';
 import type { FFprobeStream } from '../../../common/ffprobe';
 import type { FilesMeta } from '../types';
 import safeishEval from '../worker/eval';
 import i18n from '../i18n';
-import Action from '../components/Action';
+import HelpTip from '../components/HelpTip';
 import ExpressionDialog from '../components/ExpressionDialog';
 import type { ShowGenericDialog } from '../components/GenericDialog';
 import { changeEnabledStreamsExpressionHelpUrl } from '../../../common/constants';
-
-const remote = window.require('@electron/remote');
-const { shell } = remote;
 
 
 export default function useStreamsMeta({ mainStreams, externalFilesMeta, filePath, autoExportExtraStreams, showGenericDialog }: {
@@ -102,15 +99,14 @@ export default function useStreamsMeta({ mainStreams, externalFilesMeta, filePat
           confirmButtonText={t('Apply filter')}
           onSubmit={async (value: string) => {
             try {
-              if (isEmpty(value)) return undefined;
-              const streams = await filterEnabledStreams(value);
-              if (streams.length === 0) return { error: i18n.t('No tracks match this expression.') };
-
               if (isEmpty(value)) {
                 // allow user to reset filter
                 setEnabledStreamsFilter(undefined);
                 return undefined;
               }
+
+              const streams = await filterEnabledStreams(value);
+              if (streams.length === 0) return { error: i18n.t('No tracks match this expression.') };
 
               setEnabledStreamsFilter(value);
 
@@ -132,14 +128,18 @@ export default function useStreamsMeta({ mainStreams, externalFilesMeta, filePat
             { name: i18n.t('1st, 2nd and 3rd track'), code: 'track.index >= 0 && track.index <= 2' },
           ]}
           title={i18n.t('Toggle tracks by expression')}
-          description={<><Trans>Enter a JavaScript filter expression which will be evaluated for each track of the current file. Tracks for which the expression evaluates to &quot;true&quot; will be selected or deselected. You may also the <Action name="toggleStripCurrentFilter" /> keyboard action to run this filter.</Trans> <button type="button" className="link-button" onClick={() => shell.openExternal(changeEnabledStreamsExpressionHelpUrl)}>View available syntax.</button></>}
+          description={<>{i18n.t('Turns on or off every track of this file the expression is true for.')} <HelpTip>{i18n.t('The "Toggle tracks using current filter" shortcut runs it again.')}</HelpTip></>}
+          helpUrl={changeEnabledStreamsExpressionHelpUrl}
           inputValue={enabledStreamsFilter ?? ''}
         />
       ),
     });
   }, [applyEnabledStreamsFilter, enabledStreamsFilter, filePath, filterEnabledStreams, showGenericDialog, t]);
 
-  const toggleStripCodecType = useCallback((codecType: FFprobeStream['codec_type']) => toggleCopyStreamIds(filePath!, (stream) => stream.codec_type === codecType), [filePath, toggleCopyStreamIds]);
+  // A spare sound (isSpareSound) is left out already: switching the sound off doesn't switch that one on.
+  const toggleStripCodecType = useCallback((codecType: FFprobeStream['codec_type']) => toggleCopyStreamIds(filePath!, (stream) => (
+    stream.codec_type === codecType && (isCopyingStreamId(filePath, stream.index) || !isSpareSound(stream, mainStreams))
+  )), [filePath, isCopyingStreamId, mainStreams, toggleCopyStreamIds]);
   const toggleStripAudio = useCallback(() => toggleStripCodecType('audio'), [toggleStripCodecType]);
   const toggleStripVideo = useCallback(() => toggleStripCodecType('video'), [toggleStripCodecType]);
   const toggleStripSubtitle = useCallback(() => toggleStripCodecType('subtitle'), [toggleStripCodecType]);

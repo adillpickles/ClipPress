@@ -131,6 +131,12 @@
     0 6px 16px -8px color-mix(in srgb, var(--clip-color, var(--gray-8)) 55%, transparent);
 }
 
+/* Over the raised grey the tint turns murky in light: over the panel's own colour it stays clean. */
+:global(.light-theme) .clipActive,
+:global(.light-theme) .clipActive:hover {
+  background: color-mix(in srgb, var(--clip-color, var(--gray-8)) 11%, var(--cp-panel));
+}
+
 .clipDragging {
   background: var(--cp-raised);
   border-color: var(--gray-8);
@@ -143,6 +149,13 @@
   display: flex;
   align-items: center;
   gap: .6rem;
+}
+
+/* The app's rounded ring instead of the browser's square one (white in dark, orange in light). */
+.clipBody:focus-visible {
+  outline: none;
+  border-radius: 9px;
+  box-shadow: var(--cp-focus-ring);
 }
 
 .clipBadge {
@@ -211,6 +224,142 @@
   text-decoration-color: var(--gray-9);
 }
 
+/* Half see-through text all but vanishes on a light card: grey and struck through is enough. */
+:global(.light-theme) .clipExcluded .clipBadge {
+  opacity: .7;
+}
+
+:global(.light-theme) .clipExcluded .clipTitle,
+:global(.light-theme) .clipExcluded .clipDetails {
+  color: var(--cp-text-subtle);
+  opacity: 1;
+}
+
+/* Advanced mode's card: the same, with more lines under the title, which run on under the tick box. A slightly smaller
+   number leaves room for two full timecodes. */
+.clipDetailed {
+  align-items: flex-start;
+  padding-right: .3rem;
+}
+
+.clipDetailed .clipBody {
+  align-items: flex-start;
+  gap: .5rem;
+}
+
+.clipDetailed .clipBadge {
+  min-width: 1.5rem;
+  height: 1.5rem;
+  /* Little enough that three digits leave room for two full timecodes. */
+  padding: 0 .125rem;
+  border-radius: 7px;
+  font-size: .8125rem;
+}
+
+.clipDetailed .clipText {
+  flex-grow: 1;
+}
+
+.clipDetailed .clipTitleRow {
+  position: relative;
+  min-height: 1.5rem;
+  margin-right: 1.35rem;
+}
+
+.clipDetailed .clipDetails {
+  font-size: .6875rem;
+  white-space: normal;
+}
+
+.clipDetailed .clipTitleTime {
+  font-size: .6875rem;
+}
+
+.clipDetailed .includeToggle {
+  position: absolute;
+  top: .625rem;
+  right: .5rem;
+}
+
+.clipTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .2rem;
+  margin-top: .15rem;
+}
+
+.clipTag {
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: .05rem .35rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--gray-8) 26%, transparent);
+  color: var(--cp-text-muted);
+  font-size: .6875rem;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clipExcluded .clipTags {
+  opacity: .5;
+}
+
+/* The simple editor's list of what's kept, with "Clips are: Removed". */
+.keptPart {
+  position: relative;
+  box-sizing: border-box;
+  margin: 4px 0;
+  padding: .74rem .8rem;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--gray-8) 24%, transparent);
+  border-left: 0;
+  background: color-mix(in srgb, var(--gray-1) 88%, transparent);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.keptPartTitle {
+  min-height: 1.55rem;
+  margin-bottom: .15em;
+  display: flex;
+  align-items: center;
+  color: var(--gray-12);
+}
+
+.keptPartNumber {
+  box-sizing: content-box;
+  min-width: 1.55rem;
+  height: 1.55rem;
+  margin-right: .5em;
+  padding: 0 .42em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--gray-8) 26%, transparent);
+  background: color-mix(in srgb, var(--gray-5) 82%, transparent);
+  color: var(--gray-12);
+  font-size: .72rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.keptPartTime {
+  font-size: .92rem;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.keptPartDetails {
+  margin-top: .32rem;
+  color: var(--gray-10);
+  font-size: .82em;
+  line-height: 1.35;
+}
+
 .renameButton {
   all: unset;
   flex-shrink: 0;
@@ -238,6 +387,24 @@
   width: 1.25rem;
   margin-left: 0;
   opacity: 1;
+}
+
+/* A part that's kept: nothing to click. */
+.clipDetailed:not([role]):hover {
+  background: none;
+}
+
+/* The two times in full are as wide as the card: the pencil lies over their end, and only while the card is pointed at. */
+.clipDetailed .clipTitleTime + .renameButton {
+  position: absolute;
+  right: 0;
+  width: 0;
+}
+
+.clipDetailed:hover .clipTitleTime + .renameButton,
+.clipDetailed .clipTitleTime + .renameButton:focus-visible {
+  width: 1.25rem;
+  background: var(--cp-raised);
 }
 
 .renameButton:hover {
@@ -268,6 +435,11 @@
   outline: none;
 }
 
+/* Beside the tick box, as the title it takes the place of. */
+.clipDetailed .clipNameInput {
+  width: calc(100% - 1.35rem + .3rem);
+}
+
 .includeToggle {
   all: unset;
   flex-shrink: 0;
@@ -275,7 +447,7 @@
   width: 1.125rem;
   height: 1.125rem;
   border-radius: 4px;
-  border: 1.5px solid var(--gray-8);
+  border: 1.5px solid var(--cp-control-edge);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -297,6 +469,15 @@
   background: var(--cp-accent);
   border-color: var(--cp-accent);
   color: var(--accent-contrast);
+}
+
+/* Advanced mode's: add, remove a cut point, order, label, tick the others. */
+.footerButtons {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  padding: .3rem .6rem;
+  border-top: 1px solid var(--cp-line);
 }
 
 .footer {

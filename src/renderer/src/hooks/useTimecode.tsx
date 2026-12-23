@@ -44,10 +44,11 @@ export default ({ detectedFps, timecodeFormat, showGenericDialog }: {
   const parseTimecode = useCallback<ParseTimecode>((val: string) => {
     if (timecodeFormat === 'frameCount') {
       const parsed = parseInt(val, 10);
-      return frameCountToDuration(parsed);
+      return Number.isFinite(parsed) ? frameCountToDuration(parsed) : undefined;
     }
     if (timecodeFormat === 'seconds') {
-      return parseFloat(val);
+      const parsed = parseFloat(val);
+      return Number.isFinite(parsed) ? parsed : undefined;
     }
     if (timecodeFormat === 'timecodeWithFramesFraction') {
       return parseDuration(val, detectedFps);
@@ -55,17 +56,14 @@ export default ({ detectedFps, timecodeFormat, showGenericDialog }: {
     return parseDuration(val);
   }, [detectedFps, frameCountToDuration, timecodeFormat]);
 
-  const formatTimeAndFrames = useCallback((seconds: number) => {
-    const frameCount = getFrameCount(seconds);
+  // The playhead's time is always a timecode, whatever format the times are typed in.
+  const formatTime = useCallback((seconds: number) => (timecodeFormat === 'timecodeWithFramesFraction'
+    ? formatDuration({ seconds, fps: detectedFps })
+    : formatDuration({ seconds })), [detectedFps, timecodeFormat]);
 
-    const timeStr = timecodeFormat === 'timecodeWithFramesFraction'
-      ? formatDuration({ seconds, fps: detectedFps })
-      : formatDuration({ seconds });
+  const formatTimeAndFrames = useCallback((seconds: number) => `${formatTime(seconds)} (${getFrameCount(seconds) ?? '0'})`, [formatTime, getFrameCount]);
 
-    return `${timeStr} (${frameCount ?? '0'})`;
-  }, [detectedFps, timecodeFormat, getFrameCount]);
-
-  const promptTimecode = useCallback(async ({ initialValue, title, description, help, inputPlaceholder, allowRelative = false, parse, invalidMessage }: {
+  const promptTimecode = useCallback(async ({ initialValue, title, description, help, inputPlaceholder, allowRelative = false, parse, invalidMessage, confirmButtonText }: {
     initialValue?: string | undefined,
     title: string,
     description?: string | undefined,
@@ -76,6 +74,8 @@ export default ({ detectedFps, timecodeFormat, showGenericDialog }: {
     /** Reads what was typed. Defaults to the user's timecode format; simple mode passes its own clock format. */
     parse?: ((value: string) => number | undefined) | undefined,
     invalidMessage?: string | undefined,
+    /** Defaults to Go: most of these jump to the time. */
+    confirmButtonText?: string | undefined,
   }) => new Promise<{ duration: number, relDirection: number | undefined } | undefined>((resolve) => {
     function TimecodeDialog() {
       const { t } = useTranslation();
@@ -151,7 +151,7 @@ export default ({ detectedFps, timecodeFormat, showGenericDialog }: {
                 <DialogButton>{t('Cancel')}</DialogButton>
               </Dialog.Close>
 
-              <DialogButton type="submit" primary>{t('Go')}</DialogButton>
+              <DialogButton type="submit" primary>{confirmButtonText ?? t('Go')}</DialogButton>
             </ButtonRow>
           </form>
         </Dialog.Content>
@@ -167,6 +167,7 @@ export default ({ detectedFps, timecodeFormat, showGenericDialog }: {
   return {
     parseTimecode,
     formatTimecode,
+    formatTime,
     formatTimeAndFrames,
     timecodePlaceholder,
     getFrameCount,

@@ -274,6 +274,17 @@ export function shouldCopyStreamByDefault(stream: FFprobeStream) {
   }
 }
 
+/** Whether FFmpeg can decode a sound, so it can be mixed, encoded, drawn or played by it (see markUndecodableSounds). */
+export const canDecodeSound = (stream: Pick<FFprobeStream, 'undecodable'>) => stream.undecodable !== true;
+
+/** The sounds FFmpeg can decode: an iPhone's spatial audio isn't one, the ordinary sound recorded beside it is. */
+export const getReadableSounds = <T extends Pick<FFprobeStream, 'codec_type' | 'undecodable'>>(streams: readonly T[]) => streams.filter((stream) => stream.codec_type === 'audio' && canDecodeSound(stream));
+
+/** A sound FFmpeg can't decode in a file that has one it can: left out unless it's asked for. */
+export const isSpareSound = (stream: Pick<FFprobeStream, 'codec_type' | 'undecodable'>, streams: readonly Pick<FFprobeStream, 'codec_type' | 'undecodable'>[]) => (
+  stream.codec_type === 'audio' && !canDecodeSound(stream) && getReadableSounds(streams).length > 0
+);
+
 export const attachedPicDisposition = 'attached_pic';
 
 export function isStreamThumbnail(stream: Pick<FFprobeStream, 'codec_type' | 'disposition'>) {
@@ -407,7 +418,7 @@ export function getStreamIdsToCopy({ streams, includeAllStreams }: { streams: Li
   const streamIdsToCopy: number[] = [];
   // TODO try to mimic ffmpeg default mapping https://ffmpeg.org/ffmpeg.html#Automatic-stream-selection
   const videoStreams = getRealVideoStreams(streams);
-  const audioStreams = getAudioStreams(streams);
+  const audioStreams = getAudioStreams(streams).filter((stream) => !isSpareSound(stream, streams));
   const subtitleStreams = getSubtitleStreams(streams);
   if (videoStreams.length > 0) streamIdsToCopy.push(videoStreams[0]!.index);
   if (audioStreams.length > 0) streamIdsToCopy.push(audioStreams[0]!.index);
@@ -468,7 +479,7 @@ export function willPlayerProperlyHandleVideo({ streams, hevcPlaybackSupported, 
 }
 
 export function isAudioDefinitelyNotSupported(streams: FFprobeStream[]) {
-  const audioStreams = getAudioStreams(streams);
+  const audioStreams = getReadableSounds(streams);
   if (audioStreams.length === 0) return false;
   // TODO this could be improved
   return audioStreams.every((stream) => ['ac3', 'eac3', 'dts'].includes(stream.codec_name));

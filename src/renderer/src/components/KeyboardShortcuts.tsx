@@ -1,15 +1,12 @@
 import type { ReactNode, SetStateAction, Dispatch } from 'react';
 import { memo, Fragment, useEffect, useMemo, useCallback, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FaPlus, FaStepForward, FaStepBackward, FaUndo, FaTrash, FaSave, FaHammer } from 'react-icons/fa';
+import { FaPlus, FaUndo, FaTrash, FaSave, FaHammer } from 'react-icons/fa';
 import groupBy from 'lodash/groupBy';
 import { AnimatePresence, motion } from 'motion/react';
 
 import useUserSettings from '../hooks/useUserSettings';
-import SetCutpointButton from './SetCutpointButton';
-import SegmentCutpointButton from './SegmentCutpointButton';
 import type { KeyBinding, KeyboardAction, MouseGesture } from '../../../common/types';
-import type { StateSegment } from '../types';
 import { splitKeyboardKeys } from '../util';
 import { fixKeys, getActiveMouseBindings, getShownBindings, normalizeBindingKeys } from '../shortcutKeys';
 import * as Dialog from './Dialog';
@@ -28,7 +25,7 @@ import styles from './KeyboardShortcuts.module.css';
 
 type Category = string;
 
-type ActionsMap = Record<KeyboardAction, { name: string, category?: Category, before?: ReactNode }>;
+type ActionsMap = Record<KeyboardAction, { name: string, category?: Category }>;
 
 
 // eslint-disable-next-line react/display-name
@@ -156,12 +153,11 @@ function GestureLine({ text, gesture }: { text: string, gesture: MouseGesture })
 
 // eslint-disable-next-line react/display-name
 const KeyboardShortcuts = memo(({
-  keyBindings, setKeyBindings, resetShortcuts, currentCutSeg, onTriggerActionClick,
+  keyBindings, setKeyBindings, resetShortcuts, onTriggerActionClick,
 }: {
   keyBindings: KeyBinding[],
   setKeyBindings: Dispatch<SetStateAction<KeyBinding[]>>,
   resetShortcuts: () => void,
-  currentCutSeg: StateSegment | undefined,
   onTriggerActionClick: (action: KeyboardAction) => void,
 }) => {
   const { t } = useTranslation();
@@ -323,12 +319,10 @@ const KeyboardShortcuts = memo(({
       jumpCutStart: {
         name: t('Jump to current segment\'s start time'),
         category: seekingCategory,
-        before: <SegmentCutpointButton currentCutSeg={currentCutSeg} side="start" Icon={FaStepBackward} style={{ verticalAlign: 'middle', marginRight: 5 }} />,
       },
       jumpCutEnd: {
         name: t('Jump to current segment\'s end time'),
         category: seekingCategory,
-        before: <SegmentCutpointButton currentCutSeg={currentCutSeg} side="end" Icon={FaStepForward} style={{ verticalAlign: 'middle', marginRight: 5 }} />,
       },
       jumpTimelineStart: {
         name: t('Jump to start of video'),
@@ -367,12 +361,10 @@ const KeyboardShortcuts = memo(({
       setCutStart: {
         name: t('Start current segment at current time'),
         category: segmentsAndCutpointsCategory,
-        before: <SetCutpointButton currentCutSeg={currentCutSeg} side="start" style={{ verticalAlign: 'middle', marginRight: 5 }} />,
       },
       setCutEnd: {
         name: t('End current segment at current time'),
         category: segmentsAndCutpointsCategory,
-        before: <SetCutpointButton currentCutSeg={currentCutSeg} side="end" style={{ verticalAlign: 'middle', marginRight: 5 }} />,
       },
       labelCurrentSegment: {
         name: t('Label current segment'),
@@ -818,7 +810,7 @@ const KeyboardShortcuts = memo(({
       extraLinesPerCategory,
       actionsMap,
     };
-  }, [currentCutSeg, quickExportLabels, simpleMode, t]);
+  }, [quickExportLabels, simpleMode, t]);
 
   useEffect(() => {
     updateKeyboardLayout();
@@ -911,7 +903,6 @@ const KeyboardShortcuts = memo(({
 
             {actionsInCategory.map(([action, actionObj]) => {
               const actionName = (actionObj && actionObj.name) || action;
-              const beforeContent = actionObj && actionObj.before;
 
               // Without the Win-key twins Windows takes for itself (as Settings shows them).
               const bindingsForThisAction = getShownBindings(keyBindings).filter((keyBinding) => keyBinding.action === action);
@@ -919,7 +910,6 @@ const KeyboardShortcuts = memo(({
               return (
                 <div key={action} className={styles['row']}>
                   <div className={styles['rowName']} title={simpleMode ? undefined : t('API action name: {{action}}', { action })}>
-                    {beforeContent}
                     <span>{actionName}</span>
                     {!simpleMode && (
                       <Button size="sm" variant="ghost" title={t('Run this action now')} aria-label={t('Run this action now')} onClick={() => onTriggerActionClick(action)}><FaHammer aria-hidden /></Button>
@@ -1078,14 +1068,13 @@ function Essentials({ keyBindings }: { keyBindings: KeyBinding[] }) {
 }
 
 function KeyboardShortcutsDialog({
-  isShown, onHide, keyBindings, setKeyBindings, resetShortcuts, currentCutSeg, getKeyboardAction, onChangeShortcutsRequested, initialView,
+  isShown, onHide, keyBindings, setKeyBindings, resetShortcuts, getKeyboardAction, onChangeShortcutsRequested, initialView,
 }: {
   isShown: boolean,
   onHide: () => void,
   keyBindings: KeyBinding[],
   setKeyBindings: Dispatch<SetStateAction<KeyBinding[]>>,
   resetShortcuts: () => void,
-  currentCutSeg: StateSegment | undefined,
   getKeyboardAction: (action: KeyboardAction) => () => void,
   /** Settings > Shortcuts, where they're changed: this dialog is the quick reference. */
   onChangeShortcutsRequested: () => void,
@@ -1148,7 +1137,7 @@ function KeyboardShortcutsDialog({
             {effectiveView === 'essentials' ? (
               <Essentials keyBindings={keyBindings} />
             ) : (
-              <KeyboardShortcuts keyBindings={keyBindings} setKeyBindings={setKeyBindings} currentCutSeg={currentCutSeg} resetShortcuts={resetShortcuts} onTriggerActionClick={handleTriggerActionClick} />
+              <KeyboardShortcuts keyBindings={keyBindings} setKeyBindings={setKeyBindings} resetShortcuts={resetShortcuts} onTriggerActionClick={handleTriggerActionClick} />
             )}
           </div>
 

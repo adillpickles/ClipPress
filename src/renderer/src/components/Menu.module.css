@@ -47,7 +47,7 @@
 }
 
 .itemDanger.itemActive {
-  color: var(--red-11);
+  color: var(--cp-danger);
   background: var(--cp-danger-soft);
 }
 
@@ -70,7 +70,7 @@
 }
 
 .itemConfirm[data-confirm] {
-  color: var(--red-11);
+  color: var(--cp-danger);
 }
 
 .itemConfirm[data-confirm='locked'] {
@@ -152,6 +152,10 @@
   margin: 0 .2rem;
   font-size: .65rem;
   opacity: .7;
+}
+
+:global(.light-theme) .plus {
+  opacity: 1;
 }
 
 .chevron {

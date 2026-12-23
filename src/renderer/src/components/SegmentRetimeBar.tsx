@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { FaCaretDown } from 'react-icons/fa';
 
 import { segmentSpeedPresets } from '../segmentSpeed';
-import type { FormatTimecode } from '../types';
 import { formatClipLength } from '../util/clockTime';
 import styles from './SegmentSpeed.module.css';
 import LaneDeleteButton from './LaneDeleteButton';
@@ -12,10 +11,10 @@ import { openMenu } from './Menu';
 const baseArrowSpacing = 14;
 
 /**
- * Resolve-style retime header drawn over a segment's timeline span. The timeline owns the
- * drag because a speed change ripples every lane; this only renders the bar and its menus.
+ * Resolve-style retime header: a slim band along the bottom of the clip block, so showing it doesn't add a lane. The
+ * timeline owns the drag because a speed change ripples every lane; this only renders the bar and its menus.
  */
-export default function SegmentRetimeBar({ left, width, speed, committedSpeed, outputDuration, isActive, dragging, overlay = false, formatTimecode, onHandleMouseDown, onSelect, onChange, onEdit, onRemove, onHide }: {
+export default function SegmentRetimeBar({ left, width, speed, committedSpeed, outputDuration, isActive, dragging, onHandleMouseDown, onSelect, onChange, onEdit, onRemove, onHide }: {
   left: string,
   width: string,
   speed: number,
@@ -23,12 +22,6 @@ export default function SegmentRetimeBar({ left, width, speed, committedSpeed, o
   outputDuration: number,
   isActive: boolean,
   dragging: boolean,
-  /**
-   * Drawn as a slim band along the bottom of the clip block (simple mode), so showing it doesn't add a lane.
-   * Only simple mode draws it, so it also gets simple mode's words and length style.
-   */
-  overlay?: boolean,
-  formatTimecode: FormatTimecode,
   onHandleMouseDown: (event: ReactMouseEvent<HTMLButtonElement>) => void,
   onSelect: () => void,
   onChange: (nextSpeed: number) => void,
@@ -69,15 +62,15 @@ export default function SegmentRetimeBar({ left, width, speed, committedSpeed, o
       data-tone={speed < 1 ? 'slow' : 'normal'}
       data-active={isActive}
       data-dragging={dragging}
-      data-overlay={overlay}
+      data-overlay="true"
       style={{ left, width }}
       onMouseDown={(event) => event.stopPropagation()}
       onClick={onSelect}
-      // Simple mode's strip: double-click anywhere on it for the exact speed (resetting is in there, and in its menu).
-      onDoubleClick={overlay ? (event) => {
+      // Double-click anywhere on it for the exact speed (resetting is in there, and in its menu).
+      onDoubleClick={(event) => {
         event.stopPropagation();
         onEdit();
-      } : undefined}
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -89,29 +82,25 @@ export default function SegmentRetimeBar({ left, width, speed, committedSpeed, o
       </div>
 
       <div className={styles['retimeBody']}>
-        <button type="button" className={styles['retimeSpeed']} onClick={(event) => { event.stopPropagation(); openSpeedMenu(event.currentTarget); }} title={overlay ? t('Change speed') : t('Change segment speed')}>
+        <button type="button" className={styles['retimeSpeed']} onClick={(event) => { event.stopPropagation(); openSpeedMenu(event.currentTarget); }} title={t('Change speed')}>
           {Math.round(speed * 100)}%<FaCaretDown size={9} />
         </button>
         <span className={styles['retimeDurationSlot']}>
-          <span className={styles['retimeDuration']}>{overlay ? formatClipLength(outputDuration) : formatTimecode({ seconds: outputDuration, shorten: true })}</span>
+          <span className={styles['retimeDuration']}>{formatClipLength(outputDuration)}</span>
         </span>
       </div>
 
       {/* The selected clip's band, like a selected text: its X puts the clip back to 100% (Ctrl+Z brings it back). */}
       {isActive && !dragging && (
-        <LaneDeleteButton title={t('Remove speed change (back to 100%)')} onDelete={onRemove} style={{ right: 12 }} className={overlay ? styles['overlayDelete'] : undefined} />
+        <LaneDeleteButton title={t('Remove speed change (back to 100%)')} onDelete={onRemove} style={{ right: 12 }} className={styles['overlayDelete']} />
       )}
 
       <button
         type="button"
         className={styles['retimeHandle']}
         onMouseDown={onHandleMouseDown}
-        onDoubleClick={overlay ? undefined : (event) => {
-          event.stopPropagation();
-          if (committedSpeed !== 1) onChange(1);
-        }}
-        title={overlay ? t('Drag to change the speed') : t('Drag right to slow down, left to speed up. Double-click to reset.')}
-        aria-label={`${overlay ? t('Clip speed') : t('Segment speed')} ${Math.round(speed * 100)}%`}
+        title={t('Drag to change the speed')}
+        aria-label={`${t('Clip speed')} ${Math.round(speed * 100)}%`}
       />
     </div>
   );

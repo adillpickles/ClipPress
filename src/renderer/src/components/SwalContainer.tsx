@@ -5,7 +5,7 @@ export default function SwalContainer({ darkMode, ...props }: HTMLAttributes<HTM
   return (
     <div
       id={swalContainerWrapperId}
-      className={darkMode ? 'dark-theme' : undefined}
+      className={darkMode ? 'dark-theme' : 'light-theme'}
       // eslint-disable-next-line react/jsx-props-no-spreading
       {...props}
     />

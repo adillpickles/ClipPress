@@ -36,9 +36,14 @@
   background:
     radial-gradient(28rem 12rem at 50% 0%, color-mix(in srgb, var(--accent-9) 7%, transparent), transparent 75%),
     color-mix(in srgb, var(--cp-panel) 88%, transparent);
-  box-shadow: 0 18px 40px -24px rgb(0 0 0 / 55%);
+  --drop-shadow: 0 18px 40px -24px rgb(0 0 0 / 55%);
+  box-shadow: var(--drop-shadow);
   cursor: pointer;
   transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+
+:global(.light-theme) .dropCard {
+  --drop-shadow: 0 18px 40px -24px rgb(0 0 0 / 26%);
 }
 
 /* A quiet hint that the card is clickable, clearly weaker than a file being dragged over it. */
@@ -55,7 +60,7 @@
   background:
     radial-gradient(28rem 12rem at 50% 0%, color-mix(in srgb, var(--accent-9) 16%, transparent), transparent 75%),
     color-mix(in srgb, var(--accent-9) 6%, var(--cp-panel));
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-9) 18%, transparent), 0 18px 40px -24px rgb(0 0 0 / 55%);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-9) 18%, transparent), var(--drop-shadow);
   transform: scale(1.01);
 }
 

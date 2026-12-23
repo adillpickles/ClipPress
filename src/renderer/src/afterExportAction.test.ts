@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
-import getAfterExportAction, { shouldRecycleEditsWithOriginal, shouldRecycleOriginalAfterExport } from './afterExportAction';
+import getAfterExportAction, { shouldCloseAfterExport, shouldRecycleEditsWithOriginal, shouldRecycleOriginalAfterExport } from './afterExportAction';
 
 const defaults = { trashTmpFiles: true, askForCleanup: true, closeFile: true, cleanupAfterExport: false };
 
 describe('after export action', () => {
-  test('without the automatic clean-up, only simple mode closes the recording', () => {
+  test('without the automatic clean-up, only the simple editor closes the recording', () => {
     expect(getAfterExportAction(defaults, true)).toBe('close');
     expect(getAfterExportAction(defaults, false)).toBe('nothing');
     expect(getAfterExportAction({ ...defaults, closeFile: false }, true)).toBe('nothing');
@@ -15,13 +15,12 @@ describe('after export action', () => {
 
   test('asks first when "Ask me each time" is on', () => {
     expect(getAfterExportAction({ ...defaults, cleanupAfterExport: true }, true)).toBe('ask');
-    expect(getAfterExportAction({ ...defaults, cleanupAfterExport: true }, false)).toBe('ask');
   });
 
-  test('otherwise names what the clean-up does, in either mode', () => {
+  test('otherwise names what the clean-up does', () => {
     const auto = { ...defaults, cleanupAfterExport: true, askForCleanup: false };
-    expect(getAfterExportAction(auto, false)).toBe('closeAndBinTemp');
-    expect(getAfterExportAction({ ...auto, trashProjectFile: true }, false)).toBe('closeAndBinTempAndProject');
+    expect(getAfterExportAction(auto, true)).toBe('closeAndBinTemp');
+    expect(getAfterExportAction({ ...auto, trashProjectFile: true }, true)).toBe('closeAndBinTempAndProject');
     expect(getAfterExportAction({ ...auto, trashTmpFiles: false }, true)).toBe('close');
     expect(getAfterExportAction({ ...auto, trashTmpFiles: false, trashProjectFile: true }, true)).toBe('closeAndBinProject');
     expect(getAfterExportAction({ ...auto, trashTmpFiles: false, closeFile: false, trashProjectFile: true }, true)).toBe('binProject');
@@ -33,6 +32,25 @@ describe('after export action', () => {
   test('leaves the original recording to its own switch', () => {
     const auto = { ...defaults, cleanupAfterExport: true, askForCleanup: false, trashTmpFiles: false };
     expect(getAfterExportAction({ ...auto, trashSourceFile: true }, true)).toBe('close');
+  });
+});
+
+describe('closing the recording after an export', () => {
+  const done = { simpleMode: true, cleanupChoices: defaults, cleanupRan: false, closedForRecycling: false, exportedCount: 1 };
+
+  test('closes it with "Close the recording" ticked, once something was written', () => {
+    expect(shouldCloseAfterExport(done)).toBe(true);
+    // Advanced mode keeps it open, as LosslessCut does.
+    expect(shouldCloseAfterExport({ ...done, simpleMode: false })).toBe(false);
+    expect(shouldCloseAfterExport({ ...done, exportedCount: 0 })).toBe(false);
+    expect(shouldCloseAfterExport({ ...done, cleanupChoices: { ...defaults, closeFile: false } })).toBe(false);
+  });
+
+  test('leaves it to the clean-up, or to moving the original, when they ran', () => {
+    expect(shouldCloseAfterExport({ ...done, cleanupRan: true })).toBe(false);
+    expect(shouldCloseAfterExport({ ...done, closedForRecycling: true })).toBe(false);
+    // The clean-up is set to run after each export (it was cancelled when asked): it decides, not the box alone.
+    expect(shouldCloseAfterExport({ ...done, cleanupChoices: { ...defaults, cleanupAfterExport: true } })).toBe(false);
   });
 });
 

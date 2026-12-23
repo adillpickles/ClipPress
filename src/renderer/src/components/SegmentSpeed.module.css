@@ -20,7 +20,7 @@
   font-variant-numeric: tabular-nums;
 }
 .durations > span { color: var(--gray-11); }
-.error { color: var(--red-11); font-size: .85rem; margin-top: .6rem; }
+.error { color: var(--cp-danger); font-size: .85rem; margin-top: .6rem; }
 .retimeBar {
   --retime-color: var(--accent-9);
   /* The speed label's colour. The -9 fills are too pale for text on the light theme's bands, so it uses the
@@ -131,11 +131,23 @@
   border: 0;
   border-top: 1px solid color-mix(in srgb, var(--retime-color) 70%, transparent);
   border-radius: 6px;
-  /* A bit more opaque in the light theme, so the label stays readable over bright frames. */
-  background: color-mix(in srgb, var(--gray-1) 66%, transparent);
+  background: color-mix(in srgb, var(--gray-1) 52%, transparent);
   text-shadow: 0 1px 2px rgb(0 0 0 / 35%);
 }
-:global(.dark-theme) .retimeBar[data-overlay="true"] { background: color-mix(in srgb, var(--gray-1) 52%, transparent); }
+/* Dark in both themes, as the clip's number and name beside it: it sits on the frames, where a light band washes out
+   and hides the arrows. These are the dark theme's own values. */
+:global(.light-theme) .retimeBar[data-overlay="true"] {
+  --retime-text: var(--retime-color);
+  color: #eee;
+  background: rgb(17 17 17 / 52%);
+}
+:global(.light-theme) .retimeBar[data-overlay="true"] .retimeDuration { color: #b4b4b4; }
+:global(.light-theme) .retimeBar[data-overlay="true"] .retimeSpeed:hover { background: #313131; }
+:global(.light-theme) .retimeBar[data-overlay="true"] .overlayDelete:not(:hover, :focus-visible) {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(10, 14, 22, 0.58);
+  color: rgba(255, 255, 255, 0.88);
+}
 .retimeBar[data-overlay="true"] .retimeHeader {
   position: absolute;
   inset: 0;

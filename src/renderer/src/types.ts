@@ -142,6 +142,8 @@ export type QuietStretch = z.infer<typeof quietStretchSchema>;
 export const addedSoundSchema = z.object({
   soundId: z.string(),
   path: z.string(),
+  /** The file's sound that's used, when it also has one FFmpeg can't decode (an iPhone video); else its first. */
+  streamIndex: z.number().optional(),
   /** Where it starts, in seconds of the finished video. */
   at: z.number(),
   /** The part of the file played, in the file's seconds. */
@@ -284,11 +286,6 @@ export type {
   SizeLimitedTuningProfile,
 } from './sizeLimitedTypes';
 
-export interface Thumbnail {
-  time: number
-  url: string
-}
-
 export type FormatTimecode = (a: { seconds: number, shorten?: boolean | undefined, fileNameFriendly?: boolean | undefined }) => string;
 export type ParseTimecode = (val: string) => number | undefined;
 
@@ -314,7 +311,7 @@ export type CopyfileStreams = {
 
 export interface Chapter { start: number, end: number, name?: string | undefined }
 
-export type LiteFFprobeStream = Pick<FFprobeStream, 'index' | 'codec_type' | 'codec_tag' | 'codec_name' | 'disposition' | 'tags' | 'sample_rate' | 'time_base' | 'has_b_frames'>;
+export type LiteFFprobeStream = Pick<FFprobeStream, 'index' | 'codec_type' | 'codec_tag' | 'codec_name' | 'disposition' | 'tags' | 'sample_rate' | 'time_base' | 'has_b_frames' | 'undecodable'>;
 
 export interface FileStats {
   size: number | bigint,

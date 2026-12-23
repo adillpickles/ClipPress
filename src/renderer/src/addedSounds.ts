@@ -29,6 +29,16 @@ export function getExportedClipTimes(segments: readonly { segId: string, start: 
 export const getExportLength = (clips: readonly ExportedClipTime[]) => clips.at(-1)?.outEnd ?? 0;
 
 /**
+ * What an export puts into its files: the added sounds and the recording's quiet stretches, in either editor. When the
+ * clips are what's cut away, the added sounds stay out: they play along the clips, which are then not in the video.
+ */
+export function getExportSounds<T extends { added: readonly unknown[] }>(sounds: T, invertCutSegments: boolean): T {
+  return invertCutSegments && sounds.added.length > 0 ? { ...sounds, added: [] } : sounds;
+}
+
+export const hasExportSounds = ({ added, recordingQuiet }: { added: readonly unknown[], recordingQuiet: readonly unknown[] }) => added.length > 0 || recordingQuiet.length > 0;
+
+/**
  * The finished video's time at a time of the recording: in the clip being played or looked at when it's that clip (a
  * copied clip is in the export twice), else the first exported clip there. Undefined outside every exported clip.
  */

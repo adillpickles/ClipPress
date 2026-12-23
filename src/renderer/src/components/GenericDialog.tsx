@@ -65,7 +65,7 @@ export function useGenericDialogContext() {
 }
 
 /** Longer than the dialogs' close animation (150 ms, Dialog.module.css), with room for a busy moment. */
-const closeFadeMs = 400;
+export const closeFadeMs = 400;
 
 // Each dialog shown gets its own instance: one component used by several dialogs (ExpressionDialog) would otherwise
 // carry the last one's text into the next, opened while it faded.

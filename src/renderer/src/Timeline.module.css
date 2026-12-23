@@ -177,8 +177,8 @@
   width: 2px;
   margin-left: -1px;
   border-radius: 1px;
-  background: var(--cp-accent);
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 35%);
+  background: var(--cp-playhead);
+  box-shadow: 0 0 0 1px var(--cp-playhead-edge);
   pointer-events: none;
   z-index: 2;
   will-change: transform;
@@ -271,6 +271,17 @@
   background:
     repeating-linear-gradient(135deg, rgb(255 255 255 / 6%) 0 1.5px, transparent 1.5px 7px),
     linear-gradient(180deg, rgb(17 17 17 / 15%), rgb(17 17 17 / 35%));
+}
+
+/* A keyframe: in the room under the clip blocks, so it's over no picture. */
+.keyframeTick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 5px;
+  margin-left: -.5px;
+  background: var(--gray-11);
+  pointer-events: none;
 }
 
 /* I or O locked onto a clip edge: a soft ClipPress-blue line there, fading out. */

@@ -177,7 +177,7 @@
   width: 160px;
   min-width: 60px;
   margin: 0 2px;
-  accent-color: var(--cp-accent);
+  accent-color: var(--cp-slider);
   cursor: pointer;
 }
 

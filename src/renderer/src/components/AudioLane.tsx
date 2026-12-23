@@ -8,6 +8,7 @@ import type { QuietStretch, StateSegment } from '../types';
 import { getQuietFactor, getQuietFactorAt } from '../addedSounds';
 import { getPreviewGainFactor } from '../hooks/usePreviewAudioGain';
 import { combineAudioGain, dbToPercent, isClipVolumeChanged } from '../util/audioGain';
+import useUserSettings from '../hooks/useUserSettings';
 import styles from './AudioLane.module.css';
 
 /**
@@ -47,6 +48,7 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
   onEditQuiet?: ((stretchAt: number, point: { x: number, y: number }) => void) | undefined,
 }) {
   const { t } = useTranslation();
+  const { darkMode } = useUserSettings();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Within the lane: the scroll position can still be the one from before a zoom-out, and a canvas sticking out
   // past the lane's end would make the timeline scrollable beyond it.
@@ -73,6 +75,7 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
     ctx.clearRect(0, 0, width, innerHeight);
     if (peaks == null || lanePx <= 0) return;
 
+    // In the theme's colours: drawn again when it's switched (darkMode below).
     const css = getComputedStyle(canvas);
     const kept = css.getPropertyValue('--accent-9').trim() || '#3bb3bd';
     const cut = css.getPropertyValue('--gray-9').trim() || '#6e6e6e';
@@ -116,7 +119,31 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
     ctx.globalAlpha = 0.4;
     ctx.fill(cutBars);
     ctx.globalAlpha = 1;
-  }, [activeIndex, canvasLeft, canvasWidth, height, invertCutSegments, lanePx, movedClips, noneTicked, peaks, pxToTime, quiet, segments, trackGainDb, viewportPx]);
+  }, [activeIndex, canvasLeft, canvasWidth, darkMode, height, invertCutSegments, lanePx, movedClips, noneTicked, peaks, pxToTime, quiet, segments, trackGainDb, viewportPx]);
+
+  /** A quiet stretch, on the clip that plays it. Where clips are cut away it's between them, and drawn once. */
+  const renderQuiet = (stretch: QuietStretch, segId: string, from: number, to: number, getLanePercent: (time: number) => number) => {
+    const left = getLanePercent(from);
+    const factor = getQuietFactor(stretch);
+    return (
+      <div key={`${segId}:${stretch.start}`} className={styles['quiet']} style={{ left: `${left}%`, width: `${getLanePercent(to) - left}%` }}>
+        <button
+          type="button"
+          className={styles['quietButton']}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            onEditQuiet?.(from, { x: rect.left + rect.width / 2, y: rect.top });
+          }}
+          title={t('Stretch volume')}
+          aria-label={t('Stretch volume')}
+        >
+          {factor === 0 ? <FiVolumeX aria-hidden /> : `${Math.round(factor * 100)}%`}
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div className={styles['lane']} style={{ height }} data-audio-lane>
@@ -165,33 +192,12 @@ function AudioLane({ peaks, trackGainDb, height, segments, activeIndex, noneTick
         );
       })}
       {/* Over the clips: each stretch where a clip plays it (a moved or copied clip has its own place). */}
-      {!invertCutSegments && quiet?.flatMap((stretch) => segments.flatMap((seg) => {
+      {quiet?.flatMap((stretch) => (invertCutSegments ? [renderQuiet(stretch, 'recording', stretch.start, stretch.end, toLanePercent)] : segments.flatMap((seg) => {
         if (seg.end == null) return [];
         const from = Math.max(stretch.start, seg.start);
         const to = Math.min(stretch.end, seg.end);
-        if (!(to > from)) return [];
-        const segLanePercent = getSegmentLanePercent?.(seg.segId) ?? toLanePercent;
-        const left = segLanePercent(from);
-        const factor = getQuietFactor(stretch);
-        return [(
-          <div key={`${seg.segId}:${stretch.start}`} className={styles['quiet']} style={{ left: `${left}%`, width: `${segLanePercent(to) - left}%` }}>
-            <button
-              type="button"
-              className={styles['quietButton']}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                const rect = e.currentTarget.getBoundingClientRect();
-                onEditQuiet?.(from, { x: rect.left + rect.width / 2, y: rect.top });
-              }}
-              title={t('Stretch volume')}
-              aria-label={t('Stretch volume')}
-            >
-              {factor === 0 ? <FiVolumeX aria-hidden /> : `${Math.round(factor * 100)}%`}
-            </button>
-          </div>
-        )];
-      }))}
+        return to > from ? [renderQuiet(stretch, seg.segId, from, to, getSegmentLanePercent?.(seg.segId) ?? toLanePercent)] : [];
+      })))}
       {pendingQuiet != null && <div className={styles['quietPending']} style={{ left: `${Math.min(pendingQuiet.left, pendingQuiet.right)}%`, width: `${Math.abs(pendingQuiet.right - pendingQuiet.left)}%` }} aria-hidden />}
     </div>
   );

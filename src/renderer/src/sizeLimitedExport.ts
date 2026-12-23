@@ -12,7 +12,7 @@ import type {
   SizeLimitSimpleResolution,
   SizeLimitVideoFormat,
 } from '../../common/types.js';
-import { decodeText, getDuration, getExperimentalArgs, getFfmpegPath, logStdoutStderr, readPackets, runFfmpeg, runFfmpegWithProgress } from './ffmpeg';
+import { decodeText, getDuration, getExperimentalArgs, getFfmpegPath, logStdoutStderr, readFirstCopiedPacketTime, readPackets, runFfmpeg, runFfmpegWithProgress } from './ffmpeg';
 import { canCopyLosslessly, estimateLosslessCopy, getLosslessCopyArgs, maxLosslessLeadIn } from './losslessFit';
 import { hasSegmentCrop, getCropOutputSize, getSegmentCropFilter, getSegmentsCropRatio } from './segmentCrop';
 import mainApi from './mainApi';
@@ -34,7 +34,7 @@ import type { MagnifyAsset, MixedAudioTrack } from './exportSegmentMath';
 import { getAudioTempoFilter, getSegmentOutputDuration, getSegmentPlaybackRate, getVideoTimingFilter } from './segmentSpeed';
 import type { OverlayClip, SegmentToExport, TextOverlayClip, SizeLimitedEncoderCapabilities, SizeLimitedExecutionResult, SizeLimitedProgressMetadata, SizeLimitedResolvedStrategy, SizeLimitedRetryStep } from './types';
 import type { SizeLimitedVideoTransformProfile } from './sizeLimitedResolution';
-import { isMutedAudioGain, isNeutralAudioGain } from './util/streams';
+import { getReadableSounds, isMutedAudioGain, isNeutralAudioGain } from './util/streams';
 import { assertFileExists, isAbortedError, isExecaError, isOutOfSpaceError, readFileSize, moveExportWithRetry, transferTimestamps, unlinkWithRetry } from './util';
 import { UserFacingError } from '../errors';
 import { assertOutPathsNotSource } from './util/sourceProtection';
@@ -1052,7 +1052,7 @@ async function executeWithRetries(args: Parameters<typeof executeAttempts>[0] & 
  * Lossless when it fits: copies [start, end) as it is, from the keyframe before start, when its bytes already fit the
  * target. Undefined, with nothing left behind, when they don't (the export then encodes as usual).
  */
-async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, videoStream, audioStream, targetBytes, strategy, appendFfmpegCommandLog, onProgress, signal }: {
+async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, videoStream, audioStream, targetBytes, strategy, readStart, appendFfmpegCommandLog, onProgress, signal }: {
   filePath: string,
   sourceDuration: number | undefined,
   start: number,
@@ -1061,6 +1061,7 @@ async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, vi
   audioStream: Pick<FFprobeStream, 'index'> | undefined,
   targetBytes: number,
   strategy: SizeLimitedResolvedStrategy,
+  readStart: boolean,
   appendFfmpegCommandLog: (args: string[]) => void,
   onProgress: (progress: number) => void,
   signal: AbortSignal | undefined,
@@ -1087,9 +1088,14 @@ async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, vi
   const copyPath = join(tempDir, 'export.mp4');
   const ffmpegArgs = getLosslessCopyArgs({ filePath, start, end, videoStream, audioStream, outPath: copyPath });
   appendFfmpegCommandLog(ffmpegArgs);
+  // Asked of FFmpeg's own seek, not taken from the estimate: it may start on an earlier keyframe (see below).
+  const startRead = readStart ? readFirstCopiedPacketTime({ inputArgs: ['-ss', start.toFixed(5), '-i', filePath], streamIndex: videoStream.index, signal }) : undefined;
+  // Its error counts only once the copy isn't writing any more.
+  startRead?.catch(() => undefined);
   try {
     const result = await runFfmpegWithProgress({ ffmpegArgs, duration: end - estimate.copyStart, onProgress, signal });
     logStdoutStderr(result);
+    const firstAt = await startRead;
     const size = await readFileSize(copyPath);
     // The file itself decides: the estimate leaves room for MP4's index, and FFmpeg may have started on an earlier
     // keyframe than the one read (e.g. an MKV with B-frames, whose seek steps back a little), making it too long.
@@ -1099,7 +1105,7 @@ async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, vi
       await rmdir(tempDir).catch(() => undefined);
       return undefined;
     }
-    return { path: copyPath, size, targetBytes, attemptCount: 1, metTarget: true, created: true, strategy, copied: true };
+    return { path: copyPath, size, targetBytes, attemptCount: 1, metTarget: true, created: true, strategy, copied: true, startsEarlyBy: firstAt != null ? -firstAt : undefined };
   } catch (err) {
     await deleteIfExists(copyPath);
     await rmdir(tempDir).catch(() => undefined);
@@ -1201,7 +1207,7 @@ function makeOutputPixelRate({ resolution, fps, videoStream, rotation, sourceFps
 
 export function pickSizeLimitedStreams(streams: FFprobeStream[]) {
   const videoStream = streams.find((stream) => stream.codec_type === 'video' && stream.disposition?.attached_pic !== 1);
-  const audioStream = streams.find((stream) => stream.codec_type === 'audio');
+  const [audioStream] = getReadableSounds(streams);
   return { videoStream, audioStream };
 }
 
@@ -1246,6 +1252,7 @@ export async function exportSizeLimitedSegment({
   gpuAcceleration = true,
   signal,
   sideBySide = false,
+  readStart = false,
 }: {
   filePath: string,
   outPath: string,
@@ -1296,6 +1303,8 @@ export async function exportSizeLimitedSegment({
    * the GPU.
    */
   sideBySide?: boolean | undefined,
+  /** Say how early a copied clip starts (`startsEarlyBy`): sounds are put into it afterwards. */
+  readStart?: boolean | undefined,
 }) {
   await assertFileExists(filePath);
   // The added sound files are read too: an output named after one would replace it.
@@ -1373,6 +1382,7 @@ export async function exportSizeLimitedSegment({
     audioStream,
     targetBytes: plan.hardTargetBytes,
     strategy,
+    readStart,
     appendFfmpegCommandLog,
     onProgress: (progress) => onProgress(progress),
     signal,

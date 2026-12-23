@@ -7,7 +7,7 @@ SyntaxHighlighter.registerLanguage('javascript', javascript);
 /** The highlighted text of Json5Dialog: loaded only when one opens (the highlighter isn't small). */
 export default function JsonHighlight({ text, darkMode }: { text: string, darkMode: boolean }) {
   return (
-    <SyntaxHighlighter language="javascript" style={darkMode ? darkSyntaxStyle : lightSyntaxStyle} customStyle={{ textAlign: 'left', maxHeight: '50vh', overflowY: 'auto', fontSize: 14 }}>
+    <SyntaxHighlighter language="javascript" style={darkMode ? darkSyntaxStyle : lightSyntaxStyle} customStyle={{ background: 'none', padding: 0, overflow: 'visible' }} wrapLongLines>
       {text}
     </SyntaxHighlighter>
   );

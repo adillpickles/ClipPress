@@ -199,8 +199,8 @@ export default ({ keyBindings, keyUpActions, getKeyboardAction, closeExportConfi
 
   // Shortcuts only run while nothing has focus (see above), but a button clicked with the mouse
   // keeps focus, so the next shortcut would do nothing (#60). Give focus back to the page after a
-  // mouse click on a control in the main window. Keyboard activation (detail 0) keeps focus where
-  // the user put it, and dialogs and menus manage their own focus.
+  // mouse click on a control in the main window, a small popover's included. Keyboard activation (detail 0)
+  // keeps focus where the user put it, and dialogs and menus manage their own focus.
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (e.detail === 0) return;
@@ -208,11 +208,13 @@ export default ({ keyBindings, keyUpActions, getKeyboardAction, closeExportConfi
       if (!(activeElement instanceof HTMLElement) || activeElement === document.body) return;
       if (!(e.target instanceof Node) || !activeElement.contains(e.target)) return;
       if (!activeElement.matches('button, [role="button"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"]')) return;
-      if (activeElement.closest('[role="dialog"], [role="alertdialog"], [role="menu"], .swal2-container')) return;
-      activeElement.blur();
+      if (activeElement.closest('[role="dialog"]:not([data-popover]), [role="alertdialog"], [role="menu"], .swal2-container')) return;
+      // Once the control has had the click, and unless that moved the focus on.
+      setTimeout(() => { if (document.activeElement === activeElement) activeElement.blur(); });
     };
-    document.addEventListener('click', onClick);
-    return () => document.removeEventListener('click', onClick);
+    // On its way down: a control may stop the click going up (a clip's tick box, so as not to select the clip too).
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
   }, []);
 
   const updateKeyboardLayout = useCallback(async () => {

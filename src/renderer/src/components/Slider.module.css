@@ -2,7 +2,7 @@
 .slider {
   height: 1rem;
   margin: 0;
-  accent-color: var(--cp-accent);
+  accent-color: var(--cp-slider);
   cursor: pointer;
 }
 

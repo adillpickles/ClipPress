@@ -114,7 +114,7 @@ function TopMenu({
         )}
 
         {nextClipName != null && (
-          <Button variant="ghost" onClick={onOpenNextClip} title={t('Next clip: {{name}}', { name: nextClipName })} data-tip-keys={nextClipKeys}>
+          <Button variant="ghost" className={simpleMode ? undefined : styles['nextClip']} onClick={onOpenNextClip} title={t('Next clip: {{name}}', { name: nextClipName })} data-tip-keys={nextClipKeys}>
             {t('Next clip')}
             <FiChevronRight aria-hidden />
           </Button>

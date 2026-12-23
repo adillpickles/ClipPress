@@ -1,0 +1,111 @@
+.content {
+  --dialog-width: 36rem;
+}
+
+.description {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+
+/* Under a parent class, so it outweighs the text field's own. */
+.content .expression {
+  width: 100%;
+  min-height: 2.4rem;
+  font-family: var(--cp-font-mono);
+  font-size: .8125rem;
+}
+
+.error {
+  margin-top: .5rem;
+  color: var(--cp-danger);
+  font-size: .8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.variables {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .3rem;
+  margin: .5rem 0 0 -.4rem;
+}
+
+.variable {
+  all: unset;
+  cursor: pointer;
+  padding: .15rem .4rem;
+  border-radius: var(--cp-radius-sm);
+  color: var(--cp-text-muted);
+  font-family: var(--cp-font-mono);
+  font-size: .75rem;
+  transition: background-color .12s ease, color .12s ease;
+}
+
+.variable:hover {
+  background: var(--cp-hover);
+  color: var(--cp-text);
+}
+
+.variable:focus-visible,
+.example:focus-visible {
+  box-shadow: var(--cp-focus-ring);
+}
+
+.examplesTitle {
+  margin: 1.1rem 0 .3rem;
+  color: var(--cp-text-muted);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+
+.examples {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -.6rem;
+}
+
+.example {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding: .35rem .6rem;
+  border-radius: var(--cp-radius);
+  color: var(--cp-text);
+  font-size: .8125rem;
+  transition: background-color .12s ease;
+}
+
+.example:hover {
+  background: var(--cp-hover);
+}
+
+.example code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cp-text-subtle);
+  font-family: var(--cp-font-mono);
+  font-size: .75rem;
+}
+
+.example > span {
+  flex-shrink: 0;
+}
+
+.buttons {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin-top: 1.25rem;
+}
+
+/* The help link at the left, the answers at the right. */
+.buttons > :first-child {
+  margin-right: auto;
+}

@@ -1,28 +1,24 @@
-import type { DragEventHandler } from 'react';
+import type { DragEventHandler, PointerEvent as ReactPointerEvent } from 'react';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'motion/react';
-import { FaTimes, FaHatWizard, FaSortAlphaDown, FaSortAlphaUp } from 'react-icons/fa';
-import { AiOutlineMergeCells } from 'react-icons/ai';
+import { FaSortAlphaDown, FaSortAlphaUp } from 'react-icons/fa';
+import { FiX } from 'react-icons/fi';
 import type { DragEndEvent, DragStartEvent, UniqueIdentifier } from '@dnd-kit/core';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 
 import BatchFile from './BatchFile';
-import { controlsBackground, darkModeTransition, primaryColor, primaryContrastColor } from '../colors';
+import Button from './Button';
 import type { BatchFile as BatchFileType } from '../types';
 import useUserSettings from '../hooks/useUserSettings';
+import styles from './BatchFilesList.module.css';
 
+const minWidth = 200;
+const maxWidth = 600;
 
-const iconStyle = {
-  flexShrink: 0,
-  color: 'var(--gray-12)',
-  cursor: 'pointer',
-  padding: '.2em .3em',
-};
-
-function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBatchFiles, onBatchFileSelect, batchListRemoveFile, closeBatch, onMergeFilesClick, onBatchConvertToSupportedFormatClick, onDrop }: {
+function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBatchFiles, onBatchFileSelect, batchListRemoveFile, closeBatch, onMergeFilesClick, onBatchConvertToSupportedFormatClick, onDrop, tipKeys }: {
   selectedBatchFiles: string[],
   filePath: string | undefined,
   width: number,
@@ -34,9 +30,11 @@ function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBa
   onMergeFilesClick: () => void,
   onBatchConvertToSupportedFormatClick: () => void,
   onDrop: DragEventHandler<HTMLDivElement>,
+  /** The shortcuts of the header's buttons, shown in their hints. */
+  tipKeys?: { convert?: string | undefined, merge?: string | undefined, close?: string | undefined } | undefined,
 }) {
   const { t } = useTranslation();
-  const { springAnimation, simpleMode } = useUserSettings();
+  const { springAnimation } = useUserSettings();
 
   const [sortDesc, setSortDesc] = useState<boolean>();
   const [draggingId, setDraggingId] = useState<UniqueIdentifier | undefined>();
@@ -79,38 +77,62 @@ function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBa
 
   const draggingFile = useMemo(() => sortableList.find((s) => s.id === draggingId), [sortableList, draggingId]);
 
+  // Its right edge drags.
+  const [draggedWidth, setDraggedWidth] = useState<number>();
+  const shownWidth = draggedWidth ?? width;
+  const onEdgePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const startX = e.clientX;
+    const edge = e.currentTarget;
+    edge.setPointerCapture(e.pointerId);
+    const onMove = (move: PointerEvent) => setDraggedWidth(Math.min(maxWidth, Math.max(minWidth, shownWidth + move.clientX - startX)));
+    edge.addEventListener('pointermove', onMove);
+    edge.addEventListener('lostpointercapture', () => edge.removeEventListener('pointermove', onMove), { once: true });
+  };
+
+  const list = (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd} onDragStart={handleDragStart} modifiers={[restrictToVerticalAxis]}>
+      <SortableContext items={sortableList} strategy={verticalListSortingStrategy}>
+        <div className={`consistent-scrollbar ${styles['files']}`}>
+          {sortableList.map(({ batchFile: { path, name } }, index) => (
+            <BatchFile key={path} index={index} path={path} name={name} isSelected={selectedBatchFiles.includes(path)} isOpen={filePath === path} onSelect={onBatchFileSelect} onDelete={batchListRemoveFile} />
+          ))}
+        </div>
+      </SortableContext>
+
+      <DragOverlay>
+        {draggingFile ? <BatchFile dragging index={sortableList.indexOf(draggingFile)} path={draggingFile.batchFile.path} name={draggingFile.batchFile.name} /> : null}
+      </DragOverlay>
+    </DndContext>
+  );
+
   return (
     <motion.div
-      className="no-user-select"
-      style={{ width, background: controlsBackground, color: 'var(--gray-12)', borderRight: '1px solid var(--gray-7)', transition: darkModeTransition, display: 'flex', flexDirection: 'column', overflowY: 'hidden', overflowX: 'hidden', resize: 'horizontal' }}
-      initial={{ x: -width }}
+      className={`no-user-select ${styles['panel']}`}
+      style={{ width: shownWidth }}
+      initial={{ x: -shownWidth }}
       animate={{ x: 0 }}
-      exit={{ x: -width }}
+      exit={{ x: -shownWidth }}
       transition={springAnimation}
       onDrop={onDrop}
     >
-      <div style={{ paddingBottom: '.5em', paddingTop: 0, paddingLeft: '.5em', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '.2em' }}>
-        <div style={{ fontSize: '.8em' }}>{t('Batch file list')}{batchFiles.length > 0 && ` (${batchFiles.length})`}</div>
-        <div style={{ flexGrow: 1 }} />
-        <FaHatWizard role="button" title={`${t('Convert to supported format')}...`} style={iconStyle} onClick={onBatchConvertToSupportedFormatClick} />
-        <SortIcon role="button" title={t('Sort items')} style={iconStyle} onClick={onSortClick} />
-        <AiOutlineMergeCells className={simpleMode ? 'export-animation' : undefined} role="button" title={`${t('Merge/concatenate files')}...`} style={{ ...iconStyle, color: primaryContrastColor, background: primaryColor, borderRadius: '.5em' }} onClick={onMergeFilesClick} />
-        <FaTimes role="button" title={t('Close batch')} style={{ ...iconStyle, fontSize: '1.1em', color: 'var(--gray-11)' }} onClick={closeBatch} />
+      <div className={styles['header']}>
+        <div>
+          <div className={styles['title']}>{t('Files')}</div>
+          <div className={styles['subtitle']}>{t('{{count}} in the list', { count: batchFiles.length })}</div>
+        </div>
+        <button type="button" className={styles['iconButton']} title={t('Close all files')} data-tip-keys={tipKeys?.close} onClick={closeBatch}><FiX aria-hidden /></button>
       </div>
 
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd} onDragStart={handleDragStart} modifiers={[restrictToVerticalAxis]}>
-        <SortableContext items={sortableList} strategy={verticalListSortingStrategy}>
-          <div style={{ overflowX: 'hidden', overflowY: 'auto' }}>
-            {sortableList.map(({ batchFile: { path, name } }, index) => (
-              <BatchFile key={path} index={index} path={path} name={name} isSelected={selectedBatchFiles.includes(path)} isOpen={filePath === path} onSelect={onBatchFileSelect} onDelete={batchListRemoveFile} />
-            ))}
-          </div>
-        </SortableContext>
+      <div className={styles['actions']}>
+        <Button size="sm" variant="primary" className={styles['grow']} title={t('Join the files into one, in this order')} data-tip-keys={tipKeys?.merge} onClick={onMergeFilesClick}>{t('Join…')}</Button>
+        <Button size="sm" className={styles['grow']} title={t('Convert to supported format')} data-tip-keys={tipKeys?.convert} onClick={onBatchConvertToSupportedFormatClick}>{t('Convert…')}</Button>
+        <button type="button" className={styles['iconButton']} title={sortDesc === false ? t('Sort by name, Z to A') : t('Sort by name, A to Z')} onClick={onSortClick}><SortIcon aria-hidden /></button>
+      </div>
 
-        <DragOverlay>
-          {draggingFile ? <BatchFile dragging index={sortableList.indexOf(draggingFile)} path={draggingFile.batchFile.path} name={draggingFile.batchFile.name} /> : null}
-        </DragOverlay>
-      </DndContext>
+      {list}
+
+      <div className={styles['edge']} onPointerDown={onEdgePointerDown} />
     </motion.div>
   );
 }

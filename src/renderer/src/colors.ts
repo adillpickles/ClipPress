@@ -1,8 +1,8 @@
 import type { ColorInstance } from 'color';
 
 export const saveColor = 'var(--green-11)';
-export const dangerColor = 'var(--red-11)';
-export const warningColor = 'var(--orange-9)';
+export const dangerColor = 'var(--cp-danger)';
+export const warningColor = 'var(--cp-warning-icon)';
 export const primaryColor = 'var(--accent-9)';
 export const primaryTextColor = 'var(--accent-11)';
 /** Text and icons on a solid `primaryColor` background. */

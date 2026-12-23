@@ -3,8 +3,9 @@ import type { CleanupChoicesType } from './dialogs';
 /**
  * What happens to the recording after an export, for Settings > Export > After exporting > "Clean up files". Follows
  * the export code in App.tsx: the clean-up runs only when "Do this automatically after each export" is on (and
- * then asks first if "Ask me each time" is on); without it, simple mode still closes the recording when
- * "Close the recording" is ticked. Moving the original to the Recycle Bin is left out: it has its own switch.
+ * then asks first if "Ask me each time" is on); without it, the simple editor still closes the recording when
+ * "Close the recording" is ticked, and advanced mode keeps it open. Moving the original to the Recycle Bin is left out:
+ * it has its own switch.
  */
 export type AfterExportAction =
   | 'nothing'
@@ -28,6 +29,22 @@ export default function getAfterExportAction(choices: CleanupChoicesType, simple
   if (temp) return close ? 'closeAndBinTemp' : 'binTemp';
   if (project) return close ? 'closeAndBinProject' : 'binProject';
   return close ? 'close' : 'nothing';
+}
+
+/**
+ * Whether the recording closes once an export is done, in the simple editor: "Close the recording" without the automatic
+ * clean-up (which closes it itself when it runs), and only after something was written and the recording is still open (moving the
+ * original to the Recycle Bin closed it already).
+ */
+export function shouldCloseAfterExport({ simpleMode, cleanupChoices, cleanupRan, closedForRecycling, exportedCount }: {
+  simpleMode: boolean,
+  cleanupChoices: CleanupChoicesType,
+  /** The clean-up ran after this export (asked or automatically). */
+  cleanupRan: boolean,
+  closedForRecycling: boolean,
+  exportedCount: number,
+}) {
+  return simpleMode && !cleanupRan && !closedForRecycling && exportedCount > 0 && !cleanupChoices.cleanupAfterExport && cleanupChoices.closeFile;
 }
 
 /**

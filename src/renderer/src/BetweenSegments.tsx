@@ -1,24 +1,43 @@
 import { memo } from 'react';
 import { motion } from 'motion/react';
-import { FaTrashAlt, FaSave } from 'react-icons/fa';
+import { FaSave } from 'react-icons/fa';
 
 import { saveColor } from './colors';
 import useUserSettings from './hooks/useUserSettings';
+import type { FilmTile } from './filmstrip';
+import { ClipFilm } from './TimelineSeg';
+import clipStyles from './TimelineSeg.module.css';
 
 
-function BetweenSegments({ left: leftPercent, width, invertCutSegments, instant }: {
+/** Cutting the segments away: a part between them, which is what's kept. */
+function BetweenSegments({ left: leftPercent, width, number, filmTiles, filmLoading, lanePx, instant }: {
   left: number,
   width: number,
+  /** Its number in the panel. */
+  number: number,
+  filmTiles: readonly FilmTile[],
+  filmLoading: boolean,
+  lanePx: number,
   /** Skip the spring while the timeline is being retimed live. */
   instant: boolean,
-  invertCutSegments: boolean,
 }) {
   const left = `${leftPercent}%`;
 
-  const { effectiveExportMode, prefersReducedMotion, springAnimation, simpleMode } = useUserSettings();
+  const { simpleMode, effectiveExportMode, prefersReducedMotion, springAnimation } = useUserSettings();
 
-  // In simple mode the gaps are just empty track: the clip blocks already show what is kept.
-  if (simpleMode && !invertCutSegments) return null;
+  if (!simpleMode) {
+    // Chapters keep everything, so no part stands out.
+    if (effectiveExportMode === 'segments_to_chapters') return null;
+    return (
+      <div className={[clipStyles['clip'], clipStyles['kept']].join(' ')} style={{ left, width: `${width}%` }} aria-hidden>
+        <ClipFilm tiles={filmTiles} loading={filmLoading} leftPercent={leftPercent} rightPercent={leftPercent + width} lanePx={lanePx} />
+        <div className={clipStyles['tint']} />
+        <span className={[clipStyles['pill'], clipStyles['pillBare'], ...(number <= 9 ? [clipStyles['oneDigit']] : [])].join(' ')}>
+          <span className={clipStyles['num']}>{number}</span>
+        </span>
+      </div>
+    );
+  }
 
   return (
     <motion.div
@@ -45,11 +64,7 @@ function BetweenSegments({ left: leftPercent, width, invertCutSegments, instant 
       {/* https://github.com/mifi/lossless-cut/issues/2157 */}
       {effectiveExportMode !== 'segments_to_chapters' && (
         <>
-          {invertCutSegments ? (
-            <FaSave style={{ color: saveColor }} />
-          ) : (
-            <FaTrashAlt style={{ color: 'var(--gray-10)' }} />
-          )}
+          <FaSave style={{ color: saveColor }} />
           <div style={{ flexGrow: 1, borderBottom: '1px dashed var(--gray-10)', marginLeft: 5, marginRight: 5 }} />
         </>
       )}
