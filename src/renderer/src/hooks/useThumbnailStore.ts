@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { renderShelfThumbnail } from '../ffmpeg';
 import { shelfThumbnailKey } from '../shelf';
@@ -7,41 +7,69 @@ import ShelfThumbnails from '../shelfThumbnails';
 import type { ShelfThumbnail } from '../shelfThumbnails';
 
 export interface ThumbnailStore {
-  thumbnails: ReadonlyMap<string, ShelfThumbnail>,
-  requestThumbnail: (file: ShelfFile) => void,
-  /** The store itself, for the clips panel's background making (`prefetch`). */
-  storeRef: { readonly current: ShelfThumbnails | undefined },
-  /** Shows the pictures made in the background since the last time (they aren't shown one by one). */
-  publish: () => void,
+  /** Undefined while it isn't made. */
+  get: (key: string) => ShelfThumbnail | undefined,
+  /** Calls back when this one picture arrives or goes. */
+  subscribe: (key: string, listener: () => void) => () => void,
+  request: (file: ShelfFile) => void,
+  /** Makes these in the background, in this order. */
+  prefetch: (files: readonly ShelfFile[]) => void,
+  stopPrefetch: () => void,
+}
+
+const getJob = (file: ShelfFile) => ({ key: shelfThumbnailKey(file), path: file.path });
+
+function createThumbnailStore() {
+  let thumbnails: ShelfThumbnails | undefined;
+  const listeners = new Map<string, Set<() => void>>();
+
+  const store: ThumbnailStore = {
+    get: (key) => thumbnails?.get(key),
+    subscribe: (key, listener) => {
+      const own = listeners.get(key) ?? new Set();
+      listeners.set(key, own.add(listener));
+      return () => {
+        own.delete(listener);
+        if (own.size === 0 && listeners.get(key) === own) listeners.delete(key);
+      };
+    },
+    request: (file) => thumbnails?.request(getJob(file)),
+    prefetch: (files) => thumbnails?.prefetch(files.map((file) => getJob(file))),
+    stopPrefetch: () => thumbnails?.stopPrefetch(),
+  };
+
+  const start = () => {
+    const started = new ShelfThumbnails({
+      render: renderShelfThumbnail,
+      revoke: (url) => URL.revokeObjectURL(url),
+      onChange: (key) => listeners.get(key)?.forEach((listener) => listener()),
+    });
+    thumbnails = started;
+    return () => {
+      started.dispose();
+      thumbnails = undefined;
+      listeners.forEach((own) => own.forEach((listener) => listener()));
+    };
+  };
+
+  return { store, start };
 }
 
 /**
  * One store of clip pictures for the start screen's Your clips and Recent and the clips panel, so a clip in two of
  * them is made once: in memory only (never on disk), made when its row first shows, the least used dropped beyond
- * the store's limit.
+ * the store's limit. It stays the same object: a picture that arrives draws only the rows that show it (useThumbnail),
+ * not the editor.
  */
 export default function useThumbnailStore(): ThumbnailStore {
-  const [thumbnails, setThumbnails] = useState<ReadonlyMap<string, ShelfThumbnail>>(new Map());
-  const storeRef = useRef<ShelfThumbnails>();
+  const [{ store, start }] = useState(createThumbnailStore);
+  useEffect(() => start(), [start]);
+  return store;
+}
 
-  useEffect(() => {
-    const store = new ShelfThumbnails({
-      render: renderShelfThumbnail,
-      revoke: (url) => URL.revokeObjectURL(url),
-      onChange: () => setThumbnails(store.snapshot()),
-    });
-    storeRef.current = store;
-    return () => {
-      store.dispose();
-      storeRef.current = undefined;
-      setThumbnails(new Map());
-    };
-  }, []);
-
-  const requestThumbnail = useCallback((file: ShelfFile) => storeRef.current?.request({ key: shelfThumbnailKey(file), path: file.path }), []);
-  const publish = useCallback(() => {
-    if (storeRef.current != null) setThumbnails(storeRef.current.snapshot());
-  }, []);
-
-  return { thumbnails, requestThumbnail, storeRef, publish };
+/** A clip's picture, and again when it arrives: undefined while it's made, null when there's none to make (or no file). */
+export function useThumbnail(store: ThumbnailStore, file: ShelfFile | undefined) {
+  const key = file != null ? shelfThumbnailKey(file) : undefined;
+  const subscribe = useCallback((listener: () => void) => (key != null ? store.subscribe(key, listener) : () => undefined), [key, store]);
+  return useSyncExternalStore(subscribe, () => (key != null ? store.get(key) : null));
 }

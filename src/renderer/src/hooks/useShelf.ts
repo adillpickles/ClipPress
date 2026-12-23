@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import pMap from 'p-map';
 
-import { buildShelfQueue, isShelfVideo, pickNextClip, shelfThumbnailKey } from '../shelf';
+import { buildShelfQueue, isShelfVideo, pickNextClip } from '../shelf';
 import type { ShelfFile } from '../shelf';
 import type { ShelfExport, ShelfOrder } from '../../../common/types';
 import type { ThumbnailStore } from './useThumbnailStore';
@@ -51,12 +51,8 @@ export default function useShelf({ folder, order, exports, caseInsensitive, curr
 }) {
   const [listing, setListing] = useState<{ folder: string, files: ShelfFile[] }>();
   const [refreshCount, setRefreshCount] = useState(0);
-  const { thumbnails, requestThumbnail, storeRef, publish } = thumbnailStore;
-  // The shelf is about to show: list the folder again, and show the thumbnails made in the background meanwhile.
-  const refresh = useCallback(() => {
-    setRefreshCount((count) => count + 1);
-    publish();
-  }, [publish]);
+  // The shelf is about to show: list the folder again.
+  const refresh = useCallback(() => setRefreshCount((count) => count + 1), []);
 
   // Listed again on request (the shelf opening) and after each export: the clip moves down, and may have gone
   // to the Recycle Bin.
@@ -82,11 +78,9 @@ export default function useShelf({ folder, order, exports, caseInsensitive, curr
 
   // Top of the shelf first; started again (without what's made) when the folder is listed again.
   useEffect(() => {
-    const store = storeRef.current;
-    if (store == null) return;
-    if (prefetch) store.prefetch(queue.map(({ file }) => ({ key: shelfThumbnailKey(file), path: file.path })));
-    else store.stopPrefetch();
-  }, [prefetch, queue, storeRef]);
+    if (prefetch) thumbnailStore.prefetch(queue.map(({ file }) => file));
+    else thumbnailStore.stopPrefetch();
+  }, [prefetch, queue, thumbnailStore]);
 
-  return { queue, nextClip, refresh, thumbnails, requestThumbnail };
+  return { queue, nextClip, refresh };
 }

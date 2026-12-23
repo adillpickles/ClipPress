@@ -1,11 +1,10 @@
-import { memo, useEffect, useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FiFolder, FiX } from 'react-icons/fi';
 
 import type { RecorderFolder } from '../clipsFolder';
 import type { ShelfFile } from '../shelf';
-import { shelfThumbnailKey } from '../shelf';
-import type { ShelfThumbnail } from '../shelfThumbnails';
+import type { ThumbnailStore } from '../hooks/useThumbnailStore';
 import formatRelativeTime from '../util/relativeTime';
 import Button from './Button';
 import { ShelfThumb } from './Shelf';
@@ -14,24 +13,20 @@ import styles from './ClipsFolderList.module.css';
 
 const { basename, dirname, extname, relative } = window.require('path');
 
-function ClipRow({ clip, folder, thumbnail, requestThumbnail, onOpen, formatRelative }: {
+function ClipRow({ clip, folder, thumbnails, onOpen, formatRelative }: {
   clip: ShelfFile,
   folder: string,
-  thumbnail: ShelfThumbnail | undefined,
-  requestThumbnail: (file: ShelfFile) => void,
+  thumbnails: ThumbnailStore,
   onOpen: (path: string) => void,
   formatRelative: (ms: number) => string,
 }) {
-  useEffect(() => {
-    if (thumbnail === undefined) requestThumbnail(clip);
-  }, [clip, requestThumbnail, thumbnail]);
   // The game's folder, where the recorder keeps one per game (NVIDIA): "Valorant".
   const subfolder = relative(folder, dirname(clip.path));
   return (
     <li className={recentStyles['item']}>
       {/* No remove button on these rows, so no room kept for one on the right. */}
       <button type="button" className={recentStyles['open']} style={{ paddingRight: '.8rem' }} onClick={() => onOpen(clip.path)} title={clip.path} data-tip-if-cut="">
-        <ShelfThumb thumbnail={thumbnail} />
+        <ShelfThumb file={clip} thumbnails={thumbnails} />
         <span className={recentStyles['text']}>
           <span className={recentStyles['name']} data-cuttable="">{basename(clip.name, extname(clip.name))}</span>
           {subfolder !== '' && <span className={recentStyles['meta']} data-cuttable="">{subfolder}</span>}
@@ -48,11 +43,10 @@ function ClipRow({ clip, folder, thumbnail, requestThumbnail, onOpen, formatRela
  * The start screen's "Your clips": the newest clips in the clips folder (Settings > General), one click to open.
  * With no folder linked, it offers the one a recorder on this PC saves to, once, until it's taken or turned down.
  */
-function ClipsFolderList({ folder, clips, thumbnails, requestThumbnail, onOpen, offer, onTakeOffer, onDismissOffer }: {
+function ClipsFolderList({ folder, clips, thumbnails, onOpen, offer, onTakeOffer, onDismissOffer }: {
   folder: string | undefined,
   clips: ShelfFile[] | undefined,
-  thumbnails: ReadonlyMap<string, ShelfThumbnail>,
-  requestThumbnail: (file: ShelfFile) => void,
+  thumbnails: ThumbnailStore,
   onOpen: (path: string) => void,
   offer: RecorderFolder | undefined,
   onTakeOffer: () => void,
@@ -92,7 +86,7 @@ function ClipsFolderList({ folder, clips, thumbnails, requestThumbnail, onOpen, 
       </div>
       <ul className={recentStyles['list']}>
         {clips.map((clip) => (
-          <ClipRow key={clip.path} clip={clip} folder={folder} thumbnail={thumbnails.get(shelfThumbnailKey(clip))} requestThumbnail={requestThumbnail} onOpen={onOpen} formatRelative={formatRelative} />
+          <ClipRow key={clip.path} clip={clip} folder={folder} thumbnails={thumbnails} onOpen={onOpen} formatRelative={formatRelative} />
         ))}
       </ul>
     </section>

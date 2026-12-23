@@ -233,6 +233,11 @@
 .thumbLoading {
   --shelf-shimmer: rgb(255 255 255 / 75%);
   --shelf-placeholder: var(--cp-active);
+  background: var(--shelf-placeholder);
+}
+
+/* Only where it's seen: the browser repaints a moving light on every frame, out of view too. (shimmerMs in Shelf.tsx.) */
+.thumbShimmer {
   background:
     linear-gradient(100deg, transparent 30%, var(--shelf-shimmer) 50%, transparent 70%) 0 0 / 250% 100%,
     var(--shelf-placeholder);
@@ -250,7 +255,7 @@
 }
 
 :global(html.reduce-motion) .thumb img,
-:global(html.reduce-motion) .thumbLoading,
+:global(html.reduce-motion) .thumbShimmer,
 :global(html.reduce-motion) .orderArrow {
   animation: none;
   transition: none;

@@ -133,7 +133,6 @@ function ShelfButton({ onOpenFiles, onShelfShown, shelf }: {
             onExportEdited={onExportEdited != null ? exportEdited : undefined}
             onChooseFolder={shelf.onChooseFolder}
             thumbnails={shelf.thumbnails}
-            requestThumbnail={shelf.requestThumbnail}
             autoFocus={focusList}
           />
         </AnchoredPopover>
