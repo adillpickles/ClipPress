@@ -149,6 +149,9 @@ export const gpuEncoderLabels: Record<SizeLimitedEncoderName, string> = {
  */
 export const maxHardwareDecodePixels = 17_000_000;
 
+/** 1440p: larger recordings' frames don't stay on the GPU to the end (canKeepFramesToTheEnd). */
+const maxFramesToTheEndPixels = 2560 * 1440;
+
 export function shouldUseHardwareDecode({ platform, enabled, inputCount, width, height }: {
   platform: string,
   enabled: boolean,
@@ -162,9 +165,10 @@ export function shouldUseHardwareDecode({ platform, enabled, inputCount, width, 
   return pixels * inputCount <= maxHardwareDecodePixels;
 }
 
-/** Input options; place before each video `-i`. */
-export function getHardwareDecodeArgs(useHardwareDecode: boolean, keepFramesOnGpu = false) {
+/** Input options; place before each video `-i`. `to_the_end`: see {@link canKeepFramesToTheEnd}. */
+export function getHardwareDecodeArgs(useHardwareDecode: boolean, keepFramesOnGpu: boolean | 'to_the_end' = false) {
   if (!useHardwareDecode) return [];
+  if (keepFramesOnGpu === 'to_the_end') return ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda'];
   return keepFramesOnGpu ? ['-hwaccel', 'd3d11va', '-hwaccel_output_format', 'd3d11'] : ['-hwaccel', 'd3d11va'];
 }
 
@@ -200,6 +204,45 @@ export const maxGpuFramesClips = 3;
 export const canDropFramesEarly = ({ duration, fps }: { duration: number, fps: number | undefined }) => fps != null && fps > 0 && duration * fps >= 2;
 
 /**
+ * NVIDIA only: a clip whose frames nothing changes goes from the card's decoder straight to its encoder, never through
+ * the CPU. The same file byte for byte (compared with 8-bit H.264, HEVC and AV1 at 30 and 60 fps and every encoder
+ * setting used here, perf/b10gpuframes.py).
+ *
+ * With NVIDIA's own decoder (`cuda`), whose frames are copies in a pool that grows. Not Direct3D's: its frames are the
+ * decoder's own, which the encoder's look-ahead holds on to. With too few of them, or for AV1 with more than about 32
+ * extra, the picture came out scrambled and FFmpeg still reported success, sometimes with every frame counted.
+ *
+ * 10-bit recordings aren't kept there (their conversion to 8 bits differs), nor anything above 1440p (the frames take
+ * graphics memory), nor a recording without a steady frame rate (its frames can't be counted afterwards).
+ */
+export function canKeepFramesToTheEnd({ encoder, videoStream, sourceFps, duration, rotation }: {
+  encoder: SizeLimitedEncoderName,
+  videoStream: { codec_name?: string | undefined, pix_fmt?: string | undefined, width?: number | undefined, height?: number | undefined, r_frame_rate?: string | undefined },
+  sourceFps: number | undefined,
+  /** The clip's length in the export. */
+  duration: number,
+  rotation: number | undefined,
+}) {
+  if (encoder !== 'h264_nvenc' && encoder !== 'hevc_nvenc' && encoder !== 'av1_nvenc') return false;
+  if (!['h264', 'hevc', 'av1'].includes(videoStream.codec_name ?? '') || videoStream.pix_fmt !== 'yuv420p') return false;
+  const pixels = (videoStream.width ?? 0) * (videoStream.height ?? 0);
+  if (!(pixels > 0) || pixels > maxFramesToTheEndPixels || ((rotation ?? 0) % 360) !== 0) return false;
+  const [numerator, denominator] = (videoStream.r_frame_rate ?? '').split('/').map(Number);
+  const nominalFps = numerator! / (denominator ?? 1);
+  if (sourceFps == null || !(Math.abs(nominalFps - sourceFps) <= sourceFps * 0.001)) return false;
+  return canDropFramesEarly({ duration, fps: sourceFps });
+}
+
+/** How many frames FFmpeg says it wrote, from the last of its progress lines. */
+export function getLastFrameCount(stderr: string) {
+  const last = [...stderr.matchAll(/frame=\s*(\d+)/gu)].at(-1);
+  return last != null ? Number(last[1]) : undefined;
+}
+
+/** Whether an encode of `duration` at `fps` lost frames; two may be missing at a clip's ends. */
+export const isMissingFrames = ({ frames, duration, fps }: { frames: number | undefined, duration: number, fps: number }) => frames == null || frames < Math.round(duration * fps) - 2;
+
+/**
  * Whether an export's frames can stay on the GPU until `fps` has dropped the ones it doesn't keep (given a source
  * format it can copy off): sped-up clips, and a single clip whose export may lower its frame rate (60 → 30 drops half:
  * 2-min 1080p60 to 720p30 measured 15.1 → 10.0 s in Quality, 14.5 → 9.0 s in Fast, the same frames). Kept there with
@@ -224,17 +267,18 @@ export function shouldKeepFramesOnGpu({ clips, rotation, lowestFps, mayLowerFps 
   return lowestFps != null && lowestFps > 0 && clips.every(({ rate, duration }) => rate <= 1 || duration * lowestFps >= 2);
 }
 
-/** Placed right after a clip's `setpts`: the frames to keep at the export's frame rate, copied off the GPU. */
+/** Placed right after a clip's `setpts`: the frames to keep at the export's frame rate, copied off the GPU (or left there). */
 export function getGpuFramesFilter({ rate, downloadFormat, outputFps, dropToLoweredFps = false }: {
   rate: number,
-  downloadFormat: string,
+  /** Undefined: they stay on the GPU to the end. */
+  downloadFormat: string | undefined,
   /** The export's frame rate when it's lowered; otherwise the source's, as FFmpeg sees it. */
   outputFps: number | undefined,
   /** A single clip at its own speed drops to a lowered frame rate here too (the export's own `fps` then keeps them all). */
   dropToLoweredFps?: boolean | undefined,
 }) {
   const drop = rate > 1 || (dropToLoweredFps && outputFps != null);
-  return [...(drop ? [`fps=${outputFps ?? 'source_fps'}`] : []), 'hwdownload', `format=${downloadFormat}`].join(',');
+  return [...(drop ? [`fps=${outputFps ?? 'source_fps'}`] : []), ...(downloadFormat != null ? ['hwdownload', `format=${downloadFormat}`] : [])].join(',');
 }
 
 /**

@@ -48,7 +48,14 @@ export function getSizeLimitedAudioArgs({ audioInputLabel, audioBitrate, audioGa
   ];
 }
 
+/** Without `-pix_fmt`: frames that stay on the GPU can't be converted, and are in the right format already. */
+function withoutPixelFormat(args: string[]) {
+  const at = args.indexOf('-pix_fmt');
+  return at === -1 ? args : args.toSpliced(at, 2);
+}
+
 export function getSizeLimitedCommonEncodeArgs({
+  framesOnGpu = false,
   strategy,
   videoBitrate,
   audioBitrate,
@@ -64,6 +71,8 @@ export function getSizeLimitedCommonEncodeArgs({
   qualityCapOffset,
   frame,
 }: {
+  /** The frames come to the encoder on the GPU (canKeepFramesToTheEnd). */
+  framesOnGpu?: boolean | undefined,
   strategy: SizeLimitedResolvedStrategy,
   videoBitrate: number,
   audioBitrate: number,
@@ -80,6 +89,7 @@ export function getSizeLimitedCommonEncodeArgs({
   frame?: SizeLimitedEncodedFrame | undefined,
 }) {
   const videoFilter = buildSizeLimitedVideoFilter({ videoProfile });
+  const videoArgs = getResolvedVideoArgs({ strategy, videoBitrate, twoPass: false, videoProfile, sourceFps, outputPlaybackRate, qualityCapOffset, frame });
   return [
     '-map_metadata', '-1',
     '-map_chapters', '-1',
@@ -87,7 +97,7 @@ export function getSizeLimitedCommonEncodeArgs({
     '-dn',
     '-ignore_unknown',
     '-map', videoInputLabel,
-    ...getResolvedVideoArgs({ strategy, videoBitrate, twoPass: false, videoProfile, sourceFps, outputPlaybackRate, qualityCapOffset, frame }),
+    ...(framesOnGpu ? withoutPixelFormat(videoArgs) : videoArgs),
     ...(videoFilter != null ? ['-vf', videoFilter] : []),
     ...getSizeLimitedAudioArgs({ audioInputLabel, audioBitrate, audioGainDb, audioPlaybackRate }),
     '-movflags', '+faststart',

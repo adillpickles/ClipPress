@@ -42,7 +42,7 @@ import { getOverlayFontSize, getRotatedVideoDimensions, renderTextOverlayPng } f
 import createAsyncCache from './util/asyncCache';
 import { waitUntilAborted } from './util/ffmpegCancel';
 import { SideBySideEncodeFailedError } from './clipsSideBySide';
-import { getEncoderSizeRules, getSourceFormatKey, canDropFramesEarly, getFrameDropFilter, getGpuEncoderInfo, getGpuFramesDownloadFormat, getGpuFramesFilter, getHardwareDecodeArgs, gpuEncoderLabels, gpuEncoders, isGpuEncoderAvailable, runWithGpuFallbacksCore, shouldKeepFramesOnGpu, shouldUseHardwareDecode, withoutGpuEncoders } from './gpuEncoders';
+import { getEncoderSizeRules, getLastFrameCount, getSourceFormatKey, canDropFramesEarly, canKeepFramesToTheEnd, isMissingFrames, getFrameDropFilter, getGpuEncoderInfo, getGpuFramesDownloadFormat, getGpuFramesFilter, getHardwareDecodeArgs, gpuEncoderLabels, gpuEncoders, isGpuEncoderAvailable, runWithGpuFallbacksCore, shouldKeepFramesOnGpu, shouldUseHardwareDecode, withoutGpuEncoders } from './gpuEncoders';
 import type { GpuEncoderName } from './gpuEncoders';
 import { getTempWorkDir } from './util/tempFiles';
 import { getEncodersToRetest, isSavedEncoderCheck } from './savedEncoderCheck';
@@ -322,8 +322,17 @@ export function canUseHardwareDecode({ enabled, inputCount, width, height, video
   return shouldUseHardwareDecode({ platform: process.platform, enabled: enabled && !hardwareDecodeFailed.has(getSourceFormatKey(videoStream)), inputCount, width, height });
 }
 
+/** FFmpeg reported success, but wrote fewer frames than the clip has. */
+class FramesMissingError extends Error {
+  constructor(frames: number | undefined, duration: number) {
+    super(`Only ${frames} frames were written for ${duration} s`);
+    this.name = 'FramesMissingError';
+  }
+}
+
 /** FFmpeg exited with an error that was not a user cancel or a full disk: worth one more try another way. */
 function isRetryableEncodeFailure(error: unknown) {
+  if (error instanceof FramesMissingError) return true;
   return isExecaError(error) && !isAbortedError(error) && !isOutOfSpaceError(error);
 }
 
@@ -436,6 +445,33 @@ export async function runKeepingFramesOnGpu<T>({ videoStream, gpuFramesFormat, r
   const result = await run(undefined);
   // Only now is it clear the frames on the GPU were the problem (not, say, the encoder).
   gpuFramesFailed.add(getSourceFormatKey(videoStream));
+  return result;
+}
+
+/** Sources whose frames couldn't go from the GPU's decoder straight to its encoder (canKeepFramesToTheEnd). */
+const framesToTheEndFailed = new Set<string>();
+
+/**
+ * Runs with the frames on the GPU to the end when `allowed`, and if that fails (or lost frames), the way it goes without.
+ * `run` calls `onUsed` when it did so: an encode that scales the picture after all has nothing to do with a failure.
+ */
+async function runKeepingFramesToTheEnd<T>({ videoStream, allowed, run, runWithout }: {
+  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt'>,
+  allowed: boolean,
+  run: (onUsed: () => void) => Promise<T>,
+  runWithout: () => Promise<T>,
+}) {
+  const key = getSourceFormatKey(videoStream);
+  if (!allowed || framesToTheEndFailed.has(key)) return runWithout();
+  let used = false;
+  try {
+    return await run(() => { used = true; });
+  } catch (error) {
+    if (!used || !isRetryableEncodeFailure(error)) throw error;
+    console.warn('Export failed with its frames on the GPU to the end; retrying the usual way', error);
+  }
+  const result = await runWithout();
+  framesToTheEndFailed.add(key);
   return result;
 }
 
@@ -702,7 +738,7 @@ function getSegmentInputArgs({ filePath, segment, rotation, hardwareDecode, keep
   segment: SegmentToExport,
   rotation: number | undefined,
   hardwareDecode: boolean,
-  keepFramesOnGpu: boolean,
+  keepFramesOnGpu: Parameters<typeof getHardwareDecodeArgs>[1],
 }) {
   return [
     ...getHardwareDecodeArgs(hardwareDecode, keepFramesOnGpu),
@@ -858,15 +894,21 @@ async function runSinglePassEncode({
   onProgress,
   progressMetadata,
   signal,
+  countedFps,
 }: {
   ffmpegArgs: string[],
   duration: number,
   onProgress: (progress: number, metadata?: SizeLimitedProgressMetadata) => void,
   progressMetadata: SizeLimitedProgressMetadata,
   signal: AbortSignal | undefined,
+  /** Set: the frames written are counted against this rate. */
+  countedFps: number | undefined,
 }) {
   const result = await runFfmpegWithProgress({ ffmpegArgs, duration, onProgress: (progress) => onProgress(progress, progressMetadata), signal });
   logStdoutStderr(result);
+  if (countedFps == null) return;
+  const frames = getLastFrameCount(decodeText(result.stderr));
+  if (isMissingFrames({ frames, duration, fps: countedFps })) throw new FramesMissingError(frames, duration);
 }
 
 /**
@@ -916,6 +958,8 @@ async function runTwoPassEncode({
 interface AttemptFiles {
   outPath: string,
   ffmpegArgs: string[],
+  /** The frame rate written, for an encode whose frames must be counted (they stayed on the GPU to the end). */
+  countedFps?: number | undefined,
   passlogFile?: string | undefined,
   pass1Args?: string[] | undefined,
   pass1OutPath?: string | undefined,
@@ -970,6 +1014,7 @@ async function executeAttempts({
         await runSinglePassEncode({
           signal,
           ffmpegArgs: attemptFiles.ffmpegArgs,
+          countedFps: attemptFiles.countedFps,
           duration: plan.duration,
           onProgress,
           progressMetadata: makeProgressMetadata({
@@ -1369,17 +1414,15 @@ export async function exportSizeLimitedSegment({
         ({ strategy, plan } = next);
         return true;
       },
-      run: (hardwareDecode) => keepingFramesOnGpu({
-        videoStream,
-        gpuFramesFormat: hardwareDecode ? getGpuFramesFormat({ videoStream, clips: [{ rate: segmentRate, duration: plannedDuration }], rotation: sourceRotation ?? rotation, sourceFps }) : undefined,
-        run: (gpuFramesFormat) => executeWithRetries({
+      run: (hardwareDecode) => {
+        const gpuFramesFormatIfKept = hardwareDecode ? getGpuFramesFormat({ videoStream, clips: [{ rate: segmentRate, duration: plannedDuration }], rotation: sourceRotation ?? rotation, sourceFps }) : undefined;
+        const encode = (gpuFramesFormat: string | undefined, onKeptToTheEnd?: () => void) => executeWithRetries({
           signal,
           outPath,
           plan,
           strategy,
           buildAttempt: async (attempt, tempPath = outPath) => {
             const attemptOutPath = makeAttemptPath(tempPath, attempt.attemptNumber);
-            const inputArgs = getSegmentInputArgs({ filePath, segment, rotation, hardwareDecode, keepFramesOnGpu: gpuFramesFormat != null });
             const outputTrimArgs = ['-t', plannedDuration.toFixed(5)];
             const profileArgs = {
               resolution,
@@ -1395,8 +1438,12 @@ export async function exportSizeLimitedSegment({
             const baseVideoFilter = buildSizeLimitedVideoFilter({ videoProfile });
             const dimensions = getRotatedVideoDimensions({ width: videoStream.width!, height: videoStream.height!, rotation: sourceRotation ?? rotation });
             const cropFilter = getSegmentCropFilter(segment, dimensions.width, dimensions.height);
-            const framesFilter = gpuFramesFormat != null
-              ? getGpuFramesFilter({ rate: segmentRate, downloadFormat: gpuFramesFormat, outputFps: videoProfile.outputFps, dropToLoweredFps: true })
+            // Only the timing and the frame rate change: nothing needs the picture on the CPU.
+            const keptToTheEnd = onKeptToTheEnd != null && frame != null && cropFilter == null && videoProfile.outputWidth == null && videoProfile.outputHeight == null;
+            if (keptToTheEnd) onKeptToTheEnd();
+            const inputArgs = getSegmentInputArgs({ filePath, segment, rotation, hardwareDecode, keepFramesOnGpu: keptToTheEnd ? 'to_the_end' : gpuFramesFormat != null });
+            const framesFilter = keptToTheEnd || gpuFramesFormat != null
+              ? getGpuFramesFilter({ rate: segmentRate, downloadFormat: keptToTheEnd ? undefined : gpuFramesFormat, outputFps: videoProfile.outputFps, dropToLoweredFps: true })
               : getFrameDropFilter({ rate: segmentRate, outputFps: videoProfile.outputFps, duration: plannedDuration, keptFps: frame?.fps });
             const videoFilter = [getVideoTimingFilter(segmentRate), framesFilter, cropFilter, baseVideoFilter].filter(Boolean).join(',');
             const segmentOverlayAssets = preparedOverlayAssets.filter((overlayAsset) => overlayAsset.start < segment.end && overlayAsset.end > segment.start);
@@ -1493,6 +1540,7 @@ export async function exportSizeLimitedSegment({
               ...commonArgs,
               ...outputTrimArgs,
               ...getSizeLimitedCommonEncodeArgs({
+                framesOnGpu: keptToTheEnd,
                 strategy,
                 videoBitrate: attempt.videoBitrate,
                 audioBitrate: attempt.audioBitrate,
@@ -1511,14 +1559,23 @@ export async function exportSizeLimitedSegment({
             ];
 
             appendFfmpegCommandLog(ffmpegArgs);
-            return { ffmpegArgs, outPath: attemptOutPath };
+            return { ffmpegArgs, outPath: attemptOutPath, countedFps: keptToTheEnd ? frame.fps : undefined };
           },
           onProgress: (progress, metadata) => {
             onStageChange?.(metadata);
             onProgress(progress, metadata);
           },
-        }),
-      }),
+        });
+        return runKeepingFramesToTheEnd({
+          videoStream,
+          // One encode at a time, with nothing drawn on the picture, at its own speed or faster (slowed down, frames are
+          // repeated, which can't be counted).
+          allowed: hardwareDecode && !sideBySide && segmentRate >= 1 && preparedOverlayAssets.length === 0 && magnifyAssets.length === 0
+            && canKeepFramesToTheEnd({ encoder: strategy.encoder, videoStream, sourceFps, duration: plannedDuration, rotation: sourceRotation ?? rotation }),
+          run: (onUsed) => encode(gpuFramesFormatIfKept, onUsed),
+          runWithout: () => keepingFramesOnGpu({ videoStream, gpuFramesFormat: gpuFramesFormatIfKept, run: (gpuFramesFormat) => encode(gpuFramesFormat) }),
+        });
+      },
     });
   } finally {
     await Promise.all(preparedOverlayAssets.map((asset) => deleteIfExists(asset.imagePath)));

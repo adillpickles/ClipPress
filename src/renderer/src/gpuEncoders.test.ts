@@ -4,7 +4,10 @@ import {
   getAmfQualityPreset,
   getGpuFramesDownloadFormat,
   getFrameDropFilter,
+  canKeepFramesToTheEnd,
   getGpuFramesFilter,
+  getLastFrameCount,
+  isMissingFrames,
   getHardwareDecodeArgs,
   getQsvPreset,
   maxGpuFramesClips,
@@ -213,5 +216,47 @@ describe('getSourceFormatKey', () => {
   it('tells a failing source format from other formats', () => {
     expect(getSourceFormatKey({ codec_name: 'hevc', pix_fmt: 'yuv420p10le' })).toBe('hevc/yuv420p10le');
     expect(getSourceFormatKey({ codec_name: 'hevc', pix_fmt: 'yuv420p' })).not.toBe(getSourceFormatKey({ codec_name: 'hevc', pix_fmt: 'yuv420p10le' }));
+  });
+});
+
+describe('frames on the GPU to the end', () => {
+  const recording = { codec_name: 'hevc', pix_fmt: 'yuv420p', width: 1920, height: 1080, r_frame_rate: '60/1' };
+  const keep = (changes: Partial<Parameters<typeof canKeepFramesToTheEnd>[0]> = {}) => canKeepFramesToTheEnd({ encoder: 'hevc_nvenc', videoStream: recording, sourceFps: 60, duration: 10, rotation: undefined, ...changes });
+
+  it('keeps an 8-bit recording there for an NVIDIA encoder', () => {
+    expect(keep()).toBe(true);
+    expect(keep({ encoder: 'av1_nvenc', videoStream: { ...recording, codec_name: 'av1', width: 2560, height: 1440, r_frame_rate: '30000/1001' }, sourceFps: 30000 / 1001 })).toBe(true);
+  });
+
+  it('leaves everything else on the usual way', () => {
+    expect(keep({ encoder: 'hevc_amf' })).toBe(false);
+    expect(keep({ encoder: 'libx265' })).toBe(false);
+    expect(keep({ videoStream: { ...recording, pix_fmt: 'yuv420p10le' } })).toBe(false);
+    expect(keep({ videoStream: { ...recording, pix_fmt: 'yuvj420p' } })).toBe(false);
+    expect(keep({ videoStream: { ...recording, codec_name: 'mpeg4' } })).toBe(false);
+    expect(keep({ videoStream: { ...recording, width: 3840, height: 2160 } })).toBe(false);
+    expect(keep({ rotation: 90 })).toBe(false);
+    // No steady frame rate: its frames can't be counted.
+    expect(keep({ sourceFps: 57.2 })).toBe(false);
+    expect(keep({ sourceFps: undefined })).toBe(false);
+    expect(keep({ duration: 0.02 })).toBe(false);
+  });
+
+  it('uses NVIDIA\'s own decoder and copies nothing off the GPU', () => {
+    expect(getHardwareDecodeArgs(true, 'to_the_end')).toEqual(['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda']);
+    expect(getHardwareDecodeArgs(false, 'to_the_end')).toEqual([]);
+    expect(getGpuFramesFilter({ rate: 1, downloadFormat: undefined, outputFps: undefined })).toBe('');
+    expect(getGpuFramesFilter({ rate: 4, downloadFormat: undefined, outputFps: undefined })).toBe('fps=source_fps');
+    expect(getGpuFramesFilter({ rate: 1, downloadFormat: undefined, outputFps: 30, dropToLoweredFps: true })).toBe('fps=30');
+  });
+
+  it('counts the frames FFmpeg wrote', () => {
+    expect(getLastFrameCount('frame=   12 fps=0.0 q=1\rframe=  300 fps= 90 q=21.0 Lsize=1kB\n')).toBe(300);
+    expect(getLastFrameCount('no progress')).toBeUndefined();
+    expect(isMissingFrames({ frames: 300, duration: 5, fps: 60 })).toBe(false);
+    expect(isMissingFrames({ frames: 298, duration: 5, fps: 60 })).toBe(false);
+    expect(isMissingFrames({ frames: 297, duration: 5, fps: 60 })).toBe(true);
+    expect(isMissingFrames({ frames: 79, duration: 5, fps: 60 })).toBe(true);
+    expect(isMissingFrames({ frames: undefined, duration: 5, fps: 60 })).toBe(true);
   });
 });
