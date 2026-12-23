@@ -56,10 +56,15 @@ video.video::-webkit-media-text-track-display {
 /* Advanced mode's volume and tracks, in the preview's corner. */
 .previewButtons {
   position: absolute;
-  right: .5rem;
-  bottom: .5rem;
+  right: 0;
+  bottom: 0;
+  margin-bottom: 10px;
   display: flex;
-  gap: .35rem;
+  align-items: flex-end;
+}
+
+.previewButtons > button {
+  margin-right: .5rem;
 }
 
 .editorCard {
