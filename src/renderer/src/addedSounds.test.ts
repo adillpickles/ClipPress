@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { addQuietStretch, getExportedClipTimes, getOutputTimeAt, getQuietFactorAt, getSoundFileTime, getSoundPieces, hasExportSounds, removeQuietStretchAt } from './addedSounds';
+import { addQuietStretch, getExportedClipTimes, getExportSounds, getOutputTimeAt, getQuietFactorAt, getSoundFileTime, getSoundPieces, hasExportSounds, removeQuietStretchAt } from './addedSounds';
 
 const clips = getExportedClipTimes([
   { segId: 'a', start: 4, end: 14 },
@@ -66,12 +66,14 @@ describe('sounds in an export', () => {
   const sound = { soundId: 's', path: 'music.mp3', at: 0, start: 0, end: 5, duration: 5 };
 
   test('go in for an added sound or a quiet stretch, whichever editor made them', () => {
-    expect(hasExportSounds({ added: [sound], recordingQuiet: [] }, false)).toBe(true);
-    expect(hasExportSounds({ added: [], recordingQuiet: [{ start: 1, end: 2, muted: true }] }, false)).toBe(true);
-    expect(hasExportSounds({ added: [], recordingQuiet: [] }, false)).toBe(false);
+    expect(hasExportSounds({ added: [sound], recordingQuiet: [] })).toBe(true);
+    expect(hasExportSounds({ added: [], recordingQuiet: [{ start: 1, end: 2, muted: true }] })).toBe(true);
+    expect(hasExportSounds({ added: [], recordingQuiet: [] })).toBe(false);
   });
 
-  test('not when the clips are what is cut away', () => {
-    expect(hasExportSounds({ added: [sound], recordingQuiet: [{ start: 1, end: 2, muted: true }] }, true)).toBe(false);
+  test('when the clips are what is cut away, a muted part still goes in, an added sound does not', () => {
+    const recordingQuiet = [{ start: 1, end: 2, muted: true }];
+    expect(getExportSounds({ added: [sound], recordingQuiet }, true)).toEqual({ added: [], recordingQuiet });
+    expect(getExportSounds({ added: [sound], recordingQuiet }, false)).toEqual({ added: [sound], recordingQuiet });
   });
 });

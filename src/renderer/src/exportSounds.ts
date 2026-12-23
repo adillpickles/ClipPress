@@ -1,9 +1,8 @@
 import { nanoid } from 'nanoid';
 import pMap from 'p-map';
 
-import type { AddedSound, QuietStretch } from './types';
-import type { ExportedClipTime } from './addedSounds';
-import type { ExportWindow } from './soundMix';
+import type { QuietStretch } from './types';
+import type { ClipFileTime, FileSounds } from './soundMix';
 import { addedSoundBitrate, buildSoundMixArgs } from './soundMix';
 import { readFileFfprobeMeta, runFfmpeg } from './ffmpeg';
 import { moveExportWithRetry, unlinkWithRetry } from './util';
@@ -20,42 +19,60 @@ const filesAtOnce = 3;
 const minFittedBitrate = 24_000;
 
 /**
+ * How long the files made for the clips are, and where in each the clip starts. Read while they're all still there (a
+ * join can delete them).
+ */
+export async function readClipFileTimes(files: readonly {
+  path: string,
+  /** A copied cut: how long before the clip's start its first picture is (`undefined` for a cut that starts with the clip). */
+  startsEarlyBy?: number | undefined,
+  /** The clip's length in the finished video. */
+  clipLength: number,
+}[]): Promise<ClipFileTime[]> {
+  return pMap(files, async ({ path, startsEarlyBy, clipLength }) => {
+    const { format, streams } = await readFileFfprobeMeta(path);
+    const duration = Number(format.duration) || clipLength;
+    // An MP4 can hide what's before the clip (an edit list, with "Shift timestamps" off): it's then as long as the clip.
+    if (startsEarlyBy == null || duration - clipLength < startsEarlyBy / 2) return { duration, clipStart: 0 };
+    const first = getRealVideoStreams(streams)[0] ?? streams.find((stream) => stream.codec_type === 'audio');
+    const firstAt = (Number(first?.start_time) || 0) - (Number(format.start_time) || 0);
+    return { duration, clipStart: firstAt + startsEarlyBy };
+  }, { concurrency: 4 });
+}
+
+/**
  * Puts the sounds into the exported files (Beta 7): the added sounds where they play and the recording's quiet
  * stretches. Each file is remade beside ClipPress's temporary folder (the picture copied, only the sound encoded) and
  * then takes its place, keeping its file times. A file nothing changes in stays as it is. Resolves with the new size of
  * each file it remade. Several files (one per clip) are remade a few at a time.
  */
-export default async function putSoundsIntoExports({ files, sounds, recordingQuiet, clips, signal, sizes = new Map<string, number>() }: {
+export default async function putSoundsIntoExports({ files, recordingQuiet, preserveMovData, signal, sizes = new Map<string, number>() }: {
   /** `maxBytes`: the size the file was made to fit, which the remade one keeps to. */
-  files: readonly { path: string, window: ExportWindow, maxBytes?: number | undefined }[],
-  sounds: readonly AddedSound[],
+  files: readonly (FileSounds & { path: string, maxBytes?: number | undefined })[],
   recordingQuiet: readonly QuietStretch[],
-  clips: readonly ExportedClipTime[],
+  preserveMovData: boolean,
   signal?: AbortSignal | undefined,
   /** Filled as each file is remade: when a later file fails, the ones done before it are still known. */
   sizes?: Map<string, number> | undefined,
 }) {
-  const remade = pMap(files, async ({ path, window, maxBytes }) => {
+  const remade = pMap(files, async ({ path, maxBytes, ...fileSounds }) => {
     signal?.throwIfAborted();
     const meta = await readFileFfprobeMeta(path);
-    const audioStreams = meta.streams.filter((stream) => stream.codec_type === 'audio');
-    const duration = Number(meta.format.duration) || (window.outEnd - window.outStart);
+    const duration = Number(meta.format.duration) || (fileSounds.window.outEnd - fileSounds.window.outStart);
     const tempPath = join(getTempWorkDir(), `sounds-${nanoid()}${extname(path)}`);
-    const argsAt = (audioBitrate: number | undefined) => buildSoundMixArgs({
+    const argsAt = (bitrateFactor: number) => buildSoundMixArgs({
+      ...fileSounds,
       inputPath: path,
       outputPath: tempPath,
       duration,
-      audioStreamCount: audioStreams.length,
-      audioCodec: audioStreams[0]?.codec_name,
-      audioBitrate,
-      sounds,
+      streams: meta.streams,
+      bitrateFactor,
       recordingQuiet,
-      clips,
-      window,
-      soundOnly: getRealVideoStreams(meta.streams).length === 0,
+      preserveMovData,
     });
-    let bitrate = Number(audioStreams[0]?.bit_rate) || undefined;
-    let args = argsAt(bitrate);
+    const originalBitrate = Number(meta.streams.find((stream) => stream.codec_type === 'audio')?.bit_rate) || addedSoundBitrate;
+    let bitrate = originalBitrate;
+    let args = argsAt(1);
     // Nothing changes in this file: it stays as it is.
     if (args == null) return;
     try {
@@ -67,11 +84,10 @@ export default async function putSoundsIntoExports({ files, sounds, recordingQui
         if (maxBytes == null || size <= maxBytes) break;
         // Over the size it was made to fit (the sound came out a little bigger): the sound is made again that much
         // smaller. A file that still can't fit keeps the export as it was.
-        const used: number = bitrate ?? addedSoundBitrate;
-        const next = Math.floor((used - (((size - maxBytes) * 8) / Math.max(duration, 0.1))) * 0.97);
+        const next = Math.floor((bitrate - (((size - maxBytes) * 8) / Math.max(duration, 0.1))) * 0.97);
         if (attempt >= 3 || next < minFittedBitrate) throw new Error(`The sounds don't fit in ${maxBytes} bytes`);
         bitrate = next;
-        args = argsAt(bitrate)!;
+        args = argsAt(bitrate / originalBitrate)!;
       }
       await moveExportWithRetry(tempPath, path, true);
       await utimes(path, atime, mtime).catch(() => undefined);

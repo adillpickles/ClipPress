@@ -9,7 +9,8 @@ import i18n from 'i18next';
 import { getSuffixedOutPath, transferTimestamps, getOutFileExtension, getOutDir, deleteDispositionValue, getHtml5ifiedPath, unlinkWithRetry, getFrameDuration, isMac, html5ifiedPrefix, html5dummySuffix, assertFileExists, moveExportWithRetry, isExecaError, getStdioString } from '../util';
 import { assertOutPathsNotSource } from '../util/sourceProtection';
 import { decodeText, isCuttingStart, isCuttingEnd, runFfmpegWithProgress, getFfCommandLine, getDuration, createChaptersFromSegments, readFileFfprobeMeta, getExperimentalArgs, getVideoTimescaleArgs, logStdoutStderr, runFfmpegConcat, RefuseOverwriteError, runFfmpeg } from '../ffmpeg';
-import { attachedPicDisposition, canDecodeSound, getEffectiveAvoidNegativeTs, getKeyframeCutSeekCompensation, getMapStreamsArgs, getStreamIdsToCopy, isNeutralAudioGain } from '../util/streams';
+import { attachedPicDisposition, canDecodeSound, getEffectiveAvoidNegativeTs, getKeyframeCutSeekCompensation, getMapStreamsArgs, getRealVideoStreams, getStreamIdsToCopy, isNeutralAudioGain } from '../util/streams';
+import getFirstPacketTime from '../util/framecrc';
 import type { ClipVolume } from '../util/audioGain';
 import { combineAudioGain, getVolumeFilter } from '../util/audioGain';
 import { needsSmartCut, getCodecParams } from '../smartcut';
@@ -440,7 +441,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
   const losslessCutSingle = useCallback(async ({
     keyframeCut: ssBeforeInput, avoidNegativeTs, copyFileStreams, cutFrom, cutTo, chaptersPath, onProgress, outPath,
-    fileDuration, rotation, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMovData, preserveChapters, movFastStart, customTagsByFile, paramsByStreamId, videoTimebase, detectedFps, clipVolume, forceAudioEncode,
+    fileDuration, rotation, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMovData, preserveChapters, movFastStart, customTagsByFile, paramsByStreamId, videoTimebase, detectedFps, clipVolume, forceAudioEncode, readStart = false,
   }: {
     keyframeCut: boolean,
     avoidNegativeTs: AvoidNegativeTs | undefined,
@@ -466,6 +467,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     detectedFps?: number,
     clipVolume?: ClipVolume | undefined,
     forceAudioEncode?: boolean | undefined,
+    /** Resolve with how long before `cutFrom` the file's first picture is: a keyframe cut starts at the keyframe before. */
+    readStart?: boolean | undefined,
   }) => {
     const frameDuration = getFrameDuration(detectedFps);
     await assertOutPathIsNotSource(outPath, copyFileStreams.map((source) => source.path));
@@ -652,16 +655,37 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
       '-f', outFormat, '-y', partialPath,
     ];
 
+    // FFmpeg's own seek, for a single packet: working out which keyframe it goes to is not the same (see above).
+    const readStartsEarlyBy = async () => {
+      if (!readStart || !cuttingStart || !(ssBeforeInput || copyFileStreamsFiltered.length > 1)) return undefined;
+      const sources = copyFileStreamsFiltered.flatMap(({ path, streamIds }) => streamIds.flatMap((id) => (allFilesMeta[path]?.streams ?? []).filter(({ index }) => index === id).map((stream) => ({ path, stream }))));
+      const source = sources.find(({ stream }) => getRealVideoStreams([stream]).length > 0) ?? sources.find(({ stream }) => stream.codec_type === 'audio');
+      if (source == null) return undefined;
+      const { stdout } = await runFfmpeg([
+        '-hide_banner', '-v', 'error',
+        ...getOutputPlaybackRateArgs(), ...cutFromArgs, ...seekCompensationArgs, '-i', source.path,
+        '-map', `0:${source.stream.index}`, '-c', 'copy', '-frames', '1', '-f', 'framecrc', '-',
+      ]);
+      const firstAt = getFirstPacketTime(decodeText(stdout));
+      return firstAt != null ? cutFrom - cutFromWithAdjustment - firstAt : undefined;
+    };
+
     appendFfmpegCommandLog(ffmpegArgs);
+    let startsEarlyBy: number | undefined;
+    // Beside the cut, so it takes no time of its own. Its error counts only once the cut isn't writing any more.
+    const startRead = readStartsEarlyBy();
+    startRead.catch(() => undefined);
     try {
       const result = await runFfmpegWithProgress({ ffmpegArgs, duration: cutDuration, onProgress });
       logStdoutStderr(result);
+      startsEarlyBy = await startRead;
       await moveExportWithRetry(partialPath, outPath, enableOverwriteOutput);
     } finally {
       await removePartial(partialPath);
     }
 
     await transferTimestamps({ inPath: filePath, outPath, cutFrom, cutTo, treatInputFileModifiedTimeAsStart, duration: isDurationValid(fileDuration) ? fileDuration : undefined, treatOutputFileModifiedTimeAsStart });
+    return { startsEarlyBy };
   }, [appendFfmpegCommandLog, assertOutPathIsNotSource, cutFromAdjustmentFrames, cutToAdjustmentFrames, enableOverwriteOutput, filePath, getOutputPlaybackRateArgs, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart]);
 
   const cutMultipleWithTextOverlays = useCallback(async ({
@@ -1248,7 +1272,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
   }, [appendFfmpegCommandLog, assertOutPathIsNotSource, filePath]);
 
   const cutMultiple = useCallback(async ({
-    outputDir, customOutDir, segments: segmentsIn, cutFileNames, fileDuration, rotation, detectedFps, onProgress: onTotalProgress, keyframeCut, copyFileStreams, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMetadataOnMerge, preserveMovData, preserveChapters, movFastStart, avoidNegativeTs, customTagsByFile, paramsByStreamId, chapters, encodeAllAudio, signal, onClipWritten,
+    outputDir, customOutDir, segments: segmentsIn, cutFileNames, fileDuration, rotation, detectedFps, onProgress: onTotalProgress, keyframeCut, copyFileStreams, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMetadataOnMerge, preserveMovData, preserveChapters, movFastStart, avoidNegativeTs, customTagsByFile, paramsByStreamId, chapters, encodeAllAudio, readStarts, signal, onClipWritten,
   }: {
     outputDir: string,
     customOutDir: string | undefined,
@@ -1275,6 +1299,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     chapters: Chapter[] | undefined,
     /** For merges where some clip's volume changed: encode every clip's sound, so the pieces have the same codec. */
     encodeAllAudio: boolean,
+    /** For sounds that go into the files afterwards: resolve with where each clip starts in its file. */
+    readStarts: boolean,
     /** Cancel: checked before each clip starts. */
     signal?: AbortSignal | undefined,
     /** Each clip file this call wrote, as it's put in place (not one it skipped). */
@@ -1320,11 +1346,11 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
       if (!isEncoding) {
         // simple lossless cut
         invariant(outFormat != null);
-        await losslessCutSingle({
-          cutFrom: desiredCutFrom, cutTo, chaptersPath, outPath: finalOutPath, copyFileStreams, keyframeCut, avoidNegativeTs, fileDuration, rotation, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMovData, preserveChapters, movFastStart, customTagsByFile, paramsByStreamId, clipVolume, forceAudioEncode: encodeAllAudio, onProgress: (progress) => onSingleProgress(i, progress),
+        const { startsEarlyBy } = await losslessCutSingle({
+          readStart: readStarts, cutFrom: desiredCutFrom, cutTo, chaptersPath, outPath: finalOutPath, copyFileStreams, keyframeCut, avoidNegativeTs, fileDuration, rotation, allFilesMeta, outFormat, shortestFlag, ffmpegExperimental, preserveMetadata, preserveMovData, preserveChapters, movFastStart, customTagsByFile, paramsByStreamId, clipVolume, forceAudioEncode: encodeAllAudio, onProgress: (progress) => onSingleProgress(i, progress),
         });
         onSingleProgress(i, 1);
-        return { path: finalOutPath, created: true };
+        return { path: finalOutPath, created: true, startsEarlyBy };
       }
 
       // we are probably encoding (`isEncoding`: true, smart cut or lossy mode)
