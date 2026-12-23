@@ -384,8 +384,9 @@ export function wasEncodedOnGpu(result: Pick<SizeLimitedExecutionResult, 'create
 const gpuFramesFailed = new Set<string>();
 
 /**
- * For makeClipsAFewAtATime: the FFmpeg, the encoders found usable in it (and what this session learned about them), how
- * the recording is decoded, and the export's own `settings`.
+ * For makeClipsAFewAtATime: the FFmpeg, "Use the GPU", the encoders found usable (and what this session learned about
+ * them), how the recording is decoded, and the export's own `settings`. The switch itself, as a recording the GPU can't
+ * decode is decoded the same way with it on and off.
  */
 export async function getSideBySideProofKey({ gpuAcceleration, videoStream, settings, signal }: {
   gpuAcceleration: boolean,
@@ -396,6 +397,7 @@ export async function getSideBySideProofKey({ gpuAcceleration, videoStream, sett
   const { width, height } = videoStream;
   return JSON.stringify([
     getFfmpegPath(),
+    gpuAcceleration,
     await waitUntilAborted(getSizeLimitedEncoderCapabilities(), signal),
     getSourceFormatKey(videoStream), width, height,
     canUseHardwareDecode({ videoStream, enabled: gpuAcceleration, inputCount: 1, width, height }),
