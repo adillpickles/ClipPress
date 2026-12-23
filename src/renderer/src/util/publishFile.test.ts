@@ -78,7 +78,7 @@ it.each([true, false])('copies a file from another drive under a temporary name,
     // Never copied to the real name itself, where a stopped copy would leave half a file.
     expect(copied).toHaveLength(1);
     // Beside the destination, under a short name of its own.
-    expect(copied[0]).toMatch(/^.+[\\/]\.clippress-\d+-\d+\.tmp$/);
+    expect(copied[0]).toMatch(/^.+[\\/]\.clippress-\d+-[\w-]{8}\.tmp$/);
     expect(copied[0]!.startsWith(dir)).toBe(true);
     expect(await readdir(dir)).toEqual(['new.mp4']);
   } finally {
@@ -112,5 +112,24 @@ it('keeps publication successful when removing an extra temporary link fails', a
     expect(warn).toHaveBeenCalledOnce();
   } finally {
     warn.mockRestore();
+  }
+});
+
+it('gives files from another drive that finish in the same millisecond a temporary name each', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_797_994_859_968);
+  try {
+    const crossDevice = Object.assign(new Error('cross-device'), { code: 'EXDEV' });
+    const staged: string[] = [];
+    const fs = {
+      rename: async (from: string) => { if (!from.includes('.clippress-')) throw crossDevice; },
+      link: async () => undefined,
+      copyExclusive: async (_from: string, to: string) => { staged.push(to); },
+      unlink: async () => undefined,
+    };
+    await Promise.all(['Clip 1.mp4', 'Clip 2.mp4', 'Clip 3.mp4'].map((name) => publishFile(`C:\\Temp\\${name}`, `D:\\Clips\\${name}`, true, fs)));
+    expect(new Set(staged).size).toBe(3);
+    for (const path of staged) expect(path).toMatch(/^D:\\Clips\\\.clippress-[^\\]+\.tmp$/u);
+  } finally {
+    now.mockRestore();
   }
 });
