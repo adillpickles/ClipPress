@@ -292,6 +292,7 @@ const Segment = memo(({
 
   const duration = useMemo(() => (seg.end == null ? undefined : getSegmentOutputDuration(seg)), [seg]);
   const estimatedSize = useMemo(() => getSegEstimatedSize(seg), [getSegEstimatedSize, seg]);
+  const sizeStr = useMemo(() => (estimatedSize != null ? prettyBytes(estimatedSize, { space: simpleMode, maximumFractionDigits: 1, minimumFractionDigits: 0 }) : undefined), [estimatedSize, simpleMode]);
 
   const timeStr = useMemo(() => (
     simpleMode
@@ -419,7 +420,6 @@ const Segment = memo(({
       ...(speed !== 1 ? [`${Math.round(speed * 100)}%`] : []),
       ...(cropped ? [t('Cropped')] : []),
     ];
-    const sizeStr = estimatedSize != null ? prettyBytes(estimatedSize, { space: true, maximumFractionDigits: 1, minimumFractionDigits: 0 }) : undefined;
     const tooltip = [
       ...(name ? [name] : []),
       timeStr,
@@ -540,17 +540,17 @@ const Segment = memo(({
             {simpleMode ? formatClipLength(duration) : `${t('Duration')} ${formatTimecode({ seconds: duration, shorten: true })}`}
             {getSegmentSpeed(seg) !== 1 && <span> · {Math.round(getSegmentSpeed(seg) * 100)}%</span>}
             {/* Advanced mode shows the size on the ms/frames line below, so only once. */}
-            {simpleMode && estimatedSize != null && (
-              <span> · ~{prettyBytes(estimatedSize, { space: true, maximumFractionDigits: 1, minimumFractionDigits: 0 })}</span>
+            {simpleMode && sizeStr != null && (
+              <span> · ~{sizeStr}</span>
             )}
           </div>
           {!simpleMode && (
             <div style={{ fontSize: '.75em' }}>
               <Trans>{{ durationMsFormatted: Math.floor(duration * 1000) }} ms</Trans>
               <span>, <Trans>{{ frameCount: (duration && getFrameCount(duration)) ?? '?' }} frames</Trans></span>
-              {estimatedSize != null && (
+              {sizeStr != null && (
                 <span style={{ fontSize: '.9em' }}>
-                  , ~{prettyBytes(estimatedSize, { space: false, maximumFractionDigits: 1, minimumFractionDigits: 0 })}
+                  , ~{sizeStr}
                 </span>
               )}
             </div>
@@ -566,6 +566,10 @@ const Segment = memo(({
     </div>
   );
 });
+
+// One object for every render: dnd-kit remembers its sensors by it, and with new ones each time every card would render
+// whenever the list does.
+const dragSensorOptions = { activationConstraint: { distance: 10 } };
 
 function SegmentList({
   filePath,
@@ -886,11 +890,7 @@ function SegmentList({
 
   const scrollerRef = useRef<HTMLDivElement>(null);
 
-  const sensors = useSensors(useSensor(PointerSensor, {
-    activationConstraint: {
-      distance: 10,
-    },
-  }));
+  const sensors = useSensors(useSensor(PointerSensor, dragSensorOptions));
 
   const rowVirtualizer = useVirtualizer({
     count: sortableList.length,
