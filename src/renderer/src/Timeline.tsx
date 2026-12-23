@@ -1,5 +1,6 @@
 import type { MutableRefObject, CSSProperties, ReactNode, WheelEventHandler, MouseEventHandler, MouseEvent as ReactMouseEvent } from 'react';
 import { memo, useRef, useMemo, useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useMotionValue, useSpring } from 'motion/react';
 import debounce from 'lodash/debounce';
 import { useTranslation } from 'react-i18next';
@@ -777,19 +778,22 @@ function Timeline({
         onScrubbingChange(true);
       }
       const mouseDragTimelinePos = getMouseTimelinePos(e2);
-      seekAbs(mouseDragTimelinePos);
-      try {
-        // eslint-disable-next-line unicorn/prefer-switch
-        if (resizingSegmentRef.current?.operation === 'start') {
-          setCutTime('start', mouseDragTimelinePos, undo);
-        } else if (resizingSegmentRef?.current?.operation === 'end') {
-          setCutTime('end', mouseDragTimelinePos, undo);
-        } else if (resizingSegmentRef?.current?.operation === 'move') {
-          setCutTime('move', mouseDragTimelinePos - (resizingSegmentRef.current.offset ?? 0), undo);
+      // One render for the clip's edge and the playhead (see onTrimHandleMouseDown).
+      flushSync(() => {
+        try {
+          // eslint-disable-next-line unicorn/prefer-switch
+          if (resizingSegmentRef.current?.operation === 'start') {
+            setCutTime('start', mouseDragTimelinePos, undo);
+          } else if (resizingSegmentRef?.current?.operation === 'end') {
+            setCutTime('end', mouseDragTimelinePos, undo);
+          } else if (resizingSegmentRef?.current?.operation === 'move') {
+            setCutTime('move', mouseDragTimelinePos - (resizingSegmentRef.current.offset ?? 0), undo);
+          }
+        } catch (err) {
+          console.warn('Error while resizing segment:', err instanceof Error ? err.message : err);
         }
-      } catch (err) {
-        console.warn('Error while resizing segment:', err instanceof Error ? err.message : err);
-      }
+        seekAbs(mouseDragTimelinePos);
+      });
     }
 
     function onMouseUp(upEvent?: Event) {
@@ -889,12 +893,16 @@ function Timeline({
       const x = laneX(e2);
       // A clip shown out of order doesn't lock onto other clips.
       const time = movedPiece != null ? timeAt(x) : snap(x, timeAt(x));
-      seekAbs(time);
-      try {
-        setCutTime(edge, time, undo);
-      } catch (err) {
-        console.warn('Error while trimming clip:', err instanceof Error ? err.message : err);
-      }
+      // Together, so the editor renders once a move: with the playhead first, it renders for a playhead past the clip's old
+      // end, and then again for the new one.
+      flushSync(() => {
+        try {
+          setCutTime(edge, time, undo);
+        } catch (err) {
+          console.warn('Error while trimming clip:', err instanceof Error ? err.message : err);
+        }
+        seekAbs(time);
+      });
     }
 
     function onMouseUp() {
