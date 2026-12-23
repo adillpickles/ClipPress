@@ -71,7 +71,7 @@ import { getRotatedVideoDimensions } from './textOverlays';
 import { getArrangedPlaybackPieces } from './timelineMap';
 import { addQuietStretch, getAddedSoundFactor, getExportedClipTimes, getExportLength, getExportSounds, getOutputTimeAt, getQuietFactor, hasExportSounds as hasSoundsToExport, removeQuietStretchAt } from './addedSounds';
 import type { ClipFileTime } from './soundMix';
-import { addedSoundBitrate, getExportFileSounds, getSoundPlacement } from './soundMix';
+import { addedSoundBitrate, changesSound, getExportFileSounds, getSoundPlacement } from './soundMix';
 import putSoundsIntoExports, { readClipFileTimes } from './exportSounds';
 import useAddedSoundsPreview from './hooks/useAddedSoundsPreview';
 import { getShapedVideoStream } from './sizeLimitedResolution';
@@ -1784,13 +1784,15 @@ function App() {
     return readClipFileTimes(files.map(({ path, startsEarlyBy }, index) => ({ path, startsEarlyBy, clipLength: (clips[index]!.outEnd - clips[index]!.outStart) / outputPlaybackRate })));
   }, [getExportSoundClips, hasExportSounds, outputPlaybackRate]);
   /** Resolves with the new size of each file the sounds were put into, and whether some are missing from the export. */
-  const putExportSounds = useCallback(async ({ segments, files, clipFiles, merged, signal, warnings, maxBytes }: {
+  const putExportSounds = useCallback(async ({ segments, files, clipFiles, merged, waiting, signal, warnings, maxBytes }: {
     segments: readonly SegmentToExport[],
     /** One per clip, in the same order (left out when they aren't). */
     files: readonly { path: string, created: boolean }[],
     /** The clips' files as they really are (`readExportClipFiles`), for cuts that don't start with the clip. */
     clipFiles?: Promise<readonly ClipFileTime[] | undefined> | undefined,
     merged: { path: string, created: boolean } | undefined,
+    /** The written files still without their sounds: empty afterwards, or on Cancel the ones it didn't get to. */
+    waiting: Set<string>,
     signal: AbortSignal,
     warnings: Set<string>,
     /** Fit a file size: what each file may weigh. */
@@ -1803,10 +1805,19 @@ function App() {
       const placed = getExportFileSounds({ clips, sounds: exportSounds.added, files: await clipFiles, playbackRate: outputPlaybackRate });
       const perClip = files.length === clips.length ? files.flatMap((file, index) => (file.created && file !== merged ? [{ ...placed.perClip[index]!, path: file.path, maxBytes }] : [])) : [];
       const joined = merged?.created ? [{ ...placed.joined, path: merged.path, maxBytes }] : [];
-      await putSoundsIntoExports({ files: [...perClip, ...joined], recordingQuiet: exportSounds.recordingQuiet, preserveMovData, signal, sizes });
+      const changed = [...perClip, ...joined].filter((file) => changesSound({ ...file, recordingQuiet: exportSounds.recordingQuiet }));
+      waiting.clear();
+      changed.forEach(({ path }) => waiting.add(path));
+      await putSoundsIntoExports({ files: changed, recordingQuiet: exportSounds.recordingQuiet, preserveMovData, signal, sizes });
+      waiting.clear();
       return { sizes, incomplete: false };
     } catch (err) {
-      if (signal.aborted) throw err;
+      if (signal.aborted) {
+        [...sizes.keys()].forEach((path) => waiting.delete(path));
+        throw err;
+      }
+      // Kept, and the result says what's missing.
+      waiting.clear();
       console.error('Putting the sounds into the export failed', err);
       warnings.add(i18n.t('The added sound or a quiet stretch is missing from the export.'));
       // The files remade before the one that failed keep their new sizes.
@@ -4469,6 +4480,13 @@ function App() {
     // The clip files a merged-only export has written, deleted again if it fails or is cancelled before the merge.
     const mergePartsWritten: string[] = [];
     const onMergePartWritten = (path: string) => { mergePartsWritten.push(path); };
+    // Written files whose added sounds and muted parts aren't in yet: they'd look finished, so they go if the export stops.
+    const waitingForSounds = new Set<string>();
+    const onFileWritten = (path: string) => { if (hasExportSounds) waitingForSounds.add(path); };
+    const onClipFileWritten = (path: string) => {
+      onFileWritten(path);
+      if (willMerge && autoDeleteMergedSegments) onMergePartWritten(path);
+    };
     // With Overwrite off, a clip file already there is kept rather than written, but it may be an earlier export with
     // other edits: the merge gets a fresh cut of that clip instead, on a free name, deleted again after the merge.
     // That name is never the merged file's own.
@@ -4710,6 +4728,7 @@ function App() {
                 onProgress: (jobProgress, metadata) => updateJobProgress({ jobIndex: index, jobProgress, metadata }),
               });
               jobProgresses.set(index, 1);
+              if (result.created) onFileWritten(result.path);
               return result;
             } finally {
               runningJobs.delete(index);
@@ -4807,6 +4826,7 @@ function App() {
             onProgress: (jobProgress, metadata) => updateJobProgress({ jobIndex: mergedJobIndex, jobProgress, metadata }),
           });
           results.push(mergedResult);
+          if (mergedResult.created) onFileWritten(mergedResult.path);
         }
 
         // The sounds go in before the files are named after their sizes; each remade file's size is what it is now.
@@ -4814,6 +4834,7 @@ function App() {
           segments: sizeLimitedSegmentsForExport,
           files: shouldProduceSeparateOutputs ? results.slice(0, sizeLimitedSegmentsForExport.length) : [],
           merged: willMerge ? results.at(-1) : undefined,
+          waiting: waitingForSounds,
           signal: exportAbort.signal,
           warnings,
           maxBytes: quality.sizeLimitMb * bytesPerMb,
@@ -5054,9 +5075,10 @@ function App() {
             onProgress: setProgress,
             signal: exportAbort.signal,
           });
+          if (mergedResult.created) onFileWritten(mergedResult.path);
         }
         // The one file made stands for the clips in the checks below: it's what this export set out to write.
-        const outFiles = mergedResult != null ? [mergedResult] : await cutWithTexts(segmentsToExport, cutFileNames, willMerge && autoDeleteMergedSegments ? onMergePartWritten : undefined);
+        const outFiles = mergedResult != null ? [mergedResult] : await cutWithTexts(segmentsToExport, cutFileNames, onClipFileWritten);
 
         if (willMerge && oneRunJoin == null) {
           exportAbort.signal.throwIfAborted();
@@ -5083,6 +5105,7 @@ function App() {
             signal: exportAbort.signal,
             alsoProtect: exportProtectedPaths,
           });
+          if (mergedResult.created) onFileWritten(mergedResult.path);
 
           const createdOutFiles = outFiles.flatMap((file) => (file.created ? [file.path] : []));
           await tryDeleteFiles(freshParts.flatMap((file) => (file.created ? [file.path] : [])));
@@ -5123,7 +5146,7 @@ function App() {
           }
         }
 
-        const { incomplete: soundsIncomplete } = await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, clipFiles: clipFiles ?? readExportClipFiles(segmentsToExport, outFiles), merged: mergedResult, signal: exportAbort.signal, warnings });
+        const { incomplete: soundsIncomplete } = await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, clipFiles: clipFiles ?? readExportClipFiles(segmentsToExport, outFiles), merged: mergedResult, waiting: waitingForSounds, signal: exportAbort.signal, warnings });
         const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
 
         if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
@@ -5280,7 +5303,7 @@ function App() {
         signal: exportAbort.signal,
         onClipWritten,
       }));
-      const outFiles = await cutClips(segmentsToExport, cutFileNames, willMerge && autoDeleteMergedSegments ? onMergePartWritten : undefined);
+      const outFiles = await cutClips(segmentsToExport, cutFileNames, onClipFileWritten);
 
       let mergedOutFilePath: string | undefined;
       let mergedResult: ExportedFile | undefined;
@@ -5337,6 +5360,7 @@ function App() {
           signal: exportAbort.signal,
           alsoProtect: exportProtectedPaths,
         });
+        if (mergedResult.created) onFileWritten(mergedResult.path);
 
         // don't delete existing files that were not created by losslesscut now (due to overwrite disabled) https://github.com/mifi/lossless-cut/issues/2436
         const createdOutFiles = outFiles.flatMap((f) => (f.created ? [f.path] : []));
@@ -5401,7 +5425,7 @@ function App() {
       if (outFiles.some((file) => file.created) && areWeCutting) notices.add(i18n.t('Cutpoints may be inaccurate.'));
 
       // Note: this should be after cleanup, so we don't accidentally open two dialogs at the same time, leading to error *and* success dialog simultaneously https://github.com/mifi/lossless-cut/issues/2609
-      const { incomplete: soundsIncomplete } = await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, clipFiles: clipFiles ?? readExportClipFiles(segmentsToExport, outFiles), merged: mergedResult, signal: exportAbort.signal, warnings });
+      const { incomplete: soundsIncomplete } = await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, clipFiles: clipFiles ?? readExportClipFiles(segmentsToExport, outFiles), merged: mergedResult, waiting: waitingForSounds, signal: exportAbort.signal, warnings });
       const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
 
       if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
@@ -5461,8 +5485,8 @@ function App() {
     } catch (err) {
       emitEvent({ eventName: 'export-complete' });
 
-      // A merged-only export that stopped part way: the clip files it wrote go.
-      if (mergePartsWritten.length > 0) await tryDeleteFiles(mergePartsWritten);
+      // An export that stopped part way: a merged-only one's clip files go, and the files still without their sounds.
+      await tryDeleteFiles([...new Set([...mergePartsWritten, ...waitingForSounds])]);
 
       if (isAbortedError(err)) {
         // Cancel stops a batch too, not only this recording's export.

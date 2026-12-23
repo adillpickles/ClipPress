@@ -99,6 +99,16 @@ export function getExportFileSounds({ clips, sounds, files, playbackRate = 1 }: 
   };
 }
 
+const getAudiblePlacements = (sounds: readonly AddedSound[], window: ExportWindow) => sounds.flatMap((sound) => {
+  const placement = getSoundPlacement(sound, window);
+  return placement != null && getAddedSoundFactor(sound) > 0 ? [{ sound, placement }] : [];
+});
+
+/** Whether an exported file sounds any different: a muted part or an added sound falls in it. */
+export const changesSound = ({ window, clips, sounds, recordingQuiet }: FileSounds & { recordingQuiet: readonly QuietStretch[] }) => (
+  getRecordingQuietWindows(recordingQuiet, clips, window).length > 0 || getAudiblePlacements(sounds, window).length > 0
+);
+
 /** Its quiet stretches in an exported file's seconds, given where it's placed there. */
 function getSoundQuietWindows(sound: AddedSound, placement: NonNullable<ReturnType<typeof getSoundPlacement>>) {
   return (sound.quiet ?? []).flatMap((stretch) => {
@@ -108,19 +118,30 @@ function getSoundQuietWindows(sound: AddedSound, placement: NonNullable<ReturnTy
   });
 }
 
-const volumeWindows = (windows: readonly { start: number, end: number, factor: number }[]) => windows.map(({ start, end, factor }) => `volume=enable='between(t,${f(start)},${f(end)})':volume=${f(factor)}`);
+/** In steps of 5 ms (240 samples): FFmpeg changes the volume a frame at a time, and a frame can last 85 ms. */
+const volumeWindows = (windows: readonly { start: number, end: number, factor: number }[]) => (windows.length > 0 ? [
+  'asetnsamples=n=240:p=0',
+  ...windows.map(({ start, end, factor }) => `volume=enable='between(t,${f(start)},${f(end)})':volume=${f(factor)}`),
+] : []);
+
+const sameCodecEncoders = new Set(['flac', 'alac', 'ac3', 'eac3', 'mp2']);
 
 /** An encoder for a sound codec FFmpeg named, the same codec where it can. */
-function getEncoderFor(codec: string | undefined) {
-  if (codec == null) return 'aac';
+function getEncoderFor(codec: string | undefined, outputPath: string) {
   if (codec === 'mp3') return 'libmp3lame';
   if (codec === 'opus') return 'libopus';
   if (codec === 'vorbis') return 'libvorbis';
-  if (codec === 'flac' || codec.startsWith('pcm_')) return codec;
-  return 'aac';
+  if (codec != null && (sameCodecEncoders.has(codec) || codec.startsWith('pcm_'))) return codec;
+  // WebM takes no AAC.
+  return /\.webm$/i.test(outputPath) ? 'libopus' : 'aac';
 }
 
-export type SoundMixStream = Pick<FFprobeStream, 'index' | 'codec_type' | 'codec_name' | 'codec_tag_string' | 'bit_rate' | 'disposition'>;
+const isLosslessEncoder = (encoder: string) => encoder === 'flac' || encoder === 'alac' || encoder.startsWith('pcm_');
+
+export type SoundMixStream = Pick<FFprobeStream, 'index' | 'codec_type' | 'codec_name' | 'codec_tag_string' | 'bit_rate' | 'channels' | 'disposition'>;
+
+/** The bitrate a sound was made with. MKV doesn't say: then as a clip with its volume changed gets, more with surround. */
+export const getSoundBitrate = (stream: Pick<SoundMixStream, 'bit_rate' | 'channels'>) => Number(stream.bit_rate) || (96_000 * Math.max(2, stream.channels ?? 2));
 
 /** Tracks FFmpeg writes by itself from the file's timecode and chapters: copied as well, they'd stop the export. */
 const isMadeByFfmpeg = ({ codec_type: type, codec_tag_string: tag }: SoundMixStream) => type === 'data' && (tag === 'tmcd' || tag === 'text');
@@ -145,10 +166,7 @@ export function buildSoundMixArgs({ inputPath, outputPath, duration, streams, bi
   preserveMovData: boolean,
 } & FileSounds) {
   const quietWindows = getRecordingQuietWindows(recordingQuiet, clips, window);
-  const placed = sounds.flatMap((sound) => {
-    const placement = getSoundPlacement(sound, window);
-    return placement != null && getAddedSoundFactor(sound) > 0 ? [{ sound, placement }] : [];
-  });
+  const placed = getAudiblePlacements(sounds, window);
   if (quietWindows.length === 0 && placed.length === 0) return undefined;
 
   const args = ['-hide_banner', '-nostdin', '-y', '-i', inputPath];
@@ -156,10 +174,11 @@ export function buildSoundMixArgs({ inputPath, outputPath, duration, streams, bi
   const audioStreams = streams.filter((stream) => stream.codec_type === 'audio');
   // From the file's start, whenever the track itself starts (an encoded clip volume starts with the clip, after a copied
   // picture's keyframe), and padded to its end: the mix lasts as long as this track, which can end before the picture.
+  // Every gap over 10 ms is filled: the small ones a join leaves add up, and the sound would run ahead of the picture.
   const changed = quietWindows.length > 0 ? audioStreams : audioStreams.slice(0, 1);
   changed.forEach((stream, index) => {
     const mixed = index === 0 && placed.length > 0;
-    const filters = [`aresample=${mixed ? '48000:' : ''}async=1:first_pts=0`, ...volumeWindows(quietWindows), `apad=whole_dur=${f(duration)}`];
+    const filters = [`aresample=${mixed ? '48000:' : ''}async=1:min_hard_comp=0.01:first_pts=0`, ...volumeWindows(quietWindows), `apad=whole_dur=${f(duration)}`];
     graph.push(`[0:${stream.index}]${filters.join(',')}[rec${index}]`);
   });
 
@@ -203,10 +222,10 @@ export function buildSoundMixArgs({ inputPath, outputPath, duration, streams, bi
     args.push('-map', encodedFrom ?? `0:${stream!.index}`);
     if (stream != null) metadataArgs.push(`-map_metadata:s:${outputIndex}`, `0:s:${stream.index}`);
     if (encodedFrom == null) return;
-    const codec = getEncoderFor(stream?.codec_name);
+    const codec = getEncoderFor(stream?.codec_name, outputPath);
     args.push(`-c:${outputIndex}`, codec);
     // The bitrate the file was made with: an export sized to fit planned for exactly that.
-    if (codec !== 'flac' && !codec.startsWith('pcm_')) args.push(`-b:${outputIndex}`, String(Math.round(Math.max(16_000, Math.min(512_000, (Number(stream?.bit_rate) || addedSoundBitrate) * bitrateFactor)))));
+    if (!isLosslessEncoder(codec)) args.push(`-b:${outputIndex}`, String(Math.round(Math.max(16_000, Math.min(512_000, (stream != null ? getSoundBitrate(stream) : addedSoundBitrate) * bitrateFactor)))));
     if (stream != null) args.push(`-disposition:${outputIndex}`, getDispositionArg(stream.disposition));
   });
   args.push(...metadataArgs);

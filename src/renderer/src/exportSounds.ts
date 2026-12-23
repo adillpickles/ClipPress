@@ -3,8 +3,8 @@ import pMap from 'p-map';
 
 import type { QuietStretch } from './types';
 import type { ClipFileTime, FileSounds } from './soundMix';
-import { addedSoundBitrate, buildSoundMixArgs } from './soundMix';
-import { readFileFfprobeMeta, runFfmpeg } from './ffmpeg';
+import { addedSoundBitrate, buildSoundMixArgs, getSoundBitrate } from './soundMix';
+import { decodeText, readFileFfprobeMeta, runFfmpeg, runFfprobe } from './ffmpeg';
 import { moveExportWithRetry, unlinkWithRetry } from './util';
 import { getTempWorkDir } from './util/tempFiles';
 import { getRealVideoStreams } from './util/streams';
@@ -32,11 +32,15 @@ export async function readClipFileTimes(files: readonly {
   return pMap(files, async ({ path, startsEarlyBy, clipLength }) => {
     const { format, streams } = await readFileFfprobeMeta(path);
     const duration = Number(format.duration) || clipLength;
-    // An MP4 can hide what's before the clip (an edit list, with "Shift timestamps" off): it's then as long as the clip.
-    if (startsEarlyBy == null || duration - clipLength < startsEarlyBy / 2) return { duration, clipStart: 0 };
     const first = getRealVideoStreams(streams)[0] ?? streams.find((stream) => stream.codec_type === 'audio');
-    const firstAt = (Number(first?.start_time) || 0) - (Number(format.start_time) || 0);
-    return { duration, clipStart: firstAt + startsEarlyBy };
+    if (startsEarlyBy == null || first == null) return { duration, clipStart: 0 };
+    // Its first packet, the one `startsEarlyBy` is about: an MP4 can hide what's before the clip (an edit list, with
+    // "Shift timestamps" off), and that packet is then before the file's own start.
+    const { stdout } = await runFfprobe(['-v', 'error', '-select_streams', String(first.index), '-read_intervals', '%+#1', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', path]);
+    const packetAt = Number.parseFloat(decodeText(stdout));
+    // Some formats (AVI) leave out when a packet shows.
+    const firstAt = Number.isFinite(packetAt) ? packetAt : (Number(first.start_time) || 0);
+    return { duration, clipStart: firstAt - (Number(format.start_time) || 0) + startsEarlyBy };
   }, { concurrency: 4 });
 }
 
@@ -70,7 +74,8 @@ export default async function putSoundsIntoExports({ files, recordingQuiet, pres
       recordingQuiet,
       preserveMovData,
     });
-    const originalBitrate = Number(meta.streams.find((stream) => stream.codec_type === 'audio')?.bit_rate) || addedSoundBitrate;
+    const firstSound = meta.streams.find((stream) => stream.codec_type === 'audio');
+    const originalBitrate = firstSound != null ? getSoundBitrate(firstSound) : addedSoundBitrate;
     let bitrate = originalBitrate;
     let args = argsAt(1);
     // Nothing changes in this file: it stays as it is.

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { getExportedClipTimes } from './addedSounds';
 import type { SoundMixStream } from './soundMix';
-import { buildSoundMixArgs, getExportFileSounds, getRecordingQuietWindows, getSoundPlacement } from './soundMix';
+import { buildSoundMixArgs, changesSound, getExportFileSounds, getRecordingQuietWindows, getSoundPlacement } from './soundMix';
 
 const clips = getExportedClipTimes([
   { segId: 'a', start: 4, end: 14 },
@@ -85,7 +85,7 @@ describe('sounds in an exported file', () => {
     expect(args.join(' ')).toContain('-ss 2.0000 -t 20.0000 -i C:/song.mp3');
     expect(getGraph(args)).toEqual([
       // The recording's sound lasts the whole file, so a sound that ends early doesn't end the mix.
-      '[0:1]aresample=48000:async=1:first_pts=0,apad=whole_dur=30.0000[rec0]',
+      '[0:1]aresample=48000:async=1:min_hard_comp=0.01:first_pts=0,apad=whole_dur=30.0000[rec0]',
       '[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=1.0000,adelay=5000:all=1[s0]',
       '[rec0][s0]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.98:level=false[mix]',
     ]);
@@ -97,7 +97,7 @@ describe('sounds in an exported file', () => {
 
   test('a muted part is muted on every sound track, each kept as it was', () => {
     const args = buildSoundMixArgs({ ...base, sounds: [], recordingQuiet: [mute(6, 8)], streams: [picture, makeAudio(1), makeAudio(2, { codec_name: 'opus', bit_rate: '96000', disposition: { default: 0 } as SoundMixStream['disposition'] })] })!;
-    expect(getGraph(args)).toEqual([1, 2].map((index) => `[0:${index}]aresample=async=1:first_pts=0,volume=enable='between(t,2.0000,4.0000)':volume=0.0000,apad=whole_dur=30.0000[rec${index - 1}]`));
+    expect(getGraph(args)).toEqual([1, 2].map((index) => `[0:${index}]aresample=async=1:min_hard_comp=0.01:first_pts=0,asetnsamples=n=240:p=0,volume=enable='between(t,2.0000,4.0000)':volume=0.0000,apad=whole_dur=30.0000[rec${index - 1}]`));
     expect(args.join(' ')).toContain('-map [rec0] -c:1 aac -b:1 128000 -disposition:1 default -map [rec1] -c:2 libopus -b:2 96000 -disposition:2 0');
   });
 
@@ -126,7 +126,26 @@ describe('sounds in an exported file', () => {
     expect(buildSoundMixArgs({ ...base, streams: [picture] })!.join(' ')).toContain('-map [mix] -c:1 aac -b:1 160000');
   });
 
+  test('a file that doesn\'t say its sound\'s bitrate (MKV): enough for its channels', () => {
+    expect(buildSoundMixArgs({ ...base, streams: [picture, makeAudio(1, { bit_rate: 'N/A', channels: 1 })] })!.join(' ')).toContain('-b:1 192000');
+    expect(buildSoundMixArgs({ ...base, streams: [picture, makeAudio(1, { bit_rate: 'N/A', channels: 6 })] })!.join(' ')).toContain('-b:1 512000');
+  });
+
+  test('a sound keeps its codec where FFmpeg can make it, and WebM never gets AAC', () => {
+    const encoder = (codec: string | undefined, outputPath = 'out.mkv') => /-c:1 (\S+)/.exec(buildSoundMixArgs({ ...base, outputPath, streams: codec != null ? [picture, makeAudio(1, { codec_name: codec })] : [picture] })!.join(' '))![1];
+    expect(['aac', 'mp3', 'opus', 'vorbis', 'ac3', 'eac3', 'mp2', 'alac', 'flac', 'pcm_s24le', 'dts'].map((codec) => encoder(codec))).toEqual(['aac', 'libmp3lame', 'libopus', 'libvorbis', 'ac3', 'eac3', 'mp2', 'alac', 'flac', 'pcm_s24le', 'aac']);
+    expect(buildSoundMixArgs({ ...base, streams: [picture, makeAudio(1, { codec_name: 'alac' })] })!).not.toContain('-b:1');
+    expect(encoder(undefined, 'out.webm')).toBe('libopus');
+  });
+
   test('nothing to change: no arguments', () => {
-    expect(buildSoundMixArgs({ ...base, streams: [picture, makeAudio(1)], window: { outStart: 25, outEnd: 30 } })).toBeUndefined();
+    const file = { ...base, window: { outStart: 25, outEnd: 30 } };
+    expect(buildSoundMixArgs({ ...file, streams: [picture, makeAudio(1)] })).toBeUndefined();
+    expect(changesSound(file)).toBe(false);
+    expect(changesSound({ ...file, recordingQuiet: [mute(34, 36)] })).toBe(false);
+    expect(changesSound({ ...file, recordingQuiet: [mute(38, 40)] })).toBe(true);
+    expect(changesSound(base)).toBe(true);
+    // Muted, it adds nothing.
+    expect(changesSound({ ...base, sounds: [{ ...sound, muted: true }] })).toBe(false);
   });
 });

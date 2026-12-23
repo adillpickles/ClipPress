@@ -51,7 +51,7 @@ function viaCallbacks<K extends RunnerName>(name: K, ...args: Parameters<MainRun
   return new Promise<Awaited<ReturnType<MainRunner<K>>>>((resolve, reject) => ffmpeg.runWithCallbacks(name, args as never, resolve as never, reject));
 }
 
-const runFfprobe = (...args: Parameters<typeof ffmpeg.runFfprobe>) => viaCallbacks('runFfprobe', ...args);
+export const runFfprobe = (...args: Parameters<typeof ffmpeg.runFfprobe>) => viaCallbacks('runFfprobe', ...args);
 
 
 export { mapTimesToSegments, detectSceneChanges, captureFrames, captureFrameToFile, captureFrameToClipboard, getFfCommandLine, runFfmpegConcat, runFfmpegWithProgress, getDuration, abortFfmpegs, getFfmpegPath, setCustomFfPath };
