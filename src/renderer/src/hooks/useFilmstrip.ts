@@ -20,7 +20,7 @@ const empty: FilmstripSnapshot = { frames: [], covered: [], aspect: undefined, d
  * at most once per display frame. A complete strip goes to the timeline cache, so the recording shows it at once
  * the next time it opens; denser frames for zooming in are freed when it closes.
  */
-export default function useFilmstrip({ filePath, duration, enabled, timeOffset, cacheKey, aspect }: {
+export default function useFilmstrip({ filePath, duration, enabled, timeOffset, cacheKey, aspect, whenReady }: {
   filePath: string | undefined,
   duration: number | undefined,
   enabled: boolean,
@@ -30,6 +30,11 @@ export default function useFilmstrip({ filePath, duration, enabled, timeOffset, 
   cacheKey: string | undefined,
   /** The video's displayed width / height, from probing it: the tiles have their shape before any frame comes. */
   aspect: number | undefined,
+  /**
+   * Resolves when FFmpeg may start (after the recording's first frame shows): starting it is a blocking call to the main
+   * process, which may be busy as a recording opens, and the first frame would wait with the page.
+   */
+  whenReady?: ((path: string) => Promise<void>) | undefined,
 }): Filmstrip {
   const owner = enabled && filePath != null && duration != null && duration > 0 ? `${filePath}|${duration}|${timeOffset}|${cacheKey}` : undefined;
   // Whose strip it is: until the new recording's session has shown something, the last one's isn't shown.
@@ -106,9 +111,11 @@ export default function useFilmstrip({ filePath, duration, enabled, timeOffset, 
       });
       sessionRef.current = session;
       if (viewRef.current != null && viewRef.current.owner === owner) session.setView(viewRef.current.view);
-      session.start();
       // From the cache: shown with this render rather than the next display frame.
       if (session.done) show();
+      else if (whenReady == null) session.start();
+      // Closed or switched meanwhile, the session is disposed and starts nothing.
+      else whenReady(filePath).then(() => session?.start());
     };
 
     const inMemory = stripKey != null ? stripMemory.get(stripKey) : undefined;
@@ -124,7 +131,7 @@ export default function useFilmstrip({ filePath, duration, enabled, timeOffset, 
       retiredRef.current.forEach((url) => URL.revokeObjectURL(url));
       retiredRef.current = [];
     };
-  }, [aspect, cacheKey, duration, filePath, owner, timeOffset]);
+  }, [aspect, cacheKey, duration, filePath, owner, timeOffset, whenReady]);
 
   const snapshot = state.owner === owner && owner != null ? state.snapshot : empty;
   useEffect(() => {

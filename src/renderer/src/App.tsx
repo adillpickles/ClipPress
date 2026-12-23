@@ -2506,6 +2506,7 @@ function App() {
     timeOffset: filmstripTimeOffset,
     cacheKey: timelineCacheKey,
     aspect: filmstripAspect,
+    whenReady: whenVideoLoaded,
   });
 
   // The audio track under the clips: its waveform, made once per open recording.
