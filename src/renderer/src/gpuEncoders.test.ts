@@ -281,10 +281,12 @@ describe('frames on the GPU to the end', () => {
   it('counts the frames FFmpeg wrote', () => {
     expect(getLastFrameCount('frame=   12 fps=0.0 q=1\rframe=  300 fps= 90 q=21.0 Lsize=1kB\n')).toBe(300);
     expect(getLastFrameCount('no progress')).toBeUndefined();
-    expect(isMissingFrames({ frames: 300, duration: 5, fps: 60 })).toBe(false);
-    expect(isMissingFrames({ frames: 298, duration: 5, fps: 60 })).toBe(false);
-    expect(isMissingFrames({ frames: 297, duration: 5, fps: 60 })).toBe(true);
-    expect(isMissingFrames({ frames: 79, duration: 5, fps: 60 })).toBe(true);
-    expect(isMissingFrames({ frames: undefined, duration: 5, fps: 60 })).toBe(true);
+    expect(isMissingFrames({ frames: 300, expected: 300 })).toBe(false);
+    expect(isMissingFrames({ frames: 298, expected: 300 })).toBe(false);
+    expect(isMissingFrames({ frames: 297, expected: 300 })).toBe(true);
+    expect(isMissingFrames({ frames: 79, expected: 300 })).toBe(true);
+    expect(isMissingFrames({ frames: undefined, expected: 300 })).toBe(true);
+    // Nothing to compare with.
+    expect(isMissingFrames({ frames: 300, expected: 0 })).toBe(true);
   });
 });

@@ -22,7 +22,7 @@ import { UnsupportedFileError, UserFacingError } from '../errors';
 import mainApi from './mainApi';
 import { firstShelfThumbnail } from './shelfThumbnails';
 import runCancellable from './util/ffmpegCancel';
-import getFirstPacketTime from './util/framecrc';
+import getFirstPacketTime, { countPacketsWithin } from './util/framecrc';
 import { loadProbeFromDisk, saveProbe } from './timelineCacheIo';
 
 const { ffmpeg } = window.require('@electron/remote').require('./index.js');
@@ -110,6 +110,12 @@ export const decodeText = (array: Uint8Array) => new TextDecoder().decode(new Ui
 export async function readFirstCopiedPacketTime({ inputArgs, streamIndex, signal }: { inputArgs: readonly string[], streamIndex: number, signal: AbortSignal | undefined }) {
   const { stdout } = await runFfmpeg(['-hide_banner', '-v', 'error', ...inputArgs, '-map', `0:${streamIndex}`, '-c', 'copy', '-frames', '1', '-f', 'framecrc', '-'], { ...(signal != null && { cancelSignal: signal }) });
   return getFirstPacketTime(decodeText(stdout));
+}
+
+/** How many frames the recording itself has in a clip: fewer than its frame rate says when it dropped some. Reads the clip, decodes nothing. */
+export async function countRecordedFrames({ filePath, streamIndex, start, duration, signal }: { filePath: string, streamIndex: number, start: number, duration: number, signal: AbortSignal | undefined }) {
+  const { stdout } = await runFfmpeg(['-hide_banner', '-v', 'error', '-ss', start.toFixed(5), '-t', duration.toFixed(5), '-i', filePath, '-map', `0:${streamIndex}`, '-c', 'copy', '-f', 'framecrc', '-'], { ...(signal != null && { cancelSignal: signal }) });
+  return countPacketsWithin(decodeText(stdout), duration);
 }
 
 export function logStdoutStderr({ stdout, stderr }: { stdout: Uint8Array, stderr: Uint8Array }) {

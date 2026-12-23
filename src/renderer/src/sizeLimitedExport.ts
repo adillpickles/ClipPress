@@ -12,7 +12,7 @@ import type {
   SizeLimitSimpleResolution,
   SizeLimitVideoFormat,
 } from '../../common/types.js';
-import { decodeText, getDuration, getExperimentalArgs, getFfmpegPath, logStdoutStderr, readFirstCopiedPacketTime, readPackets, runFfmpeg, runFfmpegWithProgress } from './ffmpeg';
+import { countRecordedFrames, decodeText, getDuration, getExperimentalArgs, getFfmpegPath, logStdoutStderr, readFirstCopiedPacketTime, readPackets, runFfmpeg, runFfmpegWithProgress } from './ffmpeg';
 import { canCopyLosslessly, estimateLosslessCopy, getLosslessCopyArgs, maxLosslessLeadIn } from './losslessFit';
 import { hasSegmentCrop, getCropOutputSize, getSegmentCropFilter, getSegmentsCropRatio } from './segmentCrop';
 import mainApi from './mainApi';
@@ -890,27 +890,41 @@ function makeProgressMetadata({
   return { attemptNumber, maxAttempts, phaseNumber, phaseCount, retryReason } satisfies SizeLimitedProgressMetadata;
 }
 
+/** For an encode whose frames must be counted (they stayed on the GPU to the end). */
+interface CountedFrames {
+  /** The frame rate written. */
+  fps: number,
+  /** The recording's own frames in the clip, when each is written as it is (no other speed or frame rate). */
+  countRecorded: (() => Promise<number>) | undefined,
+}
+
 async function runSinglePassEncode({
   ffmpegArgs,
   duration,
   onProgress,
   progressMetadata,
   signal,
-  countedFps,
+  countedFrames,
 }: {
   ffmpegArgs: string[],
   duration: number,
   onProgress: (progress: number, metadata?: SizeLimitedProgressMetadata) => void,
   progressMetadata: SizeLimitedProgressMetadata,
   signal: AbortSignal | undefined,
-  /** Set: the frames written are counted against this rate. */
-  countedFps: number | undefined,
+  countedFrames: CountedFrames | undefined,
 }) {
   const result = await runFfmpegWithProgress({ ffmpegArgs, duration, onProgress: (progress) => onProgress(progress, progressMetadata), signal });
   logStdoutStderr(result);
-  if (countedFps == null) return;
+  if (countedFrames == null) return;
   const frames = getLastFrameCount(decodeText(result.stderr));
-  if (isMissingFrames({ frames, duration, fps: countedFps })) throw new FramesMissingError(frames, duration);
+  if (!isMissingFrames({ frames, expected: duration * countedFrames.fps })) return;
+  // Not lost when the recording never had them.
+  const recorded = await countedFrames.countRecorded?.().catch((err: unknown) => {
+    if (signal?.aborted) throw err;
+    console.warn('Could not count the frames of the recording', err);
+    return undefined;
+  });
+  if (recorded == null || isMissingFrames({ frames, expected: recorded })) throw new FramesMissingError(frames, duration);
 }
 
 /**
@@ -960,8 +974,7 @@ async function runTwoPassEncode({
 interface AttemptFiles {
   outPath: string,
   ffmpegArgs: string[],
-  /** The frame rate written, for an encode whose frames must be counted (they stayed on the GPU to the end). */
-  countedFps?: number | undefined,
+  countedFrames?: CountedFrames | undefined,
   passlogFile?: string | undefined,
   pass1Args?: string[] | undefined,
   pass1OutPath?: string | undefined,
@@ -1016,7 +1029,7 @@ async function executeAttempts({
         await runSinglePassEncode({
           signal,
           ffmpegArgs: attemptFiles.ffmpegArgs,
-          countedFps: attemptFiles.countedFps,
+          countedFrames: attemptFiles.countedFrames,
           duration: plan.duration,
           onProgress,
           progressMetadata: makeProgressMetadata({
@@ -1571,7 +1584,10 @@ export async function exportSizeLimitedSegment({
             ];
 
             appendFfmpegCommandLog(ffmpegArgs);
-            return { ffmpegArgs, outPath: attemptOutPath, countedFps: keptToTheEnd ? frame.fps : undefined };
+            const countRecorded = segmentRate === 1 && videoProfile.outputFps == null
+              ? async () => countRecordedFrames({ filePath, streamIndex: videoStream.index, start: segment.start, duration: segment.end - segment.start, signal })
+              : undefined;
+            return { ffmpegArgs, outPath: attemptOutPath, countedFrames: keptToTheEnd ? { fps: frame.fps, countRecorded } : undefined };
           },
           onProgress: (progress, metadata) => {
             onStageChange?.(metadata);

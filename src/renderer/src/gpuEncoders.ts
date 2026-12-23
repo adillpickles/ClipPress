@@ -255,8 +255,8 @@ export function getLastFrameCount(stderr: string) {
   return last != null ? Number(last[1]) : undefined;
 }
 
-/** Whether an encode of `duration` at `fps` lost frames; two may be missing at a clip's ends. */
-export const isMissingFrames = ({ frames, duration, fps }: { frames: number | undefined, duration: number, fps: number }) => frames == null || frames < Math.round(duration * fps) - 2;
+/** Whether an encode that should have `expected` frames lost some; two may be missing at a clip's ends. */
+export const isMissingFrames = ({ frames, expected }: { frames: number | undefined, expected: number }) => frames == null || expected <= 0 || frames < Math.round(expected) - 2;
 
 /**
  * Whether an export's frames can stay on the GPU until `fps` has dropped the ones it doesn't keep (given a source
