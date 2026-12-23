@@ -4864,7 +4864,7 @@ function App() {
           exportedPaths,
           warnings: [...warnings],
           mergedPath: mergedFinal?.created ? mergedFinal.path : undefined,
-          closeAfter: shouldCloseAfterExport({ cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
+          closeAfter: shouldCloseAfterExport({ simpleMode, cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
           showResult: (extras) => openSizeLimitedFinishedDialog({
             filePaths: exportedPaths,
             warnings: [...warnings],
@@ -5137,7 +5137,7 @@ function App() {
           exportedPaths,
           warnings: [...warnings],
           mergedPath: mergedResult?.created ? mergedResult.path : undefined,
-          closeAfter: shouldCloseAfterExport({ cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
+          closeAfter: shouldCloseAfterExport({ simpleMode, cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
           showResult: (extras) => openCutFinishedDialog({
             filePaths: exportedPaths,
             warnings: [...warnings],
@@ -5409,7 +5409,7 @@ function App() {
         exportedPaths,
         warnings: [...warnings],
         mergedPath: mergedResult?.created ? mergedResult.path : undefined,
-        closeAfter: shouldCloseAfterExport({ cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
+        closeAfter: shouldCloseAfterExport({ simpleMode, cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
         showResult: (extras) => openCutFinishedDialog({
           filePaths: exportedPaths,
           warnings: [...warnings],

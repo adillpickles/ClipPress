@@ -620,7 +620,7 @@ function Settings({
                 description={t('Whether the recording closes after each export, and what a clean-up moves to the Recycle Bin.')}
                 // Its old explanation's words.
                 keywords={t('temporary project')}
-                value={afterExportLabels[getAfterExportAction(cleanupChoices)]}
+                value={afterExportLabels[getAfterExportAction(cleanupChoices, simpleMode)]}
               >
                 <Button onClick={askForCleanupChoices}>{t('Choose…')}</Button>
               </SettingRow>

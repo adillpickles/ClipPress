@@ -703,7 +703,9 @@ function Timeline({
     let scrubbing = false;
     // A press on a clip's body (no modifier) that moves becomes a drag of the clip: a line shows where it goes, Ctrl
     // leaves a copy. A press without moving is a click, as before; a drag elsewhere (the ruler, a gap) moves the playhead.
-    const pressedClip = onArrangeSegment != null && resizingSegmentRef.current == null && e.target instanceof Element
+    // Advanced mode's only clip has nowhere to go, so there a drag on it moves the playhead too (Ctrl still copies it).
+    const canArrange = simpleMode || e.ctrlKey || cutSegments.length > 1;
+    const pressedClip = onArrangeSegment != null && canArrange && resizingSegmentRef.current == null && e.target instanceof Element
       ? e.target.closest<HTMLElement>('[data-segment-id]')?.dataset['segmentId']
       : undefined;
     const pressX = e.clientX;
@@ -815,7 +817,7 @@ function Timeline({
     // or the playhead would follow the pointer and playback stay paused.
     window.addEventListener('blur', onMouseUp, { once: true });
     window.addEventListener('mousemove', onMouseMove);
-  }, [fileDurationNonZero, findMouseGesture, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, setCutTime, timelineMap, zoom]);
+  }, [cutSegments.length, fileDurationNonZero, findMouseGesture, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, setCutTime, simpleMode, timelineMap, zoom]);
 
   // Drag an edge handle of the active clip to trim it (no modifier key needed).
   const onTrimHandleMouseDown = useCallback((edge: 'start' | 'end') => (e: ReactMouseEvent<HTMLElement>) => {
