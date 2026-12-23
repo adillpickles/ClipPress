@@ -2162,8 +2162,8 @@ function App() {
       return clip != null ? combineAudioGain(trackGainDb, clip) : trackGainDb;
     };
     return [
-      ...sizeLimitedAudioTracks.map((stream) => ({ index: stream.index, gainDb: gain(filePath, stream.index) })),
-      ...sizeLimitedAddedAudio.tracks.map(({ path, file, stream }) => ({ index: stream.index, gainDb: gain(path, stream.index), added: file })),
+      ...sizeLimitedAudioTracks.map((stream) => ({ index: stream.index, gainDb: gain(filePath, stream.index), mono: stream.channels === 1 })),
+      ...sizeLimitedAddedAudio.tracks.map(({ path, file, stream }) => ({ index: stream.index, gainDb: gain(path, stream.index), added: file, mono: stream.channels === 1 })),
     ];
   }, [filePath, paramsByStreamId, sizeLimitedAddedAudio, sizeLimitedAudioTracks]);
   const getMixedAudioTracks = useCallback((clip?: ClipVolume) => {

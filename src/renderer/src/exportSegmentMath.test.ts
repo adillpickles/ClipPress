@@ -211,6 +211,12 @@ describe('mixing audio tracks', () => {
     ]);
   });
 
+  it('keeps a mono mic as loud beside stereo game sound, and a mono mix mono', () => {
+    const mic = { index: 2, gainDb: undefined, mono: true };
+    expect(buildAudioMixFilter({ inputIndex: 0, tracks: [{ index: 1, gainDb: undefined, mono: false }, mic], outputLabel: '[a]' })[1]).toBe('[0:2]aresample=async=1:first_pts=0,pan=stereo|c0=c0|c1=c0[mix0t1]');
+    expect(buildAudioMixFilter({ inputIndex: 0, tracks: [{ index: 1, gainDb: undefined, mono: true }, mic], outputLabel: '[a]' })[1]).toBe('[0:2]aresample=async=1:first_pts=0[mix0t1]');
+  });
+
   it('mixes each joined clip at its track volumes, with its own volume in them, then its speed', () => {
     const { graph } = buildSegmentConcatFilters({
       segments: [{ start: 0, end: 2, speed: 2, audioGainDb: -6 }],

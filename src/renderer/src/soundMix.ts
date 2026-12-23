@@ -2,6 +2,7 @@ import type { FFprobeStream } from '../../common/ffprobe';
 import type { AddedSound, QuietStretch } from './types';
 import type { ExportedClipTime } from './addedSounds';
 import { getAddedSoundFactor, getQuietFactor } from './addedSounds';
+import { monoToStereoFilter } from './exportSegmentMath';
 
 /** A stretch of an exported file in seconds of the finished video (a file per clip covers its clip's stretch). */
 export interface ExportWindow {
@@ -180,7 +181,7 @@ export function buildSoundMixArgs({ inputPath, outputPath, duration, streams, bi
   const changed = quietWindows.length > 0 ? audioStreams : audioStreams.slice(0, 1);
   changed.forEach((stream, index) => {
     const mixed = index === 0 && placed.length > 0;
-    const filters = [`aresample=${mixed ? '48000:' : ''}async=1:min_hard_comp=${smallestGap}:first_pts=0`, ...volumeWindows(quietWindows), `apad=whole_dur=${f(duration)}`];
+    const filters = [`aresample=${mixed ? '48000:' : ''}async=1:min_hard_comp=${smallestGap}:first_pts=0`, ...(mixed && stream.channels === 1 ? [monoToStereoFilter] : []), ...volumeWindows(quietWindows), `apad=whole_dur=${f(duration)}`];
     graph.push(`[0:${stream.index}]${filters.join(',')}[rec${index}]`);
   });
 
