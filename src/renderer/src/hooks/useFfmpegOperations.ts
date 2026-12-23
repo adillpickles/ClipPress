@@ -9,7 +9,7 @@ import i18n from 'i18next';
 import { getSuffixedOutPath, transferTimestamps, getOutFileExtension, getOutDir, deleteDispositionValue, getHtml5ifiedPath, unlinkWithRetry, getFrameDuration, isMac, html5ifiedPrefix, html5dummySuffix, assertFileExists, moveExportWithRetry, isExecaError, getStdioString } from '../util';
 import { assertOutPathsNotSource } from '../util/sourceProtection';
 import { decodeText, isCuttingStart, isCuttingEnd, runFfmpegWithProgress, getFfCommandLine, getDuration, createChaptersFromSegments, readFileFfprobeMeta, getExperimentalArgs, getVideoTimescaleArgs, logStdoutStderr, runFfmpegConcat, RefuseOverwriteError, runFfmpeg } from '../ffmpeg';
-import { attachedPicDisposition, getEffectiveAvoidNegativeTs, getKeyframeCutSeekCompensation, getMapStreamsArgs, getStreamIdsToCopy, isNeutralAudioGain } from '../util/streams';
+import { attachedPicDisposition, canDecodeSound, getEffectiveAvoidNegativeTs, getKeyframeCutSeekCompensation, getMapStreamsArgs, getStreamIdsToCopy, isNeutralAudioGain } from '../util/streams';
 import type { ClipVolume } from '../util/audioGain';
 import { combineAudioGain, getVolumeFilter } from '../util/audioGain';
 import { needsSmartCut, getCodecParams } from '../smartcut';
@@ -1721,6 +1721,8 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
     // default fallbacks:
     if (stream.codec_type === 'video') return { ext: 'mkv', format: 'matroska' } as const;
+    // Matroska refuses a sound FFmpeg doesn't know well enough to decode (an iPhone's spatial audio); MOV is where it's from.
+    if (stream.codec_type === 'audio' && !canDecodeSound(stream)) return { ext: 'mov', format: 'mov' } as const;
     if (stream.codec_type === 'audio') return { ext: 'mka', format: 'matroska' } as const;
     if (stream.codec_type === 'subtitle') return { ext: 'mks', format: 'matroska' } as const;
     if (stream.codec_type === 'data') return { ext: 'bin', format: 'data' } as const; // https://superuser.com/questions/1243257/save-data-stream

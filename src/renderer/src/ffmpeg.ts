@@ -453,9 +453,10 @@ async function describeUnreadableFile({ filePath, err }: { filePath: string, err
 
 export async function readFileFfprobeMeta(filePath: string) {
   try {
-    const { stdout, stderr } = await runFfprobe([
+    const result = await runFfprobe([
       '-of', 'json', '-show_chapters', '-show_format', '-show_entries', 'stream', '-i', filePath, '-hide_banner',
     ]);
+    const { stdout } = result;
 
     let parsedJson: FFprobeProbeResult;
     let decoded: string | undefined;
@@ -470,7 +471,7 @@ export async function readFileFfprobeMeta(filePath: string) {
     const { format, chapters = [] } = parsedJson;
     invariant(format != null);
 
-    const streams = markUndecodableSounds(parsedJson.streams ?? [], () => decodeText(stderr)).map((s) => {
+    const streams = markUndecodableSounds(parsedJson.streams ?? [], () => decodeText(result.stderr)).map((s) => {
       if (/DJI_[^/\\]+SRT$/.test(filePath)) {
         return { ...s, guessedType: 'dji-gps-srt' as const };
       }

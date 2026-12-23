@@ -22,10 +22,10 @@ import {
   getActiveDisposition,
   attachedPicDisposition,
   isGpsStream,
+  isSpareSound,
 } from './util/streams';
 import TagEditor from './components/TagEditor';
 import type { FFprobeChapter, FFprobeFormat, FFprobeStream } from '../../common/ffprobe';
-import { isSpareSound } from './util/streams';
 import type { CustomTagsByFile, FilesMeta, FormatTimecode, ParamsByStreamId, StreamParams } from './types';
 import Button, { DialogButton } from './components/Button';
 import styles from './StreamsSelector.module.css';
