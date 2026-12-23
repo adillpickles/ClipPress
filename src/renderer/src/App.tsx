@@ -190,6 +190,7 @@ import {
   trashFile,
   appVersion,
   unlinkWithRetry,
+  showItemInFolder,
 } from './util';
 import getSwal, { errorToast, showPlaybackFailedMessage } from './swal';
 import { addRecentFile, removeRecentFile } from './util/recentFiles';
@@ -5744,15 +5745,17 @@ function App() {
             video,
           });
 
-        if (simpleMode && !prefersReducedMotion) shootConfetti();
         if (!hideAllNotifications) {
-          openExportFinishedDialog({
-            filePath: outPath,
-            children: (
-              <div style={{ wordWrap: 'break-word' }}>
-                {i18n.t('Screenshot captured to:')} {outPath}
-              </div>
-            ),
+          // Not awaited: the message stays up while the editing goes on.
+          getSwal().toast.fire({
+            icon: 'success',
+            title: i18n.t('Frame saved'),
+            timer: 5000,
+            showConfirmButton: true,
+            confirmButtonText: i18n.t('Show in folder'),
+            customClass: { popup: 'clippress-toast clippress-toast-action' },
+          }).then(({ isConfirmed }) => {
+            if (isConfirmed) showItemInFolder(outPath);
           });
         }
       }, i18n.t('Failed to capture frame'));
@@ -5773,10 +5776,7 @@ function App() {
     captureFormat,
     captureFrameQuality,
     captureFrameFromTag,
-    simpleMode,
-    prefersReducedMotion,
     hideAllNotifications,
-    openExportFinishedDialog,
   ]);
 
   const captureSnapshotToClipboard = useCallback(async () => {
@@ -5792,11 +5792,10 @@ function App() {
           quality: captureFrameQuality,
         });
 
-        if (simpleMode && !prefersReducedMotion) shootConfetti();
         if (!hideAllNotifications) {
           getSwal().toast.fire({
-            icon: 'info',
-            title: t('Screenshot captured clipboard'),
+            icon: 'success',
+            title: t('Frame copied'),
           });
         }
       }, i18n.t('Failed to capture frame'));
@@ -5809,9 +5808,7 @@ function App() {
     filePath,
     getRelevantTime,
     hideAllNotifications,
-    prefersReducedMotion,
     setWorking,
-    simpleMode,
     t,
     withErrorHandling,
     workingRef,

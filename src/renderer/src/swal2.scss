@@ -321,6 +321,36 @@ $toast-tones: (
   background: var(--cp-accent-hover) !important;
 }
 
+// A corner message with something to do: its button is a quiet text one, on the message's line, clear of the X.
+.swal2-popup.clippress-toast-action .swal2-title {
+  grid-row: 1 / 99;
+  align-self: center;
+  padding-right: .25rem !important;
+}
+
+.swal2-popup.clippress-toast-action .swal2-actions {
+  grid-column: 3;
+  grid-row: 1 / 99;
+  align-self: center;
+  margin: 0 1.6rem 0 .25rem !important;
+  padding: 0 !important;
+}
+
+.swal2-popup.clippress-toast-action .swal2-styled.swal2-confirm {
+  margin: 0 !important;
+  padding: .25rem .5rem !important;
+  border: 0 !important;
+  border-radius: var(--cp-radius-sm) !important;
+  background: transparent !important;
+  color: var(--cp-accent-text) !important;
+  font-size: .8125rem !important;
+  white-space: nowrap;
+}
+
+.swal2-popup.clippress-toast-action .swal2-styled.swal2-confirm:hover {
+  background: var(--cp-hover) !important;
+}
+
 .swal2-popup .swal2-input,
 .swal2-popup .swal2-textarea,
 .swal2-popup .swal2-select {
