@@ -306,6 +306,17 @@
   opacity: .5;
 }
 
+/* Outlined instead of filled, and grey: half see-through, they can't be read on a light card. */
+:global(.light-theme) .clipExcluded .clipTags {
+  opacity: 1;
+}
+
+:global(.light-theme) .clipExcluded .clipTag {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--cp-line-strong);
+  color: var(--cp-text-subtle);
+}
+
 /* The simple editor's list of what's kept, with "Clips are: Removed". */
 .keptPart {
   position: relative;
@@ -425,7 +436,7 @@
   margin: calc(-.1rem - 1px) 0 calc(-.1rem - 1px) -.3rem;
   padding: .1rem .3rem;
   border-radius: var(--cp-radius-sm);
-  border: 1px solid var(--accent-8);
+  border: 1px solid var(--cp-focus-color);
   background: var(--cp-bg);
   color: var(--cp-text);
   font: inherit;

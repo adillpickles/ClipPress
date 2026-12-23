@@ -154,7 +154,8 @@
 }
 
 .exportEdited:hover {
-  background: color-mix(in srgb, var(--accent-9) 26%, transparent);
+  color: var(--cp-accent-text-hover);
+  background: var(--cp-accent-soft-hover);
 }
 
 .exportEdited:focus-visible {

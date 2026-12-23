@@ -92,6 +92,7 @@ function BigWaveform({ waveforms, timeStore, playing, fileDurationNonZero, zoom,
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
       ref={containerRef}
+      data-big-waveform
       style={{ height: '100%', width: '100%', position: 'relative', cursor: 'grab', backgroundColor: 'var(--gray-3)' }}
       onMouseDown={handleMouseDown}
       onMouseUp={handleMouseUp}
@@ -113,7 +114,6 @@ function BigWaveform({ waveforms, timeStore, playing, fileDurationNonZero, zoom,
           left: leftPercent,
           borderLeft: waveform.from === 0 ? '1px solid var(--gray-11)' : undefined,
           borderRight: waveform.to >= fileDurationNonZero || isDev ? '1px solid var(--gray-11)' : undefined,
-          filter: darkMode ? undefined : 'invert(1)',
         };
 
         if (waveform.url == null || waveform.failed) {
@@ -129,13 +129,15 @@ function BigWaveform({ waveforms, timeStore, playing, fileDurationNonZero, zoom,
         }
 
         return (
-          <img
-            key={`${waveform.from}-${waveform.to}`}
-            src={waveform.url}
-            draggable={false}
-            alt=""
-            style={style}
-          />
+          <div key={`${waveform.from}-${waveform.to}`} style={style}>
+            {/* Drawn in white: only the picture is turned black, not the edge lines (or the red of a failed one). */}
+            <img
+              src={waveform.url}
+              draggable={false}
+              alt=""
+              style={{ display: 'block', width: '100%', height: '100%', filter: darkMode ? undefined : 'invert(1)' }}
+            />
+          </div>
         );
       })}
 

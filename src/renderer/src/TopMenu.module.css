@@ -82,7 +82,7 @@
   width: min(40rem, 50vw);
   box-sizing: border-box;
   padding: .3rem .5rem;
-  border: 1px solid var(--accent-8);
+  border: 1px solid var(--cp-focus-color);
   border-radius: var(--cp-radius);
   outline: none;
   background: var(--cp-bg);

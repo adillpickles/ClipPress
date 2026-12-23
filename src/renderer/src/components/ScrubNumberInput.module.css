@@ -6,7 +6,7 @@
   box-sizing: border-box;
   padding: .3rem .55rem;
   border-radius: var(--cp-radius-sm);
-  border: 1px solid var(--cp-line-strong);
+  border: 1px solid var(--cp-field-edge);
   background: var(--cp-bg);
   cursor: ns-resize;
   transition: border-color .12s ease, background-color .12s ease, box-shadow .12s ease;
@@ -19,6 +19,10 @@
 .field:focus-within {
   border-color: var(--accent-9);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-9) 25%, transparent);
+}
+
+:global(.light-theme) .field:focus-within {
+  border-color: var(--cp-focus-color);
 }
 
 .scrubbing {
