@@ -321,7 +321,8 @@ import TooltipLayer from './components/TooltipLayer';
 import ClipsPanelTab from './components/ClipsPanelTab';
 import MenuHost from './components/Menu';
 import { pickHintKeyBindings } from './util/keyNames';
-import useAudioPeaks from './hooks/useAudioPeaks';
+import { useAudioPeaksStore } from './hooks/useAudioPeaks';
+import { useStoredValueWhile } from './valueStore';
 import AudioTrackHeader from './components/AudioTrackHeader';
 import ClipVolumePopover from './components/ClipVolumePopover';
 import MagnifyLayer from './components/MagnifyLayer';
@@ -2511,7 +2512,7 @@ function App() {
 
   // The audio track under the clips: its waveform, made once per open recording.
   const showAudioLane = hasAudio;
-  const { peaks: audioPeaks, done: audioPeaksDone } = useAudioPeaks({
+  const { store: audioPeaks, done: audioPeaksDone } = useAudioPeaksStore({
     filePath,
     streamIndex: activeAudioStreams[0]?.index ?? mainAudioStream?.index,
     duration: openDuration,
@@ -2522,8 +2523,10 @@ function App() {
   // An export's card shows the clips being made as its progress (Settings > Appearance > Export progress), from what
   // the timeline already made: as many pictures as fit the strip (2.75rem high, ~23rem wide), or for a sound-only
   // file its waveform; joined clips each in their timeline colour.
+  const exportStripShown = working?.phase != null && exportProgressStyle !== 'bar';
+  const exportStripPeaks = useStoredValueWhile(audioPeaks, exportStripShown && !hasVideo);
   const exportStrip = useMemo<ExportStrip | undefined>(() => {
-    if (working?.phase == null || exportProgressStyle === 'bar') return undefined;
+    if (!exportStripShown) return undefined;
     const clips = segmentsToExport.map((segment) => ({ start: segment.start, end: segment.end, outputDuration: getSegmentOutputDuration(segment, outputPlaybackRate) }));
     const tints = clips.length > 1
       ? getExportClipSpans(clips).map((span, index) => ({ ...span, color: segColorsContext.getSegColor(cutSegments[segmentsToExport[index]!.originalIndex]).hex() }))
@@ -2534,9 +2537,9 @@ function App() {
       const frames = pickExportFrames(filmstrip.frames, clips, Math.min(8, Math.max(3, Math.round(23 / (2.75 * filmstrip.aspect)))));
       return frames.length > 0 ? { frames, tints, sparks } : undefined;
     }
-    const waveform = audioPeaks != null ? pickExportWaveform(audioPeaks, clips, 64) : [];
+    const waveform = exportStripPeaks != null ? pickExportWaveform(exportStripPeaks, clips, 64) : [];
     return waveform.length > 0 ? { waveform, tints, sparks } : undefined;
-  }, [audioPeaks, cutSegments, exportProgressStyle, filmstrip.aspect, filmstrip.frames, hasVideo, outputPlaybackRate, segColorsContext, segmentsToExport, working?.phase]);
+  }, [cutSegments, exportProgressStyle, exportStripPeaks, exportStripShown, filmstrip.aspect, filmstrip.frames, hasVideo, outputPlaybackRate, segColorsContext, segmentsToExport]);
 
   // While the filmstrip and the waveform of a recording that's opening are made, background work waits (keyframes,
   // FFmpeg's self-check, the encoder check).

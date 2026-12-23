@@ -38,7 +38,7 @@ import type { TimelineMap } from './timelineMap';
 import { fadeInArrivingFrame, filmTileHeight, getFilmTileSlots, getFilmTiles } from './filmstrip';
 import type { FilmTile } from './filmstrip';
 import type { Filmstrip } from './hooks/useFilmstrip';
-import type { AudioPeaks } from './audioPeaks';
+import type { AudioPeaksStore } from './hooks/useAudioPeaks';
 import AudioLane from './components/AudioLane';
 import SoundLane from './components/SoundLane';
 import type { SoundChange } from './components/SoundLane';
@@ -293,7 +293,7 @@ function Timeline({
   /** Frames of the whole recording for the clips lane. */
   filmstrip: Filmstrip,
   /** The audio track under the clips. */
-  audioPeaks: AudioPeaks | undefined,
+  audioPeaks: AudioPeaksStore,
   /** The drawn track's volume, which scales its waveform. */
   audioTrackGainDb: number | undefined,
   showAudioLane: boolean,
@@ -1373,7 +1373,7 @@ function Timeline({
 
             {showAudioLane && (
               <AudioLane
-                peaks={audioPeaks}
+                peaksStore={audioPeaks}
                 trackGainDb={audioTrackGainDb}
                 height={audioHeight}
                 segments={drawnSegments}
