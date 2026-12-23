@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FaExclamationTriangle } from 'react-icons/fa';
 
@@ -15,31 +16,28 @@ export interface GenericError {
 /**
  * We need to be able to show errors from anywhere in the app, also while dialogs are open. Also originating from keyboard actions
  */
-export default function ErrorDialog({ error, onOpenChange }: {
+function ErrorDialog({ error, onOpenChange }: {
   error: GenericError | undefined,
   onOpenChange: (open: boolean) => void,
 }) {
   const { t } = useTranslation();
-  // The message stays while the dialog fades out.
-  const shownError = useLastDefined(error);
+  // The message stays while the dialog fades out; then nothing is drawn.
+  const shownError = useLastDefined(error, Dialog.closeFadeMs);
+  if (shownError == null) return null;
 
   return (
     <Dialog.Root open={error != null} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay />
         <Dialog.Content aria-describedby={t('An error has occurred.')} style={{ width: '40em' }}>
-          {shownError != null && (
-            <>
-              <Dialog.Title>
-                <FaExclamationTriangle style={{ color: warningColor, marginRight: '.5em', verticalAlign: 'middle' }} />
-                {shownError.title ?? t('Error')}
-              </Dialog.Title>
+          <Dialog.Title>
+            <FaExclamationTriangle style={{ color: warningColor, marginRight: '.5em', verticalAlign: 'middle' }} />
+            {shownError.title ?? t('Error')}
+          </Dialog.Title>
 
-              <div style={{ overflow: 'auto', maxHeight: '50vh', whiteSpace: 'pre-wrap' }}>
-                {shownError.err instanceof Error ? shownError.err.message : String(shownError.err)}
-              </div>
-            </>
-          )}
+          <div style={{ overflow: 'auto', maxHeight: '50vh', whiteSpace: 'pre-wrap' }}>
+            {shownError.err instanceof Error ? shownError.err.message : String(shownError.err)}
+          </div>
 
           <Dialog.ButtonRow>
             <Dialog.Close asChild>
@@ -52,3 +50,5 @@ export default function ErrorDialog({ error, onOpenChange }: {
     </Dialog.Root>
   );
 }
+
+export default memo(ErrorDialog);

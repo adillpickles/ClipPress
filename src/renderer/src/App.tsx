@@ -362,7 +362,7 @@ import { DirectoryAccessDeclinedError, EmptyExportError, UnsupportedFileError, U
 import SwalContainer from './components/SwalContainer';
 import ErrorDialog from './components/ErrorDialog';
 import useErrorHandling from './hooks/useErrorHandling';
-import GenericDialog, { closeFadeMs, useDialog } from './components/GenericDialog';
+import GenericDialog, { useDialog } from './components/GenericDialog';
 import useHtml5ify from './hooks/useHtml5ify';
 import WhatsNew from './components/WhatsNew';
 import UpdateNotice from './components/UpdateNotice';
@@ -3747,7 +3747,7 @@ function App() {
     openExportFailedDialog({ name, picture, reason, details }).then((choice) => {
       if (choice === 'retry') retry();
       // Once the card is gone: closing, it takes the focus back, and Escape wouldn't reach the report.
-      if (choice === 'report' && !simpleMode) setTimeout(() => openSendReportDialogWithState(err), closeFadeMs);
+      if (choice === 'report' && !simpleMode) setTimeout(() => openSendReportDialogWithState(err), Dialog.closeFadeMs);
       else if (choice === 'report') {
         mainApi.writeClipboardText(details).catch((copyErr: unknown) => console.error('Could not copy to the clipboard', copyErr));
         electron.shell.openExternal(publicBugReportUrl).catch((openErr: unknown) => console.error('Could not open the bug report page', openErr));
@@ -8424,6 +8424,8 @@ function App() {
   ), [playbackVolume, previewAudioGainControls, setPlaybackVolume, setTrackVolume, toggleMuted]);
   const editCurrentSegmentCrop = useCallback(() => editSegmentCrop(currentSegIndexSafe), [currentSegIndexSafe, editSegmentCrop]);
   const closeConcatDialog = useCallback(() => setConcatDialogOpen(false), []);
+  const onGenericDialogOpenChange = useCallback((open: boolean) => { if (!open) closeGenericDialog(); }, [closeGenericDialog]);
+  const onErrorDialogOpenChange = useCallback((open: boolean) => { if (!open) setGenericError(undefined); }, [setGenericError]);
   const closeKeyboardShortcuts = useCallback(() => {
     setKeyboardShortcutsVisible(false);
     setKeyboardShortcutsView(undefined);
@@ -9125,7 +9127,7 @@ function App() {
                 hasOverlayClips={hasOverlayClips}
               />
 
-              <Dialog.Root
+              <Dialog.OpenedRoot
                 open={streamsSelectorShown}
                 onOpenChange={setStreamsSelectorShown}
               >
@@ -9177,7 +9179,7 @@ function App() {
                     <Dialog.CloseButton />
                   </Dialog.Content>
                 </Dialog.Portal>
-              </Dialog.Root>
+              </Dialog.OpenedRoot>
 
               <LastCommands
                 visible={lastCommandsVisible}
@@ -9186,7 +9188,7 @@ function App() {
                 setFfmpegCommandLog={setFfmpegCommandLog}
               />
 
-              <Dialog.Root open={settingsVisible} onOpenChange={toggleSettings}>
+              <Dialog.OpenedRoot open={settingsVisible} onOpenChange={toggleSettings}>
                 <Dialog.Portal>
                   <Dialog.Overlay />
                   <Dialog.Content
@@ -9225,7 +9227,7 @@ function App() {
                     <Dialog.CloseButton />
                   </Dialog.Content>
                 </Dialog.Portal>
-              </Dialog.Root>
+              </Dialog.OpenedRoot>
 
               <ConcatDialog
                 isShown={batchFiles.length > 0 && concatDialogOpen}
@@ -9288,7 +9290,7 @@ function App() {
 
               <GenericDialog
                 dialog={genericDialog}
-                onOpenChange={(open) => !open && closeGenericDialog()}
+                onOpenChange={onGenericDialogOpenChange}
               />
 
               {/* Kept with its clip while it fades out. */}
@@ -9312,7 +9314,7 @@ function App() {
 
               <ErrorDialog
                 error={genericError}
-                onOpenChange={(open) => !open && setGenericError(undefined)}
+                onOpenChange={onErrorDialogOpenChange}
               />
             </div>
 

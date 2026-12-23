@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FiCheck, FiChevronRight } from 'react-icons/fi';
 import { useTranslation } from 'react-i18next';
@@ -286,7 +286,7 @@ const fieldHasSelection = (field: HTMLElement) => {
 };
 
 /** Mounted once: shows the menu opened with openMenu(), and a text field's or a selection's own menu on right-click. */
-export default function MenuHost({ children }: { children?: ReactNode }) {
+function MenuHost({ children }: { children?: ReactNode }) {
   const { t } = useTranslation();
   const [options, setOptions] = useState<OpenMenuOptions>();
   const [takeFocus, setTakeFocus] = useState(true);
@@ -657,3 +657,5 @@ export default function MenuHost({ children }: { children?: ReactNode }) {
     </>
   );
 }
+
+export default memo(MenuHost);

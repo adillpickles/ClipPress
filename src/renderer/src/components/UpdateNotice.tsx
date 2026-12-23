@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FiCheckCircle, FiDownload, FiRotateCw, FiX } from 'react-icons/fi';
 
@@ -29,7 +29,7 @@ function DownloadRing({ percent }: { percent: number }) {
   );
 }
 
-export default function UpdateNotice({ visible, overClipsPanel = false }: {
+function UpdateNotice({ visible, overClipsPanel = false }: {
   visible: boolean,
   /** The Clips panel is open: sit over its list, clear of its footer, rather than in the window's corner. */
   overClipsPanel?: boolean,
@@ -126,3 +126,5 @@ export default function UpdateNotice({ visible, overClipsPanel = false }: {
     </div>
   );
 }
+
+export default memo(UpdateNotice);

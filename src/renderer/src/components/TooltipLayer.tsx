@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import renderKeys from './renderKeys';
@@ -76,7 +76,7 @@ const readTip = (el: HTMLElement): Tip | undefined => {
   return { el, text, keys: el.dataset['tipKeys'] || undefined };
 };
 
-export default function TooltipLayer() {
+function TooltipLayer() {
   const [tip, setTip] = useState<Tip>();
   const bubbleRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<Tip>();
@@ -233,3 +233,5 @@ export default function TooltipLayer() {
     document.getElementById('app-root') ?? document.body,
   );
 }
+
+export default memo(TooltipLayer);

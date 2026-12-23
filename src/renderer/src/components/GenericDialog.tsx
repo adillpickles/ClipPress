@@ -1,5 +1,5 @@
 import type { MouseEventHandler, ReactNode } from 'react';
-import React, { Fragment, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import React, { Fragment, memo, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import invariant from 'tiny-invariant';
@@ -64,9 +64,6 @@ export function useGenericDialogContext() {
   return context;
 }
 
-/** Longer than the dialogs' close animation (150 ms, Dialog.module.css), with room for a busy moment. */
-export const closeFadeMs = 400;
-
 // Each dialog shown gets its own instance: one component used by several dialogs (ExpressionDialog) would otherwise
 // carry the last one's text into the next, opened while it faded.
 const dialogKeys = new WeakMap<GenericDialogParams, number>();
@@ -81,14 +78,14 @@ function getDialogKey(dialog: GenericDialogParams) {
   return key;
 }
 
-export default function GenericDialog({ dialog, onOpenChange }: {
+function GenericDialog({ dialog, onOpenChange }: {
   dialog: GenericDialogParams | undefined,
   onOpenChange: (open: boolean) => void,
 }) {
   const context = useMemo(() => ({ onOpenChange }), [onOpenChange]);
   // Each kind keeps showing its last dialog while it fades out (their contents belong to their own root), then lets go.
-  const shownDialog = useLastDefined(dialog != null && !dialog.isAlert ? dialog : undefined, closeFadeMs);
-  const shownAlert = useLastDefined(dialog != null && dialog.isAlert ? dialog : undefined, closeFadeMs);
+  const shownDialog = useLastDefined(dialog != null && !dialog.isAlert ? dialog : undefined, Dialog.closeFadeMs);
+  const shownAlert = useLastDefined(dialog != null && dialog.isAlert ? dialog : undefined, Dialog.closeFadeMs);
   const portalTarget = document.getElementById('app-root') ?? document.body;
 
   return (
@@ -97,33 +94,39 @@ export default function GenericDialog({ dialog, onOpenChange }: {
       {/* Portalled by React, not Dialog.Portal: that one only keeps a child whose element it can see for the close animation
           (this content is the dialog's own component), so the content vanished at once; this way the overlay and the
           content each fade on their own. */}
-      <Dialog.Root open={dialog != null && !dialog.isAlert} onOpenChange={onOpenChange}>
-        {createPortal(
-          <>
-            <Dialog.Overlay />
-            <GenericDialogContext.Provider value={context}>
-              {shownDialog != null && <Fragment key={getDialogKey(shownDialog)}>{shownDialog.render()}</Fragment>}
-            </GenericDialogContext.Provider>
-          </>,
-          portalTarget,
-        )}
-      </Dialog.Root>
+      {shownDialog != null && (
+        <Dialog.Root open={dialog != null && !dialog.isAlert} onOpenChange={onOpenChange}>
+          {createPortal(
+            <>
+              <Dialog.Overlay />
+              <GenericDialogContext.Provider value={context}>
+                <Fragment key={getDialogKey(shownDialog)}>{shownDialog.render()}</Fragment>
+              </GenericDialogContext.Provider>
+            </>,
+            portalTarget,
+          )}
+        </Dialog.Root>
+      )}
 
       {/* Alert dialog */ }
-      <AlertDialog.Root open={dialog != null && !!dialog.isAlert} onOpenChange={onOpenChange}>
-        {createPortal(
-          <>
-            <AlertDialog.Overlay />
-            <GenericDialogContext.Provider value={context}>
-              {shownAlert != null && <Fragment key={getDialogKey(shownAlert)}>{shownAlert.render()}</Fragment>}
-            </GenericDialogContext.Provider>
-          </>,
-          portalTarget,
-        )}
-      </AlertDialog.Root>
+      {shownAlert != null && (
+        <AlertDialog.Root open={dialog != null && !!dialog.isAlert} onOpenChange={onOpenChange}>
+          {createPortal(
+            <>
+              <AlertDialog.Overlay />
+              <GenericDialogContext.Provider value={context}>
+                <Fragment key={getDialogKey(shownAlert)}>{shownAlert.render()}</Fragment>
+              </GenericDialogContext.Provider>
+            </>,
+            portalTarget,
+          )}
+        </AlertDialog.Root>
+      )}
     </>
   );
 }
+
+export default memo(GenericDialog);
 
 export function useDialog() {
   const { t } = useTranslation();

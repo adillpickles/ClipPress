@@ -3,10 +3,21 @@ import { forwardRef, useRef } from 'react';
 import type { ReactNode } from 'react';
 
 import styles from './Dialog.module.css';
+import useLastDefined from '../hooks/useLastDefined';
 import { moveFocusWithDialogAnimation, withClass } from './util';
 import CloseButtonRaw from './CloseButton';
 
 export * from '@radix-ui/react-dialog';
+
+/** Longer than the dialogs' close animation (150 ms, Dialog.module.css), with room for a busy moment. */
+export const closeFadeMs = 400;
+
+/** A dialog that opens from state: while it's closed (and has faded out) not even its frame is drawn. */
+export function OpenedRoot({ open, onOpenChange, children }: { open: boolean, onOpenChange: NonNullable<Dialog.DialogProps['onOpenChange']>, children: ReactNode }) {
+  const openOrFading = useLastDefined(open || undefined, closeFadeMs) != null;
+  if (!openOrFading) return null;
+  return <Dialog.Root open={open} onOpenChange={onOpenChange}>{children}</Dialog.Root>;
+}
 
 export const Overlay = withClass(Dialog.Overlay, styles['DialogOverlay']!);
 
