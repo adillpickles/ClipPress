@@ -42,35 +42,60 @@ function useExportScale(clips: readonly ExportedClipTime[], getSegmentLanePercen
   return { placed, toOutput };
 }
 
+interface WaveShown {
+  peaks: AudioPeaks | undefined,
+  fileStart: number,
+  fileEnd: number,
+  factor: number,
+  quiet: readonly QuietStretch[] | undefined,
+}
+
+/** Long pieces at a deep zoom: drawn up to a screen's width (the rest is off screen anyway). */
+const getWaveWidth = (width: number) => Math.max(1, Math.min(4096, Math.round(width)));
+
+function drawWave(ctx: CanvasRenderingContext2D, { width, height, dpr, peaks, fileStart, fileEnd, factor, quiet }: WaveShown & { width: number, height: number, dpr: number }) {
+  const w = getWaveWidth(width);
+  ctx.setTransform((dpr * width) / w, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, height);
+  if (peaks == null) return;
+  ctx.fillStyle = getComputedStyle(ctx.canvas).color;
+  const mid = height / 2;
+  const perPx = (fileEnd - fileStart) / w;
+  for (let x = 0; x < w; x += 1) {
+    const from = fileStart + (x * perPx);
+    // A quiet part shows lower, a muted one flat.
+    const h = Math.max(1, Math.min(1, peakBetween(peaks, from, from + perPx) * factor * getQuietFactorAt(quiet, from + (perPx / 2))) * (height - 2));
+    ctx.fillRect(x, mid - (h / 2), 1, h);
+  }
+}
+
 /** The waveform of a stretch of the sound, in a piece of its strip. */
-function PieceWave({ peaks, fileStart, fileEnd, factor, quiet }: { peaks: AudioPeaks | undefined, fileStart: number, fileEnd: number, factor: number, quiet: readonly QuietStretch[] | undefined }) {
+function PieceWave({ peaks, fileStart, fileEnd, factor, quiet }: WaveShown) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // Drawn in the strip's colour, which the theme sets: again when it's switched.
-  useUserSettings();
+  // The colour it's drawn in comes from the theme.
+  const { darkMode } = useUserSettings();
+  const dpr = window.devicePixelRatio || 1;
+  // Drawn again only when what it shows changes, or its size (zooming the timeline): not with every render.
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
-    if (canvas == null) return;
-    const { width, height } = canvas.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    // Long pieces at a deep zoom: drawn up to a screen's width (the rest is off screen anyway).
-    const w = Math.max(1, Math.min(4096, Math.round(width)));
-    if (canvas.width !== Math.round(w * dpr)) canvas.width = Math.round(w * dpr);
-    if (canvas.height !== Math.round(height * dpr)) canvas.height = Math.round(height * dpr);
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (ctx == null) return;
-    ctx.setTransform((dpr * width) / w, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, height);
-    if (peaks == null) return;
-    ctx.fillStyle = getComputedStyle(canvas).color;
-    const mid = height / 2;
-    const perPx = (fileEnd - fileStart) / w;
-    for (let x = 0; x < w; x += 1) {
-      const from = fileStart + (x * perPx);
-      // A quiet part shows lower, a muted one flat.
-      const h = Math.max(1, Math.min(1, peakBetween(peaks, from, from + perPx) * factor * getQuietFactorAt(quiet, from + (perPx / 2))) * (height - 2));
-      ctx.fillRect(x, mid - (h / 2), 1, h);
-    }
-  });
+    if (canvas == null) return undefined;
+    let drawn: { width: number, height: number } | undefined;
+    const draw = () => {
+      const { width, height } = canvas.getBoundingClientRect();
+      if (drawn?.width === width && drawn.height === height) return;
+      drawn = { width, height };
+      const w = getWaveWidth(width);
+      if (canvas.width !== Math.round(w * dpr)) canvas.width = Math.round(w * dpr);
+      if (canvas.height !== Math.round(height * dpr)) canvas.height = Math.round(height * dpr);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (ctx != null) drawWave(ctx, { width, height, dpr, peaks, fileStart, fileEnd, factor, quiet });
+    };
+    draw();
+    // Called once the page is laid out and before it's painted, so a stretched wave never shows.
+    const observer = new ResizeObserver(draw);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [darkMode, dpr, factor, fileEnd, fileStart, peaks, quiet]);
   return <canvas ref={canvasRef} className={styles['wave']} aria-hidden />;
 }
 

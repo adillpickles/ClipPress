@@ -14,7 +14,6 @@ import ExpressionDialog from '../components/ExpressionDialog';
 import type { ShowGenericDialog } from '../components/GenericDialog';
 import { changeEnabledStreamsExpressionHelpUrl } from '../../../common/constants';
 
-
 export default function useStreamsMeta({ mainStreams, externalFilesMeta, filePath, autoExportExtraStreams, showGenericDialog }: {
   mainStreams: FFprobeStream[],
   externalFilesMeta: FilesMeta,

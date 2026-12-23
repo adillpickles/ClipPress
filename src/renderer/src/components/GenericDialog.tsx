@@ -42,6 +42,8 @@ export interface SizeLimitedFinishedSummary {
 
 /** What the export after-steps add to every result: the copy already running, and the shelf's next clip. */
 interface ExportResultExtras {
+  /** The files' sizes in bytes, as the export last read them. */
+  sizes?: ReadonlyMap<string, number> | undefined,
   autoCopied?: Promise<boolean> | undefined,
   nextClipName?: string | undefined,
   /** The merged file, when the export made one: it's the one a click or Ctrl+C copies. */
@@ -264,9 +266,10 @@ export function useDialog() {
    * After an export: the result (ExportResult, where a file's name shows it in its folder), then Close, and when the
    * shelf has another clip to do, Next clip as the main button. Resolves with 'next' when that was chosen.
    */
-  const openExportResultDialog = useCallback(({ title, files, copyFiles, warnings, highlight, details, autoCopied, nextClipName, originalPath }: {
+  const openExportResultDialog = useCallback(({ title, files, sizes, copyFiles, warnings, highlight, details, autoCopied, nextClipName, originalPath }: {
     title: string,
     files: string[],
+    sizes?: ReadonlyMap<string, number> | undefined,
     copyFiles: string[],
     warnings: string[],
     highlight?: string | undefined,
@@ -309,6 +312,7 @@ export function useDialog() {
           <Dialog.Title className={styles['centredTitle']}>{title}</Dialog.Title>
           <ExportResult
             files={files}
+            sizes={sizes}
             copyFiles={copyFiles}
             warnings={warnings}
             highlight={highlight}
@@ -403,6 +407,7 @@ export function useDialog() {
   } & ExportResultExtras) => openExportResultDialog({
     title: filePaths.length === 0 ? t('Nothing was exported') : t('Exported'),
     files: filePaths,
+    sizes: extras.sizes,
     copyFiles: extras.mergedPath != null ? [extras.mergedPath] : filePaths,
     warnings,
     highlight,
@@ -435,6 +440,7 @@ export function useDialog() {
   } & ExportResultExtras) => openExportResultDialog({
     title: summary.createdCount > 0 ? t('Exported') : t('Nothing was exported'),
     files: filePaths,
+    sizes: extras.sizes,
     copyFiles: extras.mergedPath != null ? [extras.mergedPath] : filePaths,
     warnings,
     highlight,

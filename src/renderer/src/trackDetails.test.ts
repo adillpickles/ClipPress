@@ -7,7 +7,7 @@ import type getTrackDetailsType from './trackDetails';
 let getTrackDetails: typeof getTrackDetailsType;
 beforeAll(async () => {
   const electronStub: object = new Proxy(() => electronStub, { get: (_target, key) => (key === 'then' ? undefined : electronStub) });
-  vi.stubGlobal('window', { require: () => electronStub, process: {} });
+  vi.stubGlobal('window', { require: () => electronStub, process: {}, startupInfo: {} });
   ({ default: getTrackDetails } = await import('./trackDetails'));
 });
 

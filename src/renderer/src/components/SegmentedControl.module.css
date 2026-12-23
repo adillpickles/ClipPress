@@ -18,6 +18,19 @@
   flex: 1 1 0;
 }
 
+/* As tall as a toolbar's buttons. */
+.small {
+  height: 1.75rem;
+}
+
+.small .option {
+  min-height: 0;
+  padding: 0 .6rem;
+  border-radius: 7px;
+  font-size: .75rem;
+  white-space: nowrap;
+}
+
 .option {
   all: unset;
   box-sizing: border-box;

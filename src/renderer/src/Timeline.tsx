@@ -106,6 +106,12 @@ const FilmTape = memo(({ tiles, loading }: { tiles: readonly FilmTile[], loading
   </div>
 ));
 
+/** The keyframes, as short ticks along the clips lane's bottom edge. */
+// eslint-disable-next-line react/display-name
+const KeyframeTicks = memo(({ marks }: { marks: readonly { key: string, left: number }[] }) => (
+  marks.map(({ key, left }) => <div key={key} className={styles['keyframeTick']} style={{ left: `${left}%` }} />)
+));
+
 /**
  * The one playhead. Paused, it sits at the time the user asked for. While playing, it follows the video on
  * every display frame, written straight to the element (no React render, no easing), so it moves smoothly
@@ -710,7 +716,9 @@ function Timeline({
     let scrubbing = false;
     // A press on a clip's body (no modifier) that moves becomes a drag of the clip: a line shows where it goes, Ctrl
     // leaves a copy. A press without moving is a click, as before; a drag elsewhere (the ruler, a gap) moves the playhead.
-    const pressedClip = onArrangeSegment != null && resizingSegmentRef.current == null && e.target instanceof Element
+    // Advanced mode's only clip has nowhere to go, so there a drag on it moves the playhead too (Ctrl still copies it).
+    const canArrange = simpleMode || e.ctrlKey || cutSegments.filter(({ end }) => end != null).length > 1;
+    const pressedClip = onArrangeSegment != null && canArrange && resizingSegmentRef.current == null && e.target instanceof Element
       ? e.target.closest<HTMLElement>('[data-segment-id]')?.dataset['segmentId']
       : undefined;
     const pressX = e.clientX;
@@ -825,7 +833,7 @@ function Timeline({
     // or the playhead would follow the pointer and playback stay paused.
     window.addEventListener('blur', onMouseUp, { once: true });
     window.addEventListener('mousemove', onMouseMove);
-  }, [fileDurationNonZero, findMouseGesture, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, setCutTime, timelineMap, zoom]);
+  }, [cutSegments, fileDurationNonZero, findMouseGesture, getArrangeDrop, getMouseTimelinePos, laneDuration, onAddQuietStretch, onArrangeSegment, onScrubbingChange, seekAbs, setCutTime, simpleMode, timelineMap, zoom]);
 
   // Drag an edge handle of the active clip to trim it (no modifier key needed).
   const onTrimHandleMouseDown = useCallback((edge: 'start' | 'end', e: ReactMouseEvent<HTMLElement>) => {
@@ -1137,7 +1145,8 @@ function Timeline({
   // The filmstrip: tiles of the video's shape at the clip blocks' height, side by side, made only for the visible
   // stretch and a few tiles either side (in steps of 8 tiles, so scrolling re-renders them rarely).
   const filmstrip = useFilmstripSnapshot(filmstripSource);
-  const showFilm = !invertCutSegments;
+  // (The simple editor shows none while it cuts clips away.)
+  const showFilm = !invertCutSegments || !simpleMode;
   const filmTileWidth = filmTileHeight * (filmstrip.aspect ?? 16 / 9);
   const filmStepPx = filmTileWidth * 8;
   const visibleStartPx = (toLanePercent(visibleStart) / 100) * lanePx;
@@ -1304,13 +1313,17 @@ function Timeline({
             >
               {showFilm && filmstrip.frames.length > 0 && <FilmTape tiles={filmTiles} loading={!filmstrip.done} />}
 
-              {inverseCutSegments.map((seg) => (
+              {/* Keeping clips, the gaps are just empty track: the clip blocks already show what is kept. */}
+              {invertCutSegments && inverseCutSegments.map((seg, i) => (
                 <BetweenSegments
                   key={seg.segId}
+                  number={i + 1}
                   left={toLanePercent(seg.start)}
                   width={toLanePercent(seg.end) - toLanePercent(seg.start)}
+                  filmTiles={filmTiles}
+                  filmLoading={!filmstrip.done}
+                  lanePx={lanePx}
                   instant={retimeDragging || segmentDragging}
-                  invertCutSegments={invertCutSegments}
                 />
               ))}
 
@@ -1379,9 +1392,7 @@ function Timeline({
                 );
               })}
 
-              {shouldShowKeyframes && !areKeyframesTooClose && keyframeMarks.map(({ key, left }) => (
-                <div key={key} style={{ position: 'absolute', top: 0, bottom: 0, left: `${left}%`, marginLeft: -1, width: 1, background: 'var(--gray-10)', pointerEvents: 'none' }} />
-              ))}
+              {shouldShowKeyframes && !areKeyframesTooClose && <KeyframeTicks marks={keyframeMarks} />}
             </div>
 
             {showAudioLane && (

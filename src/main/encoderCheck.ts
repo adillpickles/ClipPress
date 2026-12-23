@@ -14,9 +14,29 @@ const vendorIds: Record<number, 'nvidia' | 'amd' | 'intel'> = { 0x10DE: 'nvidia'
 
 const getFilePath = () => join(app.getPath('userData'), 'encoder-check.json');
 
+// Asked once: the answer doesn't change while Chromium's graphics process lives. A new one (a driver installed meanwhile
+// restarts it) is asked again, and so is an answer without every card's driver version, which came too early or failed.
+let gpuDevices: Promise<GpuDevice[]> | undefined;
+app.on('child-process-gone', (_event, { type }) => {
+  if (type === 'GPU') gpuDevices = undefined;
+});
+
 async function getGpuDevices() {
-  const info = await app.getGPUInfo('basic') as { gpuDevice?: GpuDevice[] };
-  return info.gpuDevice ?? [];
+  if (gpuDevices != null) return gpuDevices;
+  const asked = (async () => {
+    const info = await app.getGPUInfo('basic') as { gpuDevice?: GpuDevice[] };
+    return info.gpuDevice ?? [];
+  })();
+  gpuDevices = asked;
+  const forget = () => { if (gpuDevices === asked) gpuDevices = undefined; };
+  try {
+    const devices = await asked;
+    if (devices.length === 0 || devices.some(({ driverVersion }) => !driverVersion)) forget();
+    return devices;
+  } catch (err) {
+    forget();
+    throw err;
+  }
 }
 
 async function getKey(ffmpegKey: string) {

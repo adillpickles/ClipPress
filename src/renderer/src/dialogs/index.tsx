@@ -18,12 +18,13 @@ import type { FileOpenExtra } from '../components/FileOpenChoice';
 import mainApi from '../mainApi';
 import type { ProjectSaveFailure } from '../projectAutoSave';
 import type { UserCloseChoice } from '../saveBeforeClose';
+import lazyRemote from '../lazyRemote';
 
 const { lstat } = window.require('fs/promises');
 const { basename, dirname } = window.require('path');
 const { existsSync } = window.require('fs');
 const remote = window.require('@electron/remote');
-const { dialog } = remote;
+const dialog = lazyRemote(() => remote.dialog);
 
 
 // Since Electron 43 an Open dialog given no folder starts in Downloads, and Windows no longer remembers the last one:
@@ -458,7 +459,7 @@ export async function createRandomSegments(totalDuration: number) {
 
 const MovSuggestion = ({ fileFormat }: { fileFormat: string | undefined }) => (fileFormat === 'mp4' ? <li><Trans>Change output <b>Format</b> from <b>MP4</b> to <b>MOV</b></Trans></li> : null);
 const OutputFormatSuggestion = () => <li><Trans>Select a different output <b>Format</b> (<b>matroska</b> and <b>mp4</b> support most codecs)</Trans></li>;
-const WorkingDirectorySuggestion = () => <li><Trans>Set a different <b>Working directory</b></Trans></li>;
+const WorkingDirectorySuggestion = () => <li><Trans>Choose another folder under <b>Save exports to</b> in Settings</Trans></li>;
 const DifferentFileSuggestion = () => <li><Trans>Try with a <b>Different file</b></Trans></li>;
 const HelpSuggestion = () => <li><Trans>See <b>Help</b></Trans> menu</li>;
 const ErrorReportSuggestion = () => <li><Trans>If nothing helps, you can send an <b>Error report</b></Trans></li>;
@@ -511,11 +512,11 @@ export async function openYouTubeChaptersDialog(text: string) {
   }
 }
 
-export async function labelSegmentDialog({ currentName, maxLength, simpleMode = false }: { currentName: string, maxLength: number, simpleMode?: boolean }) {
+export async function labelSegmentDialog({ currentName, maxLength, simpleMode = false, title = i18n.t('Label current segment') }: { currentName: string, maxLength: number, simpleMode?: boolean, title?: string }) {
   const { value } = await getSwal().Swal.fire({
     showCancelButton: true,
     // Simple mode calls these clips and renames them, as the Clips panel's own rename does.
-    title: simpleMode ? i18n.t('Rename clip') : i18n.t('Label current segment'),
+    title: simpleMode ? i18n.t('Rename clip') : title,
     ...(simpleMode && { confirmButtonText: i18n.t('Rename'), inputPlaceholder: i18n.t('Clip name') }),
     inputValue: currentName,
     input: currentName.includes('\n') ? 'textarea' : 'text',

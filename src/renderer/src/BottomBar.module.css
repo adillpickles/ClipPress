@@ -66,59 +66,6 @@
   white-space: pre;
 }
 
-/* Simple mode's timeline zoom: one soft pill of small round buttons, as tall as the toolbar buttons. */
-.timelineZoom {
-  flex-shrink: 0;
-  box-sizing: border-box;
-  height: 1.75rem;
-  display: inline-flex;
-  align-items: center;
-  gap: .125rem;
-  padding: 0 .1875rem;
-  border-radius: 999px;
-  border: 1px solid var(--cp-line);
-  background: var(--cp-raised);
-}
-
-.zoomButton {
-  all: unset;
-  box-sizing: border-box;
-  min-width: 1.375rem;
-  height: 1.375rem;
-  padding: 0 .3rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 999px;
-  color: var(--cp-text-muted);
-  font-size: .8125rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color .14s ease, color .14s ease, box-shadow .14s ease;
-}
-
-.zoomButton:hover:not(:disabled) {
-  background: var(--cp-hover);
-  color: var(--cp-text);
-}
-
-.zoomButton:active:not(:disabled) {
-  background: var(--cp-active);
-}
-
-.zoomButton:focus-visible {
-  box-shadow: var(--cp-focus-ring);
-}
-
-.zoomButton:disabled {
-  opacity: .4;
-  cursor: default;
-}
-
-.zoomFit {
-  padding: 0 .5rem;
-}
-
 .playButton {
   all: unset;
   box-sizing: border-box;
@@ -164,4 +111,116 @@
   color: var(--accent-11);
   background: color-mix(in srgb, var(--accent-9) 14%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-9) 55%, transparent);
+}
+
+/* Advanced mode's two rows. They fold by their own width (the panels beside them come and go), never by what's in them:
+   a time or a number that gets longer while you work can't add a line and resize the preview. */
+.controls {
+  container: controls / inline-size;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+}
+
+.controls .transportAdvanced {
+  display: grid;
+  grid-template: "left center right" auto / minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.transportAdvanced .transportLeft {
+  grid-area: left;
+  min-width: 0;
+}
+
+.transportAdvanced .transportCenter {
+  grid-area: center;
+  gap: .25rem;
+}
+
+.transportAdvanced .transportRight {
+  grid-area: right;
+}
+
+.timeFrame {
+  margin-left: .45rem;
+  color: var(--cp-text-muted);
+  font-size: .8125rem;
+}
+
+.mirrored {
+  transform: scaleX(-1);
+}
+
+/* The previous and next segment: an arrow and the segment's number, as on its card. */
+.segJump {
+  display: inline-flex;
+  align-items: center;
+  gap: .05rem;
+}
+
+.segNumber {
+  box-sizing: border-box;
+  min-width: 1.0625rem;
+  height: 1.0625rem;
+  padding: 0 .2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  font-size: .6875rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+/* The time on two lines, the frame and the length under it: the row stays one line, with Play in the middle (and in the
+   very narrowest, the buttons beside it have room). */
+@container controls (810px <= width < 1120px) or (width < 340px) {
+  .transportAdvanced .timeDisplay {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    padding-block: .1rem;
+  }
+
+  .transportAdvanced .timeCurrent {
+    grid-column: 1 / -1;
+    line-height: 1.2;
+  }
+
+  .transportAdvanced .timeFrame,
+  .transportAdvanced .timeDuration {
+    margin-left: 0;
+    font-size: .6875rem;
+    line-height: 1.2;
+  }
+}
+
+@container controls (810px <= width < 860px) {
+  .transportAdvanced .transportCenter {
+    gap: .1rem;
+  }
+}
+
+/* The middle gets a line of its own, whole. */
+@container controls (width < 810px) {
+  .controls .transportAdvanced {
+    grid-template: "left right" auto "center center" auto / 1fr auto;
+  }
+}
+
+/* And the segment's two times one under it, side by side as they were. */
+@container controls (width < 620px) {
+  .transportAdvanced .transportCenter {
+    flex-wrap: wrap;
+  }
+
+  .transportAdvanced .transportCenter::after {
+    content: '';
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .transportAdvanced .transportCenter > form {
+    order: 2;
+  }
 }

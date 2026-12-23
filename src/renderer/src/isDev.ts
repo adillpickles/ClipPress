@@ -1,3 +1,5 @@
-const { isDev } = window.require('@electron/remote').require('./index.js');
+import startupInfo from './startupInfo';
+
+const { isDev } = startupInfo;
 
 export default isDev;

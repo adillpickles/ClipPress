@@ -1,9 +1,13 @@
-import type { ChangeEventHandler } from 'react';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { FaUndo, FaVolumeMute, FaVolumeUp } from 'react-icons/fa';
+import type { MouseEventHandler } from 'react';
+import { memo, useCallback, useState } from 'react';
+import { FaUndo } from 'react-icons/fa';
+import { FiVolume2, FiVolumeX } from 'react-icons/fi';
 import useTranslation from '../hooks/useTranslation';
 
-import Button from './Button';
+import AnchoredPopover from './AnchoredPopover';
+import IconButton from './IconButton';
+import PreviewButton from './PreviewButton';
+import Slider from './Slider';
 import styles from './VolumeControl.module.css';
 import {
   defaultAudioGainDb,
@@ -27,10 +31,11 @@ interface VolumeControlProps {
 }
 
 function formatAudioGain(audioGainDb: number, t: (key: string) => string) {
-  if (isMutedAudioGain(audioGainDb)) return t('Mute');
+  if (isMutedAudioGain(audioGainDb)) return t('Muted');
   return `${audioGainDb > 0 ? `+${audioGainDb}` : audioGainDb} dB`;
 }
 
+/** Advanced mode's volume button on the preview: each track's gain (exported too) and the preview's own volume. */
 function VolumeControl({
   playbackVolume,
   setPlaybackVolume,
@@ -38,98 +43,82 @@ function VolumeControl({
   audioGainControls = [],
   onAudioGainChange,
 }: VolumeControlProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const wrapperRef = useRef<HTMLDivElement>(null);
+  // The button, while its popover is open.
+  const [anchor, setAnchor] = useState<HTMLButtonElement>();
   const { t } = useTranslation();
 
-  useEffect(() => {
-    if (!isOpen) return undefined;
+  const close = useCallback(() => setAnchor(undefined), []);
+  const toggle = useCallback<MouseEventHandler<HTMLButtonElement>>((e) => {
+    const button = e.currentTarget;
+    setAnchor((open) => (open == null ? button : undefined));
+  }, []);
 
-    const handlePointerDown = (event: MouseEvent) => {
-      if (wrapperRef.current?.contains(event.target as Node)) return;
-      setIsOpen(false);
-    };
-
-    window.addEventListener('mousedown', handlePointerDown);
-    return () => window.removeEventListener('mousedown', handlePointerDown);
-  }, [isOpen]);
-
-  const onVolumeChange = useCallback<ChangeEventHandler<HTMLInputElement>>((e) => {
-    setPlaybackVolume(Number(e.target.value) / 100);
-  }, [setPlaybackVolume]);
-
-  const VolumeIcon = playbackVolume === 0 ? FaVolumeMute : FaVolumeUp;
+  const muted = playbackVolume === 0;
+  const VolumeIcon = muted ? FiVolumeX : FiVolume2;
+  const percent = Math.round(playbackVolume * 100);
 
   return (
-    <div ref={wrapperRef} className={styles['wrapper']}>
-      {isOpen && (
-        <div className={styles['popover']}>
+    <>
+      <PreviewButton title={t('Preview volume and track volume')} expanded={anchor != null} onClick={toggle}>
+        <VolumeIcon aria-hidden />
+      </PreviewButton>
+
+      {anchor != null && (
+        <AnchoredPopover anchor={anchor} onClose={close} label={t('Preview volume and track volume')} keyboardFocus>
           {audioGainControls.length > 0 && (
             <div className={styles['section']}>
-              <div className={styles['sectionLabel']}>{t('Track volume')}</div>
-              <div className={styles['gainList']}>
-                {audioGainControls.map(({ streamIndex, label, audioGainDb }) => (
-                  <div key={streamIndex} className={styles['gainItem']}>
-                    <div className={styles['gainHeader']}>
-                      <div className={styles['gainLabel']}>{label}</div>
-                      <div className={styles['value']}>
-                        {formatAudioGain(audioGainDb, t)}
-                      </div>
-                      <button
-                        type="button"
-                        className={styles['resetButton']}
-                        title={t('Reset gain')}
-                        aria-label={t('Reset gain')}
-                        onClick={() => onAudioGainChange?.(streamIndex, defaultAudioGainDb)}
-                      >
-                        <FaUndo size={11} />
-                      </button>
-                    </div>
-                    <input
-                      className={styles['slider']}
-                      type="range"
-                      min={minAudioGainDb}
-                      max={maxAudioGainDb}
-                      step={1}
-                      value={audioGainDb}
-                      onChange={(e) => onAudioGainChange?.(streamIndex, Number(e.target.value))}
-                    />
-                  </div>
-                ))}
+              <div className={styles['heading']}>
+                <span className={styles['title']}>{t('Track volume')}</span>
+                <span className={styles['note']}>{t('Also in the export')}</span>
               </div>
+              {audioGainControls.map(({ streamIndex, label, audioGainDb }) => (
+                <div key={streamIndex} className={styles['row']}>
+                  <span className={styles['label']} title={label}>{label}</span>
+                  <Slider
+                    className={styles['slider']}
+                    min={minAudioGainDb}
+                    max={maxAudioGainDb}
+                    step={1}
+                    value={audioGainDb}
+                    aria-label={label}
+                    aria-valuetext={formatAudioGain(audioGainDb, t)}
+                    onChange={(e) => onAudioGainChange?.(streamIndex, Number(e.target.value))}
+                  />
+                  <span className={styles['value']}>{formatAudioGain(audioGainDb, t)}</span>
+                  <IconButton small title={t('Reset gain')} disabled={audioGainDb === defaultAudioGainDb} onClick={() => onAudioGainChange?.(streamIndex, defaultAudioGainDb)}>
+                    <FaUndo aria-hidden />
+                  </IconButton>
+                </div>
+              ))}
             </div>
           )}
 
-          <div className={`${styles['section']} ${styles['previewSection']}`}>
-            <div className={styles['sectionLabel']}>{t('Preview volume')}</div>
-            <div className={styles['sliderRow']}>
-              <input
+          <div className={styles['section']}>
+            <div className={styles['heading']}>
+              <span className={styles['title']}>{t('Preview volume')}</span>
+              <span className={styles['note']}>{t('Only what you hear here')}</span>
+            </div>
+            <div className={styles['row']}>
+              <IconButton pressed={muted} title={muted ? t('Unmute preview') : t('Mute preview')} onClick={onToggleMutedClick}>
+                <VolumeIcon aria-hidden />
+              </IconButton>
+              <Slider
                 className={styles['slider']}
-                type="range"
                 min={0}
                 max={100}
                 value={playbackVolume * 100}
-                onChange={onVolumeChange}
+                aria-label={t('Preview volume')}
+                aria-valuetext={`${percent}%`}
+                onChange={(e) => setPlaybackVolume(Number(e.target.value) / 100)}
               />
-              <div className={styles['value']}>{Math.round(playbackVolume * 100)}%</div>
+              <span className={styles['value']}>{`${percent}%`}</span>
+              {/* As wide as the tracks' reset button, so the sliders end in line. */}
+              {audioGainControls.length > 0 && <span className={styles['resetRoom']} />}
             </div>
-            <Button onClick={onToggleMutedClick}>
-              {playbackVolume === 0 ? t('Unmute preview') : t('Mute preview')}
-            </Button>
           </div>
-        </div>
+        </AnchoredPopover>
       )}
-
-      <button
-        type="button"
-        className={styles['trigger']}
-        title={t('Preview volume and track volume')}
-        aria-label={t('Preview volume and track volume')}
-        onClick={() => setIsOpen((value) => !value)}
-      >
-        <VolumeIcon size={30} />
-      </button>
-    </div>
+    </>
   );
 }
 

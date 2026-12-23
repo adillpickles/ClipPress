@@ -9,8 +9,9 @@ import { useTimeSelector, type TimeStore } from '../timeStore';
 const maxWaveforms = 100;
 const color = '#ffffff';
 
-export default ({ filePath, timeStore, fileDuration, waveformEnabled, audioStream, ffmpegExtractWindow }: {
+export default ({ filePath, formatName, timeStore, fileDuration, waveformEnabled, audioStream, ffmpegExtractWindow }: {
   filePath: string | undefined,
+  formatName: string | undefined,
   timeStore: TimeStore,
   fileDuration: number | undefined,
   waveformEnabled: boolean,
@@ -51,7 +52,7 @@ export default ({ filePath, timeStore, fileDuration, waveformEnabled, audioStrea
           const waveform: WaveformSlice = { from: time, to: time + duration, duration, createdAt: new Date() };
           try {
             // eslint-disable-next-line no-await-in-loop
-            const { buffer } = await renderWaveformPng({ filePath, start: time, duration, color, streamIndex, timeout: 10000, signal: controller.signal });
+            const { buffer } = await renderWaveformPng({ filePath, formatName, start: time, duration, color, streamIndex, timeout: 10000, signal: controller.signal });
             if (controller.signal.aborted) return;
             waveform.url = URL.createObjectURL(safeCreateBlob(buffer, { type: 'image/png' }));
           } catch (error) {
@@ -72,7 +73,7 @@ export default ({ filePath, timeStore, fileDuration, waveformEnabled, audioStrea
     })();
 
     return () => controller.abort();
-  }, [streamIndex, ffmpegExtractWindow, fileDuration, filePath, waveformEnabled, waveformStartTime]);
+  }, [streamIndex, ffmpegExtractWindow, fileDuration, filePath, formatName, waveformEnabled, waveformStartTime]);
 
   const renderOverviewWaveform = useCallback(async () => {
     invariant(filePath != null && streamIndex != null);

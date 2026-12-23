@@ -3,11 +3,10 @@ process.traceProcessWarnings = true;
 
 /* eslint-disable import/first */
 // eslint-disable-next-line import/no-extraneous-dependencies
-import electron, { BrowserWindow, type BrowserWindowConstructorOptions, nativeTheme, shell, app, ipcMain, Notification, type NotificationConstructorOptions, clipboard } from 'electron';
+import electron, { BrowserWindow, type BrowserWindowConstructorOptions, nativeTheme, shell, app, ipcMain, protocol, Notification, type NotificationConstructorOptions, clipboard } from 'electron';
 import i18n from 'i18next';
 import debounce from 'lodash.debounce/index.js';
 import yargsParser from 'yargs-parser';
-import JSON5 from 'json5';
 import remote from '@electron/remote/main/index.js';
 import { stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
@@ -22,6 +21,7 @@ import mitt from 'mitt';
 import logger, { flushFileLogger, loadFileLogger } from './logger.js';
 import menu from './menu.js';
 import * as configStore from './configStore.js';
+import peekAllowMultipleInstances from './severalWindows.js';
 import { isLinux, isWindows, isMac, platform, arch, pathExists } from './util.js';
 import { appName } from './common.js';
 import isDev from './isDev.js';
@@ -44,6 +44,7 @@ import type UpdateController from './updateController.js';
 import type { UpdateStatus } from '../common/updates.js';
 import getEffectiveSimpleMode from '../common/interfaceMode.js';
 import CloseGuard from './closeGuard.js';
+import codeCacheMode from './codeCache.js';
 import type { CloseDecision } from './closeGuard.js';
 
 
@@ -62,7 +63,17 @@ app.commandLine.appendSwitch('disable-features', [app.commandLine.getSwitchValue
 // which also follows Windows' "Always show scrollbars". Merged with what's there, as appendSwitch replaces it.
 if (isWindows) app.commandLine.appendSwitch('enable-features', [app.commandLine.getSwitchValue('enable-features'), 'OverlayScrollbar'].filter(Boolean).join(','));
 
+// Without this, Chromium compiles the page's whole script again at every start: it keeps compiled code only for schemes
+// registered for it, which also have to be `standard`. That lets every page's process open file: addresses, which
+// ClipPress's own page can do anyway and no other page exists to do (no frames, web views or second windows; navigation
+// is refused below). Nothing more is asked for: not `secure`, `supportFetchAPI` or service workers. Only possible
+// before Electron is ready.
+if (codeCacheMode !== 'none' && !app.isReady()) protocol.registerSchemesAsPrivileged([{ scheme: 'file', privileges: { standard: true, codeCache: true } }]);
+
 remote.initialize();
+
+// Without this, Electron makes a default menu before ClipPress's own is built, whose keys close or reload the window.
+electron.Menu.setApplicationMenu(null);
 
 
 app.name = appName;
@@ -275,6 +286,8 @@ function createWindow() {
       // https://github.com/electron/electron/issues/5107
       webSecurity: !isDev,
       preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)),
+      // Kept from the first start on, not only once a script has been used often.
+      ...(codeCacheMode !== 'none' && { v8CacheOptions: codeCacheMode }),
     },
     backgroundColor: getWindowBackground(darkMode),
     minWidth: 960,
@@ -304,6 +317,9 @@ function createWindow() {
     }
     return { action: 'deny' };
   });
+  // Before the page gets the key, and so before the menu's shortcuts are looked up.
+  // eslint-disable-next-line no-use-before-define
+  mainWindow.webContents.on('before-input-event', () => ensureMenu());
   mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
     if (isAllowedAppNavigation({ navigationUrl, currentUrl: mainWindow?.webContents.getURL(), isDev })) return;
     logger.warn('Blocked navigation', navigationUrl);
@@ -426,6 +442,10 @@ function createWindow() {
 
   mainWindow.on('maximize', debouncedSaveWindowState);
   mainWindow.on('unmaximize', debouncedSaveWindowState);
+  // For the title bar's button.
+  const sendMaximized = () => { if (!window.webContents.isDestroyed()) window.webContents.send('maximized-changed', window.isMaximized()); };
+  mainWindow.on('maximize', sendMaximized);
+  mainWindow.on('unmaximize', sendMaximized);
   mainWindow.on('resize', debouncedSaveWindowState);
   mainWindow.on('move', debouncedSaveWindowState);
 }
@@ -433,17 +453,34 @@ function createWindow() {
 // The renderer reports the interface mode (setSimpleMode); until then, the one the saved settings give.
 let menuSimpleMode: boolean | undefined;
 
+/**
+ * The menu is built a moment after the first picture (the title bar shows its names until then), or as soon as
+ * something needs it: a key, which may be one of its shortcuts, or a click on the title bar's menus.
+ */
+let menuNeeded = false;
+
 // What the menu was last built from: the page re-sends the language and mode it started with, which needn't build it
 // (and have the title bar read it) again.
 let builtMenuKey: string | undefined;
 
 function updateMenu() {
-  assert(mainWindow);
+  if (!menuNeeded || mainWindow == null || mainWindow.isDestroyed()) return;
   const simpleMode = menuSimpleMode ?? getEffectiveSimpleMode({ enableAdvancedMode: configStore.get('enableAdvancedMode'), simpleMode: configStore.get('simpleMode') });
   const key = JSON.stringify([mainWindow.id, i18n.language, simpleMode, newVersion ?? null]);
   if (key === builtMenuKey) return;
   builtMenuKey = key;
   menu({ app, mainWindow, newVersion, isStoreBuild, simpleMode, onCheckForUpdates: () => { checkForUpdates().catch((error: unknown) => logger.warn('Update check failed', error)); } });
+}
+
+function ensureMenu() {
+  if (menuNeeded) return;
+  menuNeeded = true;
+  try {
+    updateMenu();
+  } catch (err) {
+    // The window works without it.
+    logger.error('Failed to build the menu', err);
+  }
 }
 
 async function changeLanguage(language: string | null) {
@@ -489,8 +526,10 @@ function parseLossyMode(value: unknown): LossyMode {
   if (!lossyVideoEncoders.includes(videoEncoder as LossyMode['videoEncoder'])) throw new Error(`--lossy-mode needs videoEncoder: ${lossyVideoEncoders.join(', ')}`);
   return { videoEncoder: videoEncoder as LossyMode['videoEncoder'] };
 }
-// eslint-disable-next-line prefer-destructuring
-const lossyMode = argv['lossyMode'] ? parseLossyMode(JSON5.parse(argv['lossyMode'])) : undefined;
+let lossyMode: LossyMode | undefined;
+
+/** Loaded only for the two command-line options that need it, which a normal start doesn't have. */
+const loadJson5 = async () => (await import('json5')).default;
 
 
 if (argv['localesPath'] != null) i18nCommon.setCustomLocalesPath(argv['localesPath']);
@@ -539,18 +578,7 @@ function reportPreservedCorruptConfig() {
 async function init() {
   try {
     logger.info('ClipPress version', app.getVersion(), { isDev });
-    await configStore.init({ customConfigDir: argv['configDir'] });
-    logger.info('Initialized config store');
-
-    const allowMultipleInstances = configStore.get('allowMultipleInstances');
-    const language = configStore.get('language');
-
-    if (!allowMultipleInstances && !safeRequestSingleInstanceLock({ argv: process.argv })) {
-      logger.info('Found running instance, quitting');
-      await flushFileLogger().catch(() => undefined);
-      app.quit();
-      return;
-    }
+    const customConfigDir = argv['configDir'];
 
     // On macOS, the system enforces single instance automatically when users try to open a second instance of your app in Finder, and the open-file and open-url events will be emitted for that.
     // However when users start your app in command line, the system's single instance mechanism will be bypassed, and you have to use this method to ensure single instance.
@@ -580,6 +608,28 @@ async function init() {
         openFilesEventually(argv2._.map((arg) => resolvePath(workingDirectory, String(arg))));
       }
     });
+
+    const isAlreadyRunning = async () => {
+      if (safeRequestSingleInstanceLock({ argv: process.argv })) return false;
+      logger.info('Found running instance, quitting');
+      await flushFileLogger().catch(() => undefined);
+      // Not app.quit(): this early, Chromium may still be starting, and quitting then once took over 15 s.
+      app.exit(0);
+      return true;
+    };
+
+    // Before the settings are prepared, which a launch that only passes its files on doesn't need. After the listener
+    // above, so that nothing a later launch passes on meanwhile is lost.
+    const allowsSeveralWindows = await peekAllowMultipleInstances({ customConfigDir });
+    if (allowsSeveralWindows === false && await isAlreadyRunning()) return;
+
+    await configStore.init({ customConfigDir });
+    logger.info('Initialized config store');
+
+    // It couldn't be told before the settings were prepared (a first run, say).
+    if (allowsSeveralWindows == null && !configStore.get('allowMultipleInstances') && await isAlreadyRunning()) return;
+
+    const language = configStore.get('language');
 
     // Quit when all windows are closed.
     app.on('window-all-closed', () => {
@@ -620,6 +670,8 @@ async function init() {
         }, 8000).unref();
       }
     });
+
+    ipcMain.on('first-picture', () => ensureMenu());
 
     // Mac OS open with ClipPress
     // Emitted when the user wants to open a file with the application. The open-file event is usually emitted when the application is already open and the OS wants to reuse the application to open the file.
@@ -678,13 +730,15 @@ async function init() {
 
     if (settingsJson != null) {
       logger.info('initializing settings', settingsJson);
-      const parsedSettings = JSON5.parse(settingsJson, (key, value) => (isSafeKey(key) ? value : undefined)) as Record<string, unknown>;
+      const parsedSettings = (await loadJson5()).parse(settingsJson, (key, value) => (isSafeKey(key) ? value : undefined)) as Record<string, unknown>;
       Object.entries(parsedSettings).forEach(([key, value]) => {
         if (!isSafeKey(key)) return;
         // @ts-expect-error todo use zod?
         configStore.set(key, value);
       });
     }
+
+    if (argv['lossyMode']) lossyMode = parseLossyMode((await loadJson5()).parse(argv['lossyMode']));
 
     const { httpApi } = argv;
 
@@ -708,8 +762,13 @@ async function init() {
 
     createWindow();
     // If the page never says it's ready (it crashed or hung), these still load, so its errors reach the file log.
-    setTimeout(preloadAfterFirstPage, 5000).unref();
-    // will also updateMenu and set about panel options
+    setTimeout(() => {
+      preloadAfterFirstPage();
+      ensureMenu();
+    }, 5000).unref();
+    // The system's own menu bar shows it from the start.
+    if (isMac) ensureMenu();
+    // will also updateMenu (once it is needed) and set about panel options
     await changeLanguage(language);
 
     // Only after changeLanguage, so this is not the one message shown in English.
@@ -746,7 +805,10 @@ function sendOsNotification(options: NotificationConstructorOptions) {
   notification.show();
 }
 
-/** The title bar's menu buttons, as plain data in one call (reading a remote menu item costs a call per property). */
+/**
+ * The title bar's menu buttons, as plain data in one call (reading a remote menu item costs a call per property). None
+ * until the menu is built.
+ */
 function getMenuBarItems() {
   const applicationMenu = electron.Menu.getApplicationMenu();
   if (applicationMenu == null) return [];
@@ -800,6 +862,7 @@ const serializeMenu = (source: electron.Menu, path: number[]): AppMenuItem[] => 
 
 /** One of the menu bar's menus, as plain data for the title bar to draw in the app's own style. */
 function getMenuBarMenu(index: number) {
+  ensureMenu();
   const submenu = electron.Menu.getApplicationMenu()?.items[index]?.submenu;
   return submenu != null ? serializeMenu(submenu, [index]) : [];
 }
@@ -827,10 +890,12 @@ const queryNvidiaCaptureSettings = () => new Promise<string>((resolve) => {
 const remoteApi = {
   pathExists,
   queryNvidiaCaptureSettings,
+  isWindowMaximized: () => mainWindow?.isMaximized() ?? false,
   getMenuBarItems,
   getMenuBarMenu,
   clickMenuItem,
   downloadMediaUrl,
+  setCustomFfPath: ffmpeg.setCustomFfPath,
   // Loaded when first used, not at every start.
   fileTypeFromFile: async (path: string) => (await import('file-type/node')).fileTypeFromFile(path),
   focusWindow,
@@ -880,6 +945,41 @@ export type RemoteRpcApi = {
   [K in keyof RemoteApi]: Asyncify<RemoteApi[K]>;
 };
 
+/** Everything the page reads from this process before its first picture, in one message (renderer's startupInfo.ts). */
+const getStartupInfo = () => ({
+  appVersion: app.getVersion(),
+  appPath: app.getAppPath(),
+  platform,
+  arch,
+  isLinux,
+  isWindows,
+  isMac,
+  isDev,
+  lossyMode,
+  commonI18nOptions: i18nCommon.commonI18nOptions,
+  localesDir: i18nCommon.getLocalesDir(),
+  preferredSystemLanguages: app.getPreferredSystemLanguages(),
+  settingsJson: configStore.getSnapshotJson(),
+  dataDir: configStore.getDataDir(),
+  isMaximized: mainWindow?.isMaximized() ?? false,
+});
+
+export type StartupInfo = ReturnType<typeof getStartupInfo>;
+export type StartupInfoReply = { info: StartupInfo } | { error: string };
+
+ipcMain.on('get-startup-info', (event) => {
+  let reply: StartupInfoReply;
+  try {
+    reply = { info: getStartupInfo() };
+  } catch (err) {
+    // Always answered: the page waits for it, and would hang without one.
+    logger.error('Failed to get what the page needs to start', err);
+    reply = { error: err instanceof Error ? err.message : String(err) };
+  }
+  // eslint-disable-next-line no-param-reassign
+  event.returnValue = reply;
+});
+
 // using @electron/remote
 const remoteApiLegacy = {
   ffmpeg,
@@ -892,7 +992,8 @@ const remoteApiLegacy = {
   platform,
   arch,
   isDev,
-  lossyMode,
+  // Only known once the start has read it.
+  get lossyMode() { return lossyMode; },
   pathToFileURL,
 };
 

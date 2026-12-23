@@ -262,14 +262,6 @@ code.highlighted {
   background-color: var(--gray-10);
 }
 
-.segment-list-entry .selected {
-  display: none;
-}
-
-.segment-list-entry:hover .selected {
-  display: inherit;
-}
-
 .button-unstyled {
   all: unset;
   cursor: pointer;

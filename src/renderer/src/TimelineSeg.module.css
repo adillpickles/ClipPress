@@ -112,6 +112,33 @@
   box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 22%);
 }
 
+/* Advanced mode, cutting the segments away: they're striped like the above, and the one being worked on keeps a ring in
+   its own colour. */
+.cutAway.active .tint,
+.cutAway.active:hover .tint,
+:global(.dark-theme) .cutAway.active .tint {
+  box-shadow: inset 0 0 0 2px var(--clip-color);
+}
+
+/* What's kept between them, as a clip without a colour of its own. Clicks go to the lane. */
+.kept {
+  --clip-color: var(--gray-11);
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 10px;
+  /* Until the frames arrive, or without video. */
+  background: color-mix(in srgb, var(--gray-8) 45%, transparent);
+  pointer-events: none;
+}
+
+.kept .num {
+  background: var(--gray-11);
+  color: var(--gray-1);
+}
+
 .pill {
   position: absolute;
   z-index: 3;

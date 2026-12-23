@@ -94,13 +94,35 @@ function Marker({
 
 const fadeInFilmTile = fadeInArrivingFrame(styles['arriving']!);
 
-/** The filmstrip's tiles under [start, end] (the clip block is a window onto the strip), placed in the block. */
-function getClipTiles(tiles: readonly FilmTile[], start: number, end: number, toLanePercent: (t: number) => number, lanePx: number) {
-  const left = (toLanePercent(start) / 100) * lanePx;
-  const right = (toLanePercent(end) / 100) * lanePx;
+/** The filmstrip's tiles between two places on the lane (a clip block is a window onto the strip), placed in the block. */
+function getClipTiles(tiles: readonly FilmTile[], leftPercent: number, rightPercent: number, lanePx: number) {
+  const left = (leftPercent / 100) * lanePx;
+  const right = (rightPercent / 100) * lanePx;
   return tiles.flatMap((tile) => (tile.url != null && tile.left < right && tile.left + tile.width > left
     ? [{ key: tile.left, url: tile.url, left: tile.left - left, width: tile.width }]
     : []));
+}
+
+function Film({ tiles, loading }: { tiles: ReturnType<typeof getClipTiles>, loading: boolean }) {
+  return (
+    <div className={styles['film']} aria-hidden>
+      {tiles.map((tile) => (
+        <img key={tile.key} ref={loading ? fadeInFilmTile : undefined} src={tile.url} alt="" draggable={false} style={{ left: tile.left, width: tile.width }} />
+      ))}
+    </div>
+  );
+}
+
+/** The frames of a block that isn't a clip: a part kept between the segments cut away. */
+export function ClipFilm({ tiles, loading, leftPercent, rightPercent, lanePx }: {
+  tiles: readonly FilmTile[],
+  loading: boolean,
+  leftPercent: number,
+  rightPercent: number,
+  lanePx: number,
+}) {
+  const clipTiles = useMemo(() => getClipTiles(tiles, leftPercent, rightPercent, lanePx), [lanePx, leftPercent, rightPercent, tiles]);
+  return clipTiles.length > 0 ? <Film tiles={clipTiles} loading={loading} /> : null;
 }
 
 function Segment({
@@ -193,10 +215,10 @@ function Segment({
     };
   }, [getTimePercent, seg.end, seg.start, darkMode, excluded, isActive, speedBand]);
 
-  // Keeping clips: the clip shows its own frames in full colour (see TimelineSeg.module.css). Cutting them away, the
-  // faint block of the clip that's removed.
-  const simpleLook = !invertCutSegments;
-  const clipTiles = useMemo(() => (simpleLook ? getClipTiles(filmTiles, seg.start, seg.end, toLanePercent, lanePx) : []), [filmTiles, lanePx, seg.end, seg.start, simpleLook, toLanePercent]);
+  // The clip shows its own frames (see TimelineSeg.module.css), dimmed and striped when it's left out or cut away. The
+  // simple editor cutting them away has the faint block of the clip that's removed.
+  const simpleLook = !invertCutSegments || !simpleMode;
+  const clipTiles = useMemo(() => (simpleLook ? getClipTiles(filmTiles, toLanePercent(seg.start), toLanePercent(seg.end), lanePx) : []), [filmTiles, lanePx, seg.end, seg.start, simpleLook, toLanePercent]);
 
 
   const onContextMenuCapture = (event: ReactMouseEvent<HTMLElement>) => {
@@ -236,7 +258,7 @@ function Segment({
     const showSpeed = speed !== 1 && !speedBand;
     return (
       <motion.div
-        className={[styles['clip'], ...(picked && !isActive ? [styles['picked']] : []), ...(isActive ? [styles['active']] : []), ...(excluded ? [styles['excluded']] : [])].join(' ')}
+        className={[styles['clip'], ...(picked && !isActive ? [styles['picked']] : []), ...(isActive ? [styles['active']] : []), ...(excluded ? [styles['excluded']] : []), ...(invertCutSegments ? [styles['cutAway']] : [])].join(' ')}
         style={{
           ...colorVars,
           position: 'absolute',
@@ -264,13 +286,7 @@ function Segment({
         onContextMenuCapture={onContextMenuCapture}
         title={title}
       >
-        {hasFrames && (
-          <div className={styles['film']} aria-hidden>
-            {clipTiles.map((tile) => (
-              <img key={tile.key} ref={filmLoading ? fadeInFilmTile : undefined} src={tile.url} alt="" draggable={false} style={{ left: tile.left, width: tile.width }} />
-            ))}
-          </div>
-        )}
+        {hasFrames && <Film tiles={clipTiles} loading={filmLoading} />}
         <div className={styles['tint']} aria-hidden />
         {/* Just the number, or the number on a dark label with the name and speed. */}
         <span className={[styles['pill'], ...(!name && !showSpeed ? [styles['pillBare']] : []), ...(segNum < 9 ? [styles['oneDigit']] : [])].join(' ')}>

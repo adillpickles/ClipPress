@@ -7,8 +7,10 @@ import Button, { DialogButton } from './Button';
 import TextInput from './TextInput';
 import { useGenericDialogContext } from './GenericDialog';
 import styles from './ExpressionDialog.module.css';
+import lazyRemote from '../lazyRemote';
 
-const { shell } = window.require('@electron/remote');
+const remote = window.require('@electron/remote');
+const shell = lazyRemote(() => remote.shell);
 
 
 interface Props {

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 
 import { licensesUrl, thanksUrl, usageUrl, troubleshootingUrl, featureRequestUrl, websiteUrl } from '../common/constants.js';
 import formatVersion from '../common/formatVersion.js';
+import { getMenuBarLabels } from '../common/menuBar.js';
 import logger, { logFilePath } from './logger.js';
 import { getConfigPath } from './configStore.js';
 
@@ -37,13 +38,14 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
   /** Simple mode shows a short Clips menu and leaves the power tools to advanced mode. */
   simpleMode: boolean,
 }) => {
+  const names = getMenuBarLabels(t);
   const send = (channel: string) => () => mainWindow.webContents.send(channel);
   // An item running an app action: its id is the action's name, so the title bar's menu shows the action's real keys.
   const action = (label: string, channel: string): MenuItemConstructorOptions => ({ id: channel, label: esc(label), click: send(channel) });
 
   // The everyday clip actions, as a menu (simple mode's replacement for the Segments menu).
   const clipsMenu: MenuItemConstructorOptions = {
-    label: esc(t('Clips')),
+    label: esc(names.clips),
     submenu: [
       action(t('New clip'), 'addSegment'),
       action(t('Split clip at playhead'), 'splitCurrentSegment'),
@@ -66,7 +68,7 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
 
     {
-      label: esc(t('File')),
+      label: esc(names.file),
       submenu: [
         {
           id: 'openFilesDialog',
@@ -286,7 +288,7 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
     },
 
     {
-      label: esc(t('Edit')),
+      label: esc(names.edit),
       submenu: [
         // https://github.com/mifi/lossless-cut/issues/610
         // https://github.com/mifi/lossless-cut/issues/1183
@@ -330,7 +332,7 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
     },
 
     simpleMode ? clipsMenu : {
-      label: esc(t('Segments')),
+      label: esc(names.segments),
       submenu: [
         {
           label: esc(t('Create num segments')),
@@ -432,7 +434,7 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
     },
 
     {
-      label: esc(t('View')),
+      label: esc(names.view),
       submenu: [
         // The title bar has its own buttons for these.
         ...(process.platform === 'win32' && !simpleMode ? [
@@ -455,7 +457,7 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
     // Advanced mode's tools (timecodes, scene detection, keyframes). In the simple editor Join files… is in File, and
     // the two items for looking under the hood are in Help, beside the log file.
     ...(simpleMode ? [] : [{
-      label: esc(t('Tools')),
+      label: esc(names.tools),
       submenu: [
         {
           label: esc(t('Join files…')),
@@ -511,7 +513,7 @@ export default ({ app, mainWindow, newVersion, isStoreBuild, onCheckForUpdates, 
     }] satisfies MenuItemConstructorOptions[]),
     {
       role: 'help',
-      label: esc(t('Help')),
+      label: esc(names.help),
       submenu: [
         {
           label: esc(t('How to use')),

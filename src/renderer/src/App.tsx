@@ -31,6 +31,8 @@ import useFfmpegOperations, {
   OutputNotWritableError,
 } from './hooks/useFfmpegOperations';
 import useKeyframes from './hooks/useKeyframes';
+import useClipStartKeyframes from './hooks/useClipStartKeyframes';
+import useKeyframeStepper from './hooks/useKeyframeStepper';
 import useWaveform from './hooks/useWaveform';
 import useKeyboard from './hooks/useKeyboard';
 import useFileFormatState from './hooks/useFileFormatState';
@@ -48,6 +50,7 @@ import { UserSettingsContext, SegColorsContext, AppContext } from './contexts';
 import NoFileLoaded from './NoFileLoaded';
 import RecentFiles from './components/RecentFiles';
 import AppChrome from './AppChrome';
+import startupInfo from './startupInfo';
 import MediaSourcePlayer from './MediaSourcePlayer';
 import PreviewFailedCard from './components/PreviewFailedCard';
 import TopMenu from './TopMenu';
@@ -69,9 +72,10 @@ import { fitCropToRatio, getCropOutputSize, getCropShapeOptions, getCropShapeRat
 import type { CropShape, SegmentCrop } from './segmentCrop';
 import { getRotatedVideoDimensions } from './textOverlays';
 import { getArrangedPlaybackPieces } from './timelineMap';
-import { addQuietStretch, getAddedSoundFactor, getExportedClipTimes, getExportLength, getOutputTimeAt, getQuietFactor, hasExportSounds as hasSoundsToExport, removeQuietStretchAt } from './addedSounds';
-import { addedSoundBitrate, getSoundPlacement } from './soundMix';
-import putSoundsIntoExports from './exportSounds';
+import { addQuietStretch, getAddedSoundFactor, getExportedClipTimes, getExportLength, getExportSounds, getOutputTimeAt, getQuietFactor, hasExportSounds as hasSoundsToExport, removeQuietStretchAt } from './addedSounds';
+import type { ClipFileTime } from './soundMix';
+import { addedSoundBitrate, changesSound, getExportFileSounds, getSoundPlacement } from './soundMix';
+import putSoundsIntoExports, { readClipFileTimes } from './exportSounds';
 import useAddedSoundsPreview from './hooks/useAddedSoundsPreview';
 import { getShapedVideoStream } from './sizeLimitedResolution';
 import VolumeControl from './components/VolumeControl';
@@ -189,6 +193,7 @@ import {
   trashFile,
   appVersion,
   unlinkWithRetry,
+  showItemInFolder,
 } from './util';
 import getSwal, { errorToast, showPlaybackFailedMessage } from './swal';
 import { addRecentFile, removeRecentFile } from './util/recentFiles';
@@ -398,9 +403,7 @@ const {
   dirname,
 } = window.require('path');
 
-const { lossyMode, isLinux } = window
-  .require('@electron/remote')
-  .require('./index.js');
+const { lossyMode, isLinux } = startupInfo;
 // The page's own (not main's through remote, two blocking round trips each time the video's address is made).
 const { pathToFileURL } = window.require('url');
 
@@ -773,7 +776,6 @@ function App() {
     remove: keyBindingByAction['removeSelectedClips']?.keys,
     add: keyBindingByAction['addSegment']?.keys,
     removeCutpoint: keyBindingByAction['removeCurrentCutpoint']?.keys,
-    split: keyBindingByAction['splitCurrentSegment']?.keys,
     invertSelection: keyBindingByAction['invertSelectedSegments']?.keys,
   }), [keyBindingByAction]);
   const batchTipKeys = useMemo(() => ({
@@ -872,6 +874,7 @@ function App() {
   const {
     timecodePlaceholder,
     formatTimecode,
+    formatTime,
     formatTimeAndFrames,
     parseTimecode,
     getFrameCount,
@@ -1534,11 +1537,13 @@ function App() {
   const hasSegmentVolumeChanges = segmentsOrInverse.selected.some((segment) => isClipVolumeChanged(segment));
   // Clip volumes play through the native player too (with the FFmpeg-assisted player they're only in the export).
   const previewClipVolumes = useMemo<PreviewClipVolume[]>(() => {
-    const quiet = !invertCutSegments ? sounds.recordingQuiet : [];
-    if (invertCutSegments || (quiet.length === 0 && !cutSegments.some((segment) => segment.end != null && isClipVolumeChanged(segment)))) return [];
+    const quiet = sounds.recordingQuiet;
+    // Clips that are cut away have no volume of their own.
+    const louder = invertCutSegments ? [] : cutSegments;
+    if (quiet.length === 0 && !louder.some((segment) => segment.end != null && isClipVolumeChanged(segment))) return [];
     // Where clips overlap, the same one wins as for the speed preview: the selected clip, then the first one.
-    const active = cutSegments[currentSegIndexSafe];
-    const ordered = active != null ? [active, ...cutSegments.filter((segment) => segment !== active)] : cutSegments;
+    const active = louder[currentSegIndexSafe];
+    const ordered = active != null ? [active, ...louder.filter((segment) => segment !== active)] : louder;
     const clipVolumes = ordered.flatMap((segment) => (segment.end != null
       ? [{ start: segment.start, end: segment.end, factor: getPreviewGainFactor(combineAudioGain(undefined, segment)) }]
       : []));
@@ -1771,37 +1776,72 @@ function App() {
    * After an export: the added sounds and the recording's quiet stretches go into the files written, a file per clip
    * with its clip's stretch of the finished video, a joined one with all of it.
    */
-  const hasExportSounds = hasSoundsToExport(sounds, invertCutSegments);
+  const exportSounds = useMemo(() => getExportSounds(sounds, invertCutSegments), [invertCutSegments, sounds]);
+  const hasExportSounds = hasSoundsToExport(exportSounds);
   /** The clips an export writes, in the finished video's time: the whole recording when no clip was made. */
   const getExportSoundClips = useCallback((segments: readonly SegmentToExport[]) => getExportedClipTimes(segments.length > 0
     ? segments.map((segment, index) => ({ ...segment, segId: String(index) }))
     : [{ segId: '0', start: 0, end: fileDuration }]), [fileDuration]);
-  /** Resolves with the new size of each file the sounds were put into. */
-  const putExportSounds = useCallback(async ({ segments, files, merged, signal, warnings, maxBytes }: {
+  /** The clips' files, measured for the sounds: read before a join deletes them. Nothing to read without sounds. */
+  const readExportClipFiles = useCallback(async (segments: readonly SegmentToExport[], files: readonly Pick<ExportedFile, 'path' | 'startsEarlyBy'>[]) => {
+    const clips = getExportSoundClips(segments);
+    if (!hasExportSounds || files.length !== clips.length) return undefined;
+    return readClipFileTimes(files.map(({ path, startsEarlyBy }, index) => ({ path, startsEarlyBy, clipLength: (clips[index]!.outEnd - clips[index]!.outStart) / outputPlaybackRate })));
+  }, [getExportSoundClips, hasExportSounds, outputPlaybackRate]);
+  /** Which clips' files get a sound put in or a part muted, as far as is known before they're made. */
+  const getClipsWithSounds = useCallback((segments: readonly SegmentToExport[]) => {
+    if (!hasExportSounds) return [];
+    const clips = getExportSoundClips(segments);
+    // A copied clip brings along what's before it, back to a keyframe: seconds at most.
+    const lead = 20;
+    const files = clips.map(({ outStart, outEnd }) => ({ duration: ((outEnd - outStart) / outputPlaybackRate) + lead, clipStart: lead }));
+    return getExportFileSounds({ clips, sounds: exportSounds.added, files, playbackRate: outputPlaybackRate }).perClip.map((file) => changesSound({ ...file, recordingQuiet: exportSounds.recordingQuiet }));
+  }, [exportSounds, getExportSoundClips, hasExportSounds, outputPlaybackRate]);
+  /** Resolves with the new size of each file the sounds were put into, and whether some are missing from the export. */
+  const putExportSounds = useCallback(async ({ segments, files, clipFiles, joinsClipFiles = true, merged, waiting, signal, warnings, maxBytes }: {
     segments: readonly SegmentToExport[],
     /** One per clip, in the same order (left out when they aren't). */
     files: readonly { path: string, created: boolean }[],
+    /** The clips' files as they really are (`readExportClipFiles`), for cuts that don't start with the clip. */
+    clipFiles?: Promise<readonly ClipFileTime[] | undefined> | undefined,
+    /** Whether the joined file is made of those files (not from the recording again, as Fit a file size does). */
+    joinsClipFiles?: boolean | undefined,
     merged: { path: string, created: boolean } | undefined,
+    /** The written files still without their sounds: empty afterwards, or on Cancel the ones it didn't get to. */
+    waiting: Set<string>,
     signal: AbortSignal,
     warnings: Set<string>,
     /** Fit a file size: what each file may weigh. */
     maxBytes?: number | undefined,
   }) => {
     const sizes = new Map<string, number>();
-    if (!hasExportSounds) return sizes;
-    const clips = getExportSoundClips(segments);
-    const perClip = files.length === clips.length ? files.flatMap((file, index) => (file.created && file !== merged ? [{ path: file.path, window: clips[index]!, maxBytes }] : [])) : [];
-    const joined = merged?.created ? [{ path: merged.path, window: { outStart: 0, outEnd: getExportLength(clips) }, maxBytes }] : [];
+    if (!hasExportSounds) return { sizes, incomplete: false };
     try {
-      return await putSoundsIntoExports({ files: [...perClip, ...joined], sounds: sounds.added, recordingQuiet: sounds.recordingQuiet, clips, signal, sizes });
+      const clips = getExportSoundClips(segments);
+      const clipFileTimes = await clipFiles;
+      const getPlaced = (fileTimes: typeof clipFileTimes) => getExportFileSounds({ clips, sounds: exportSounds.added, files: fileTimes, playbackRate: outputPlaybackRate });
+      const placed = getPlaced(clipFileTimes);
+      const perClip = files.length === clips.length ? files.flatMap((file, index) => (file.created && file !== merged ? [{ ...placed.perClip[index]!, path: file.path, maxBytes }] : [])) : [];
+      const joined = merged?.created ? [{ ...(joinsClipFiles ? placed : getPlaced(undefined)).joined, path: merged.path, maxBytes }] : [];
+      const changed = [...perClip, ...joined].filter((file) => changesSound({ ...file, recordingQuiet: exportSounds.recordingQuiet }));
+      waiting.clear();
+      changed.forEach(({ path }) => waiting.add(path));
+      await putSoundsIntoExports({ files: changed, recordingQuiet: exportSounds.recordingQuiet, preserveMovData, signal, sizes });
+      waiting.clear();
+      return { sizes, incomplete: false };
     } catch (err) {
-      if (signal.aborted) throw err;
+      if (signal.aborted) {
+        [...sizes.keys()].forEach((path) => waiting.delete(path));
+        throw err;
+      }
+      // Kept, and the result says what's missing.
+      waiting.clear();
       console.error('Putting the sounds into the export failed', err);
       warnings.add(i18n.t('The added sound or a quiet stretch is missing from the export.'));
       // The files remade before the one that failed keep their new sizes.
-      return sizes;
+      return { sizes, incomplete: true };
     }
-  }, [getExportSoundClips, hasExportSounds, sounds.added, sounds.recordingQuiet]);
+  }, [exportSounds, getExportSoundClips, hasExportSounds, outputPlaybackRate, preserveMovData]);
   /**
    * Fit a file size, for a file that gets no sound of its own (the recording's sound off, or it has none): megabytes to
    * leave for the added sounds that go into it afterwards, so the file still fits.
@@ -1810,11 +1850,11 @@ function App() {
     if (!hasExportSounds) return 0;
     const clips = getExportSoundClips(segments);
     const window = clipIndex != null ? clips[clipIndex] : { outStart: 0, outEnd: getExportLength(clips) };
-    if (window == null || !sounds.added.some((sound) => getAddedSoundFactor(sound) > 0 && getSoundPlacement(sound, window) != null)) return 0;
+    if (window == null || !exportSounds.added.some((sound) => getAddedSoundFactor(sound) > 0 && getSoundPlacement(sound, window) != null)) return 0;
     const room = ((addedSoundBitrate * (window.outEnd - window.outStart)) / 8 / bytesPerMb) * 1.03;
     // Never more than half: a long clip in a tiny file gets a smaller sound instead (exportSounds.ts).
     return Math.min(room, limitMb / 2);
-  }, [getExportSoundClips, hasExportSounds, sounds.added]);
+  }, [exportSounds.added, getExportSoundClips, hasExportSounds]);
 
   const toggleSegmentSpeedControls = useCallback(() => {
     if (currentCutSeg != null) toggleSpeedControlsForSegment(currentCutSeg.segId);
@@ -2128,11 +2168,8 @@ function App() {
     [maybeCreateFullLengthSegment],
   );
 
-  // For the colour of the advanced Segments panel's split button; the simple editor doesn't show it.
-  const firstSegmentAtCursor = useTimeSelector(timeStore, ({ commandedTime }) => (simpleMode ? undefined : cutSegments[findSegmentsAtCursor(commandedTime)[0] ?? -1]));
-
-  // Simple mode's Split button: the playhead has to be inside a clip, not on its edge, where splitting does nothing.
-  // Uses the same time and clip as splitCurrentSegment.
+  // The Split button: the playhead has to be inside a clip, not on its edge, where splitting does nothing.
+  // Asked with the same time and clip as splitCurrentSegment.
   const canSplitAt = useCallback((time: number) => {
     const segment = cutSegments[findSegmentsAtCursor(time)[0] ?? -1];
     return segment?.end != null && time > segment.start && time < segment.end;
@@ -2597,9 +2634,8 @@ function App() {
     keyframeByNumber,
     readAllKeyframes,
   } = useKeyframes({
-    // Simple mode doesn't show keyframes, so they're read once the recording has opened; advanced mode marks them on
-    // the timeline, so at once.
-    keyframesEnabled: keyframesEnabled && (!simpleMode || !openWorkPending),
+    // The simple editor doesn't show them: it only needs the ones before the clips, below.
+    keyframesEnabled: keyframesEnabled && !simpleMode,
     filePath,
     timeStore,
     videoStream: activeVideoStream,
@@ -2611,10 +2647,19 @@ function App() {
     setMaxKeyframes,
     handleError,
   });
+  const { clipStartKeyframes, findClipStartKeyframe } = useClipStartKeyframes({
+    enabled: simpleMode && keyframesEnabled && exportConfirmOpen,
+    filePath,
+    formatName: mainFileFormat?.format_name,
+    videoStream: activeVideoStream,
+    clips: segmentsToExport,
+  });
   const { waveforms, overviewWaveform, renderOverviewWaveform } = useWaveform({
     filePath,
+    formatName: mainFileFormat?.format_name,
     timeStore,
-    waveformEnabled,
+    // The simple editor has no lane for it (it draws its own): only the full-screen one shows there.
+    waveformEnabled: simpleMode ? bigWaveformEnabled : waveformEnabled,
     audioStream: activeAudioStreams[0],
     ffmpegExtractWindow,
     fileDuration,
@@ -3662,18 +3707,20 @@ function App() {
    * and the recording only closes once the result is dismissed, so the next clip is one click away.
    */
   // A batch running ("Export N edited"): each recording's export adds its files here instead of showing its own result.
-  const exportBatchRef = useRef<{ exported: string[], failed: string[], warnings: string[], cancelled: boolean }>();
+  const exportBatchRef = useRef<{ exported: string[], sizes: Map<string, number>, failed: string[], warnings: string[], cancelled: boolean }>();
 
-  const finishExport = useCallback(({ exportedPaths, warnings, mergedPath, closeAfter, showResult }: {
+  const finishExport = useCallback(({ exportedPaths, sizes, warnings, mergedPath, closeAfter, showResult }: {
     exportedPaths: string[],
+    sizes: ReadonlyMap<string, number>,
     warnings: string[],
     mergedPath?: string | undefined,
     closeAfter: boolean,
-    showResult: (extras: { autoCopied?: Promise<boolean> | undefined, nextClipName?: string | undefined, mergedPath?: string | undefined, originalPath?: string | undefined }) => Promise<'next' | undefined>,
+    showResult: (extras: { sizes: ReadonlyMap<string, number>, autoCopied?: Promise<boolean> | undefined, nextClipName?: string | undefined, mergedPath?: string | undefined, originalPath?: string | undefined }) => Promise<'next' | undefined>,
   }) => {
     const batch = exportBatchRef.current;
     if (batch != null) {
       batch.exported.push(...exportedPaths);
+      sizes.forEach((size, path) => batch.sizes.set(path, size));
       // Each recording's warnings show on the one result, under its name.
       if (filePath != null) batch.warnings.push(...warnings.map((warning) => `${basename(filePath)}: ${warning}`));
       setBatchProtectedPaths((paths) => [...paths, ...exportedPaths]);
@@ -3687,7 +3734,7 @@ function App() {
       })
       : undefined;
     const next = exportedPaths.length > 0 ? offeredNextClip : undefined;
-    const result = hideAllNotifications ? undefined : showResult({ autoCopied, nextClipName: next?.name, mergedPath, originalPath: filePath });
+    const result = hideAllNotifications ? undefined : showResult({ sizes, autoCopied, nextClipName: next?.name, mergedPath, originalPath: filePath });
     if (result == null || next == null) {
       if (closeAfter) closeCurrentFileAfterExport();
       return;
@@ -3706,12 +3753,14 @@ function App() {
   const keepNonEmptyExports = useCallback(async (paths: string[], warnings: Set<string>) => {
     const sizes = await Promise.all(paths.map(async (path) => lstat(path).then((stats: { size: number }) => Number(stats.size), () => undefined)));
     const empty = paths.filter((_path, index) => sizes[index] != null && sizes[index]! < emptyExportBytes);
-    if (empty.length === 0) return { kept: paths, removedAny: false };
+    // For the result, which shows them.
+    const keptSizes = new Map(paths.flatMap((path, index) => (sizes[index] != null ? [[path, sizes[index]!] as const] : [])));
+    if (empty.length === 0) return { kept: paths, sizes: keptSizes, removedAny: false };
     await tryDeleteFiles(empty);
     if (empty.length === paths.length) throw new EmptyExportError();
     for (const path of empty) warnings.add(i18n.t('{{file}} came out empty and was removed.', { file: basename(path) }));
     // A file removed: not every planned file was made, so the original is never recycled for this export.
-    return { kept: paths.filter((path) => !empty.includes(path)), removedAny: true };
+    return { kept: paths.filter((path) => !empty.includes(path)), sizes: keptSizes, removedAny: true };
   }, [tryDeleteFiles]);
 
   /**
@@ -3767,7 +3816,7 @@ function App() {
    * written and checked, only through the Recycle Bin, and never if the original changed during the export.
    * Returns whether the recording was closed for it.
    */
-  const recycleOriginalAfterExport = useCallback(async ({ wanted, exportSignal, cleanupAfter, sourcePath, sourceIdentity, allPlannedCreated, soundLeftOut, exportedPaths, notices, warnings, highlights }: {
+  const recycleOriginalAfterExport = useCallback(async ({ wanted, exportSignal, cleanupAfter, sourcePath, sourceIdentity, allPlannedCreated, soundLeftOut, soundsIncomplete, exportedPaths, notices, warnings, highlights }: {
     wanted: boolean,
     /** The export's Cancel: pressed at any point, the original stays. */
     exportSignal: AbortSignal,
@@ -3778,6 +3827,8 @@ function App() {
     allPlannedCreated: boolean,
     /** The recording's sound couldn't go into the export: the original is the only place that has it. */
     soundLeftOut: boolean,
+    /** An added sound or a quiet stretch couldn't go into the export: it has to be made again from the original. */
+    soundsIncomplete: boolean,
     exportedPaths: string[],
     notices: Set<string>,
     warnings: Set<string>,
@@ -3797,6 +3848,11 @@ function App() {
     }
     if (soundLeftOut) {
       keptNotices.add(i18n.t("The original recording was kept, because its sound isn't in the export."));
+      return false;
+    }
+    if (soundsIncomplete) {
+      // Why is the warning beside it.
+      keptNotices.add(i18n.t('The original recording was kept.'));
       return false;
     }
     // Cancel works throughout: the original is kept unless everything below runs to the end.
@@ -4455,16 +4511,25 @@ function App() {
     // The clip files a merged-only export has written, deleted again if it fails or is cancelled before the merge.
     const mergePartsWritten: string[] = [];
     const onMergePartWritten = (path: string) => { mergePartsWritten.push(path); };
+    // Written files whose added sounds and muted parts aren't in yet: they'd look finished, so they go if the export stops.
+    const waitingForSounds = new Set<string>();
+    const onFileWritten = (path: string) => { if (hasExportSounds) waitingForSounds.add(path); };
+    // Finished clips that get no sound stay whatever happens to the others.
+    const clipsWithSounds = getClipsWithSounds(segmentsToExport);
+    const onClipFileWritten = (path: string, index: number) => {
+      if (clipsWithSounds[index] !== false) onFileWritten(path);
+      if (willMerge && autoDeleteMergedSegments) onMergePartWritten(path);
+    };
     // With Overwrite off, a clip file already there is kept rather than written, but it may be an earlier export with
     // other edits: the merge gets a fresh cut of that clip instead, on a free name, deleted again after the merge.
     // That name is never the merged file's own.
     const getMergeInputs = async (outFiles: ExportedFile[], cutFileNames: string[], mergedOutFilePath: string, cutAgain: (segments: typeof segmentsToExport, fileNames: string[]) => Promise<ExportedFile[]>) => {
       const skipped = outFiles.flatMap((file, index) => (file.created ? [] : [index]));
-      if (skipped.length === 0) return { segmentPaths: outFiles.map((file) => file.path), freshParts: [] };
+      if (skipped.length === 0) return { parts: outFiles, freshParts: [] };
       const isMergedName = (name: string) => pathJoin(outputDir, name).toLowerCase() === pathJoin(mergedOutFilePath).toLowerCase();
       const partNames = await getMergePartNames(skipped.map((index) => cutFileNames[index]!), async (name) => isMergedName(name) || isOutputNameTaken(name));
       const freshParts = await cutAgain(skipped.map((index) => segmentsToExport[index]!), partNames);
-      return { segmentPaths: outFiles.map((file, index) => freshParts[skipped.indexOf(index)]?.path ?? file.path), freshParts };
+      return { parts: outFiles.map((file, index) => freshParts[skipped.indexOf(index)] ?? file), freshParts };
     };
     // Cancel stops the FFmpeg running then; between steps it's caught here, so the next step doesn't start.
     const exportAbort = new AbortController();
@@ -4549,6 +4614,7 @@ function App() {
           );
         }
 
+        const fittedClipsWithSounds = getClipsWithSounds(sizeLimitedSegmentsForExport);
         const results: SizeLimitedExecutionResult[] = [];
         const shouldProduceSeparateOutputs = !willMerge || !autoDeleteMergedSegments;
         const totalJobs = (shouldProduceSeparateOutputs
@@ -4658,6 +4724,7 @@ function App() {
                 filePath,
                 signal,
                 sideBySide,
+                readStart: hasExportSounds,
                 gpuAcceleration: exportGpuAcceleration,
                 outPath,
                 segment,
@@ -4696,6 +4763,7 @@ function App() {
                 onProgress: (jobProgress, metadata) => updateJobProgress({ jobIndex: index, jobProgress, metadata }),
               });
               jobProgresses.set(index, 1);
+              if (result.created && fittedClipsWithSounds[index] !== false) onFileWritten(result.path);
               return result;
             } finally {
               runningJobs.delete(index);
@@ -4793,13 +4861,18 @@ function App() {
             onProgress: (jobProgress, metadata) => updateJobProgress({ jobIndex: mergedJobIndex, jobProgress, metadata }),
           });
           results.push(mergedResult);
+          if (mergedResult.created) onFileWritten(mergedResult.path);
         }
 
         // The sounds go in before the files are named after their sizes; each remade file's size is what it is now.
-        const remadeSizes = await putExportSounds({
+        const clipFileResults = shouldProduceSeparateOutputs ? results.slice(0, sizeLimitedSegmentsForExport.length) : [];
+        const { sizes: remadeSizes, incomplete: soundsIncomplete } = await putExportSounds({
           segments: sizeLimitedSegmentsForExport,
-          files: shouldProduceSeparateOutputs ? results.slice(0, sizeLimitedSegmentsForExport.length) : [],
+          files: clipFileResults,
+          clipFiles: readExportClipFiles(sizeLimitedSegmentsForExport, clipFileResults),
+          joinsClipFiles: false,
           merged: willMerge ? results.at(-1) : undefined,
+          waiting: waitingForSounds,
           signal: exportAbort.signal,
           warnings,
           maxBytes: quality.sizeLimitMb * bytesPerMb,
@@ -4830,7 +4903,7 @@ function App() {
         );
         appendSizeLimitedResultNotices(finalizedResults, notices, warnings, !exportGpuAcceleration);
 
-        const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(finalizedResults.filter((result) => result.created).map((result) => result.path), warnings);
+        const { kept: exportedPaths, sizes: exportedSizes, removedAny: removedEmptyExports } = await keepNonEmptyExports(finalizedResults.filter((result) => result.created).map((result) => result.path), warnings);
 
         if (firstCreatedResult != null && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
 
@@ -4845,6 +4918,7 @@ function App() {
         if (simpleMode && resultSummary.skippedCount > 0) highlights.add(i18n.t('A file with that name was already there, so it was kept.'));
         const closedForRecycling = await recycleOriginalAfterExport({
           soundLeftOut: soundsLeftOutWarning != null,
+          soundsIncomplete,
           highlights,
           wanted: shouldRecycleOriginalAfterExport(trashSourceAfterExport, askedForCleanup, newCleanupChoices),
           exportSignal: exportAbort.signal,
@@ -4869,9 +4943,10 @@ function App() {
         const mergedFinal = willMerge ? finalizedResults.at(-1) : undefined;
         finishExport({
           exportedPaths,
+          sizes: exportedSizes,
           warnings: [...warnings],
           mergedPath: mergedFinal?.created ? mergedFinal.path : undefined,
-          closeAfter: shouldCloseAfterExport({ cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
+          closeAfter: shouldCloseAfterExport({ simpleMode, cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
           showResult: (extras) => openSizeLimitedFinishedDialog({
             filePaths: exportedPaths,
             warnings: [...warnings],
@@ -4973,7 +5048,7 @@ function App() {
         // Read here, where they're known to be set: the closure below can't see that.
         const { index: videoStreamIndex, width: videoWidth, height: videoHeight } = textPicture;
         const videoFormat: Pick<FFprobeStream, 'codec_name' | 'pix_fmt'> = textPicture;
-        const cutWithTexts = (segments: typeof segmentsToExport, names: string[], onClipWritten: ((path: string) => void) | undefined) => cutMultipleWithTextOverlays({
+        const cutWithTexts = (segments: typeof segmentsToExport, names: string[], onClipWritten: ((path: string, index: number) => void) | undefined) => cutMultipleWithTextOverlays({
           outputDir,
           segments,
           cutFileNames: names,
@@ -5018,6 +5093,7 @@ function App() {
 
         let mergedOutFilePath: string | undefined;
         let mergedResult: ExportedFile | undefined;
+        let clipFiles: ReturnType<typeof readExportClipFiles> | undefined;
         if (oneRunJoin != null) {
           mergedOutFilePath = await getMergedOutPath();
           mergedResult = await joinWithTextOverlays({
@@ -5038,9 +5114,10 @@ function App() {
             onProgress: setProgress,
             signal: exportAbort.signal,
           });
+          if (mergedResult.created) onFileWritten(mergedResult.path);
         }
         // The one file made stands for the clips in the checks below: it's what this export set out to write.
-        const outFiles = mergedResult != null ? [mergedResult] : await cutWithTexts(segmentsToExport, cutFileNames, willMerge && autoDeleteMergedSegments ? onMergePartWritten : undefined);
+        const outFiles = mergedResult != null ? [mergedResult] : await cutWithTexts(segmentsToExport, cutFileNames, onClipFileWritten);
 
         if (willMerge && oneRunJoin == null) {
           exportAbort.signal.throwIfAborted();
@@ -5049,11 +5126,16 @@ function App() {
 
           mergedOutFilePath = await getMergedOutPath();
 
-          const { segmentPaths, freshParts } = await getMergeInputs(outFiles, cutFileNames, mergedOutFilePath, (segments, names) => cutWithTexts(segments, names, onMergePartWritten));
+          const { parts, freshParts } = await getMergeInputs(outFiles, cutFileNames, mergedOutFilePath, (segments, names) => cutWithTexts(segments, names, onMergePartWritten));
+          // Read while the parts are there: they're deleted once joined.
+          clipFiles = readExportClipFiles(segmentsToExport, parts);
+          await clipFiles;
           mergedResult = await concatCutSegments({
+            // Encoded, so each is exactly as long as its clip.
+            partDurations: parts.length === segmentsToExport.length ? segmentsToExport.map((segment) => getSegmentOutputDuration(segment, outputPlaybackRate, fileDuration)) : undefined,
             customOutDir,
             outFormat: fileFormat,
-            segmentPaths,
+            segmentPaths: parts.map(({ path }) => path),
             ffmpegExperimental,
             preserveMovData,
             movFastStart,
@@ -5064,6 +5146,7 @@ function App() {
             signal: exportAbort.signal,
             alsoProtect: exportProtectedPaths,
           });
+          if (mergedResult.created) onFileWritten(mergedResult.path);
 
           const createdOutFiles = outFiles.flatMap((file) => (file.created ? [file.path] : []));
           await tryDeleteFiles(freshParts.flatMap((file) => (file.created ? [file.path] : [])));
@@ -5104,8 +5187,8 @@ function App() {
           }
         }
 
-        await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, merged: mergedResult, signal: exportAbort.signal, warnings });
-        const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
+        const { incomplete: soundsIncomplete } = await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, clipFiles: clipFiles ?? readExportClipFiles(segmentsToExport, outFiles), merged: mergedResult, waiting: waitingForSounds, signal: exportAbort.signal, warnings });
+        const { kept: exportedPaths, sizes: exportedSizes, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
 
         if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
 
@@ -5120,6 +5203,7 @@ function App() {
         if (simpleMode && outFiles.some((file) => !file.created)) highlights.add(i18n.t('A file with that name was already there, so it was kept.'));
         const closedForRecycling = await recycleOriginalAfterExport({
           soundLeftOut: soundsLeftOutWarning != null,
+          soundsIncomplete,
           highlights,
           wanted: shouldRecycleOriginalAfterExport(trashSourceAfterExport, askedForCleanup, newCleanupChoices),
           exportSignal: exportAbort.signal,
@@ -5142,9 +5226,10 @@ function App() {
         if (!hideAllNotifications) showOsNotification(i18n.t(exportedPaths.length > 0 ? 'Export finished' : 'No new files were written'));
         finishExport({
           exportedPaths,
+          sizes: exportedSizes,
           warnings: [...warnings],
           mergedPath: mergedResult?.created ? mergedResult.path : undefined,
-          closeAfter: shouldCloseAfterExport({ cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
+          closeAfter: shouldCloseAfterExport({ simpleMode, cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
           showResult: (extras) => openCutFinishedDialog({
             filePaths: exportedPaths,
             warnings: [...warnings],
@@ -5217,7 +5302,7 @@ function App() {
       // throw (() => { const err = new Error('test'); err.code = 'ENOENT'; return err; })();
       exportAbort.signal.throwIfAborted();
       setExportWorking({ text: getCuttingText(segmentsToExport.length), detailText: withQuickExportLabel(undefined), phase: 'cutting' });
-      const cutClips = (segments: typeof segmentsToExport, names: string[], onClipWritten: ((path: string) => void) | undefined) => (soundOnly != null ? cutSoundOnlyClips({
+      const cutClips = (segments: typeof segmentsToExport, names: string[], onClipWritten: ((path: string, index: number) => void) | undefined) => (soundOnly != null ? cutSoundOnlyClips({
         outputDir,
         segments,
         fileDuration,
@@ -5254,15 +5339,17 @@ function App() {
         paramsByStreamId,
         chapters: chaptersToAdd,
         detectedFps,
+        readStarts: hasExportSounds,
         // From all the clips, so a fresh cut for the merge gets the same audio as the others.
         encodeAllAudio: willMerge && segmentsToExport.some((segment) => isClipVolumeChanged(segment)),
         signal: exportAbort.signal,
         onClipWritten,
       }));
-      const outFiles = await cutClips(segmentsToExport, cutFileNames, willMerge && autoDeleteMergedSegments ? onMergePartWritten : undefined);
+      const outFiles = await cutClips(segmentsToExport, cutFileNames, onClipFileWritten);
 
       let mergedOutFilePath: string | undefined;
       let mergedResult: ExportedFile | undefined;
+      let clipFiles: ReturnType<typeof readExportClipFiles> | undefined;
 
       if (willMerge) {
         console.log(
@@ -5297,11 +5384,14 @@ function App() {
         invariant(fileName != null);
         mergedOutFilePath = getOutPath({ customOutDir, filePath, fileName });
 
-        const { segmentPaths, freshParts } = await getMergeInputs(outFiles, cutFileNames, mergedOutFilePath, (segments, names) => cutClips(segments, names, onMergePartWritten));
+        const { parts, freshParts } = await getMergeInputs(outFiles, cutFileNames, mergedOutFilePath, (segments, names) => cutClips(segments, names, onMergePartWritten));
+        // Read while the parts are there: they're deleted once joined.
+        clipFiles = readExportClipFiles(segmentsToExport, parts);
+        await clipFiles;
         mergedResult = await concatCutSegments({
           customOutDir,
           outFormat: soundOnly?.format ?? fileFormat,
-          segmentPaths,
+          segmentPaths: parts.map(({ path }) => path),
           ffmpegExperimental,
           preserveMovData,
           movFastStart,
@@ -5312,6 +5402,7 @@ function App() {
           signal: exportAbort.signal,
           alsoProtect: exportProtectedPaths,
         });
+        if (mergedResult.created) onFileWritten(mergedResult.path);
 
         // don't delete existing files that were not created by losslesscut now (due to overwrite disabled) https://github.com/mifi/lossless-cut/issues/2436
         const createdOutFiles = outFiles.flatMap((f) => (f.created ? [f.path] : []));
@@ -5376,8 +5467,8 @@ function App() {
       if (outFiles.some((file) => file.created) && areWeCutting) notices.add(i18n.t('Cutpoints may be inaccurate.'));
 
       // Note: this should be after cleanup, so we don't accidentally open two dialogs at the same time, leading to error *and* success dialog simultaneously https://github.com/mifi/lossless-cut/issues/2609
-      await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, merged: mergedResult, signal: exportAbort.signal, warnings });
-      const { kept: exportedPaths, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
+      const { incomplete: soundsIncomplete } = await putExportSounds({ segments: segmentsToExport, files: autoDeleteMergedSegments && mergedResult?.created === true ? [] : outFiles, clipFiles: clipFiles ?? readExportClipFiles(segmentsToExport, outFiles), merged: mergedResult, waiting: waitingForSounds, signal: exportAbort.signal, warnings });
+      const { kept: exportedPaths, sizes: exportedSizes, removedAny: removedEmptyExports } = await keepNonEmptyExports(getWrittenExportPaths({ files: outFiles, merged: mergedResult, deletedSegments: autoDeleteMergedSegments && mergedResult?.created === true }), warnings);
 
       if ((outFiles.some((file) => file.created) || mergedResult?.created) && simpleMode && !prefersReducedMotion && exportBatchRef.current == null) shootConfetti();
 
@@ -5392,6 +5483,7 @@ function App() {
       if (simpleMode && outFiles.some((file) => !file.created)) highlights.add(i18n.t('A file with that name was already there, so it was kept.'));
       const closedForRecycling = await recycleOriginalAfterExport({
         soundLeftOut: soundsLeftOutWarning != null,
+        soundsIncomplete,
         highlights,
         wanted: shouldRecycleOriginalAfterExport(trashSourceAfterExport, askedForCleanup, newCleanupChoices),
         exportSignal: exportAbort.signal,
@@ -5414,9 +5506,10 @@ function App() {
       if (!hideAllNotifications) showOsNotification(i18n.t(exportedPaths.length > 0 ? 'Export finished' : 'No new files were written'));
       finishExport({
         exportedPaths,
+        sizes: exportedSizes,
         warnings: [...warnings],
         mergedPath: mergedResult?.created ? mergedResult.path : undefined,
-        closeAfter: shouldCloseAfterExport({ cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
+        closeAfter: shouldCloseAfterExport({ simpleMode, cleanupChoices, cleanupRan: newCleanupChoices != null, closedForRecycling, exportedCount: exportedPaths.length }),
         showResult: (extras) => openCutFinishedDialog({
           filePaths: exportedPaths,
           warnings: [...warnings],
@@ -5435,8 +5528,8 @@ function App() {
     } catch (err) {
       emitEvent({ eventName: 'export-complete' });
 
-      // A merged-only export that stopped part way: the clip files it wrote go.
-      if (mergePartsWritten.length > 0) await tryDeleteFiles(mergePartsWritten);
+      // An export that stopped part way: a merged-only one's clip files go, and the files still without their sounds.
+      await tryDeleteFiles([...new Set([...mergePartsWritten, ...waitingForSounds])]);
 
       if (isAbortedError(err)) {
         // Cancel stops a batch too, not only this recording's export.
@@ -5557,7 +5650,9 @@ function App() {
     preserveMetadataOnMerge,
     preserveMovData,
     prefersReducedMotion,
+    getClipsWithSounds,
     putExportSounds,
+    readExportClipFiles,
     resolveSafeOutPaths,
     setWorking,
     segmentsOrInverse.selected,
@@ -5673,15 +5768,17 @@ function App() {
             video,
           });
 
-        if (simpleMode && !prefersReducedMotion) shootConfetti();
         if (!hideAllNotifications) {
-          openExportFinishedDialog({
-            filePath: outPath,
-            children: (
-              <div style={{ wordWrap: 'break-word' }}>
-                {i18n.t('Screenshot captured to:')} {outPath}
-              </div>
-            ),
+          // Not awaited: the message stays up while the editing goes on.
+          getSwal().toast.fire({
+            icon: 'success',
+            title: i18n.t('Frame saved'),
+            timer: 5000,
+            showConfirmButton: true,
+            confirmButtonText: i18n.t('Show in folder'),
+            customClass: { popup: 'clippress-toast clippress-toast-action' },
+          }).then(({ isConfirmed }) => {
+            if (isConfirmed) showItemInFolder(outPath);
           });
         }
       }, i18n.t('Failed to capture frame'));
@@ -5702,10 +5799,7 @@ function App() {
     captureFormat,
     captureFrameQuality,
     captureFrameFromTag,
-    simpleMode,
-    prefersReducedMotion,
     hideAllNotifications,
-    openExportFinishedDialog,
   ]);
 
   const captureSnapshotToClipboard = useCallback(async () => {
@@ -5721,11 +5815,10 @@ function App() {
           quality: captureFrameQuality,
         });
 
-        if (simpleMode && !prefersReducedMotion) shootConfetti();
         if (!hideAllNotifications) {
           getSwal().toast.fire({
-            icon: 'info',
-            title: t('Screenshot captured clipboard'),
+            icon: 'success',
+            title: t('Frame copied'),
           });
         }
       }, i18n.t('Failed to capture frame'));
@@ -5738,9 +5831,7 @@ function App() {
     filePath,
     getRelevantTime,
     hideAllNotifications,
-    prefersReducedMotion,
     setWorking,
-    simpleMode,
     t,
     withErrorHandling,
     workingRef,
@@ -6193,6 +6284,7 @@ function App() {
             'fastest',
             firstVideoStream != null,
             firstAudioStream != null,
+            parseFfprobeDuration(ffprobeMeta.format.duration),
           );
           if (isStale()) return;
         }
@@ -6356,8 +6448,23 @@ function App() {
     [],
   );
 
+  const stepKeyframe = useKeyframeStepper({
+    enabled: simpleMode && keyframesEnabled,
+    filePath,
+    videoStream: activeVideoStream,
+    detectedFps,
+    getRelevantTime,
+    commandedTimeRef,
+    seekAbs,
+  });
+
   const seekClosestKeyframe = useCallback(
     (direction: number) => {
+      // The simple editor has no list of them: it reads the ones around when asked.
+      if (simpleMode) {
+        stepKeyframe(direction);
+        return;
+      }
       // Look from one frame on, so a jump doesn't find the keyframe we're already at
       const step = detectedFps ? 1 / detectedFps : 0.1;
       const time = findNearestKeyFrameTime({
@@ -6367,7 +6474,7 @@ function App() {
       if (time == null) return;
       seekAbs(time);
     },
-    [detectedFps, findNearestKeyFrameTime, getRelevantTime, seekAbs],
+    [detectedFps, findNearestKeyFrameTime, getRelevantTime, seekAbs, simpleMode, stepKeyframe],
   );
 
   // Alt+← / → in the simple editor, which shows no keyframes: the clip edge before or after.
@@ -6514,7 +6621,7 @@ function App() {
     setExportConfirmOpen(false);
     if (paths == null || paths.length === 0) return;
     const startPath = filePathNowRef.current;
-    const batch = { exported: [] as string[], failed: [] as string[], warnings: [] as string[], cancelled: false };
+    const batch = { exported: [] as string[], sizes: new Map<string, number>(), failed: [] as string[], warnings: [] as string[], cancelled: false };
     // "Sound off" or "Picture off" chosen in the options holds for every recording, not only the one that was open.
     const startStreams = startPath != null ? allFilesMetaRef.current[startPath]?.streams : undefined;
     const startKept = startPath != null ? copyStreamIdsByFileRef.current[startPath] : undefined;
@@ -6592,6 +6699,7 @@ function App() {
     if (!hideAllNotifications) {
       openCutFinishedDialog({
         filePaths: batch.exported,
+        sizes: batch.sizes,
         warnings: [...batch.failed.map((name) => i18n.t('{{file}} couldn\'t be exported.', { file: name })), ...batch.warnings],
         notices: [],
         showAdvice: false,
@@ -7399,7 +7507,7 @@ function App() {
           outDir: customOutDir,
         });
         if (newCustomOutDir == null) {
-          errorToast(i18n.t('Please select a working directory first'));
+          errorToast(i18n.t('Choose a folder under "Save exports to" in Settings first'));
           return;
         }
         const outPath = getDownloadMediaOutPath(
@@ -7939,6 +8047,7 @@ function App() {
               'fastest',
               hasVideo,
               hasAudio,
+              parseFfprobeDuration(mainFileFormat?.duration),
             );
             showNotNativelySupportedMessage();
           }
@@ -8746,18 +8855,8 @@ function App() {
                         </div>
                         )}
 
-                        <div
-                          className="no-user-select"
-                          style={{
-                            position: 'absolute',
-                            right: 0,
-                            bottom: 0,
-                            marginBottom: 10,
-                            display: 'flex',
-                            alignItems: 'flex-end',
-                          }}
-                        >
-                          {/* The simple editor's sound controls are on its audio track; a recording without one has none. */}
+                        {/* The simple editor's sound controls are on its audio track; a recording without one has none. */}
+                        <div className={`no-user-select ${styles['previewButtons']}`}>
                           {!simpleMode && (
                           <VolumeControl
                             playbackVolume={playbackVolume}
@@ -8808,7 +8907,6 @@ function App() {
                           currentSegIndexSafe={currentSegIndexSafe}
                           cutSegments={cutSegments}
                           currentCutSeg={currentCutSeg}
-                          selectedSegments={selectedSegments}
                           setCutStart={setCutStart}
                           setCutEnd={setCutEnd}
                           setCurrentSegIndex={setCurrentSegIndex}
@@ -8832,13 +8930,12 @@ function App() {
                           detectedFps={detectedFps}
                           toggleLoopSelectedSegments={toggleLoopSelectedSegments}
                           isFileOpened={isFileOpened}
-                          darkMode={darkMode}
                           outputPlaybackRate={outputPlaybackRate}
                           setOutputPlaybackRate={setOutputPlaybackRate}
                           formatTimecode={formatTimecode}
                           parseTimecode={parseTimecode}
                           playbackRate={playbackRate}
-                          currentFrame={currentFrame}
+                          onKeyframe={currentFrame?.keyframe === true}
                           playbackMode={playbackMode}
                           onAddTextOverlay={addTextOverlayNow}
                           onEditSegmentCrop={editCurrentSegmentCrop}
@@ -8849,7 +8946,8 @@ function App() {
                           timeStore={timeStore}
                           fileDuration={fileDuration}
                           goToTimecode={goToTimecode}
-                          formatTimeAndFrames={formatTimeAndFrames}
+                          formatTime={formatTime}
+                          getFrameCount={getFrameCount}
                           keyBindingByAction={keyBindingByAction}
                         />
 
@@ -8878,8 +8976,7 @@ function App() {
                           onAddSoundQuiet={addSoundQuietStretch}
                           onEditSoundQuiet={editSoundQuiet}
                           recordingQuiet={sounds.recordingQuiet}
-                          // Cutting the clips away, neither changes the export: in advanced mode a drag there moves the playhead.
-                          onAddQuietStretch={simpleMode || !invertCutSegments ? addRecordingQuietStretch : undefined}
+                          onAddQuietStretch={addRecordingQuietStretch}
                           onEditQuiet={editRecordingQuiet}
                           getCurrentTime={getRelevantTime}
                           onScrubbingChange={onTimelineScrubbingChange}
@@ -8947,8 +9044,6 @@ function App() {
                       updateSegOrder={updateSegOrder}
                       updateSegOrders={updateSegOrders}
                       onLabelSegment={labelSegment}
-                      currentCutSeg={currentCutSeg}
-                      firstSegmentAtCursor={firstSegmentAtCursor}
                       addSegment={addSegment}
                       onDuplicateSegmentClick={duplicateSegment}
                       removeSegment={removeSegment}
@@ -8957,7 +9052,6 @@ function App() {
                       togglePanelKeys={keyBindingByAction['toggleSegmentsList']?.keys}
                       onRemovePicked={removeSelectedClips}
                       menuKeys={clipMenuKeys}
-                      splitCurrentSegment={splitCurrentSegment}
                       selectedSegments={segmentsOrInverse.selected}
                       fileDuration={fileDuration}
                       onSelectSingleSegment={selectOnlySegment}
@@ -9052,7 +9146,7 @@ function App() {
                 numStreamsToCopy={numStreamsToCopy}
                 onShowStreamsSelectorClick={handleShowStreamsSelectorClick}
                 tracks={exportTracks}
-                soundNote={soundsLeftOutNote}
+                soundNote={soundsLeftOutNote ?? (invertCutSegments && sounds.added.length > 0 ? t('The sounds you added are left out, because your clips are cut away.') : undefined)}
                 lockedTrack={lockedPicture != null && filePath != null ? { key: `${filePath}:${lockedPicture.index}`, hint: lockedPicture.hint } : undefined}
                 outFormat={fileFormat}
                 cutFileTemplate={cutFileTemplate}
@@ -9086,8 +9180,8 @@ function App() {
                 toggleSettings={toggleSettings}
                 outputPlaybackRate={outputPlaybackRate}
                 lossyMode={lossyMode}
-                neighbouringKeyFrames={neighbouringKeyFrames}
-                findNearestKeyFrameTime={findNearestKeyFrameTime}
+                neighbouringKeyFrames={simpleMode ? clipStartKeyframes : neighbouringKeyFrames}
+                findNearestKeyFrameTime={simpleMode ? findClipStartKeyframe : findNearestKeyFrameTime}
                 sizeLimitedSourceVideoStream={sizeLimitedStreams.videoStream != null ? getShapedVideoStream(sizeLimitedStreams.videoStream, cropRatio, effectiveRotation) : undefined}
                 sizeLimitedSourceFps={sizeLimitedSourceFps}
                 sizeLimitedSourceRotation={effectiveRotation}
@@ -9221,7 +9315,6 @@ function App() {
                     onHide={closeKeyboardShortcuts}
                     keyBindings={keyBindings}
                     setKeyBindings={setKeyBindings}
-                    currentCutSeg={currentCutSeg}
                     resetShortcuts={resetShortcuts}
                     getKeyboardAction={getKeyboardAction}
                     initialView={keyboardShortcutsView}

@@ -1,15 +1,22 @@
-.wrapper {
+.field {
   display: flex;
-  margin: 0 .3em;
-  padding: .5em;
-  border-radius: .3em;
-  color: var(--gray-12);
-  background: var(--white-a8);
-  box-shadow: 0 0 .3em .3em var(--white-a5);
-  backdrop-filter: blur(7px);
+  flex-direction: column;
+  gap: .35rem;
 }
 
-:global(.dark-theme) .wrapper {
-  background: var(--black-a8);
-  box-shadow: 0 0 .3em .3em var(--black-a5);
+.title {
+  font-size: .8125rem;
+  font-weight: 650;
+}
+
+.track {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  font-size: .8125rem;
+  cursor: pointer;
+}
+
+.trackDetails {
+  color: var(--cp-text-subtle);
 }

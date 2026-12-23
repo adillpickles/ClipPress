@@ -73,6 +73,7 @@ import { getCustomSettingsFromStrategy, resolveSizeLimitedStrategy } from '../si
 import { gpuVendorLabels, pickGpuEncoder, withoutGpuEncoders } from '../gpuEncoders';
 import formatClockTime from '../util/clockTime';
 import SizeLimitMbInput from './SizeLimitMbInput';
+import lazyRemote from '../lazyRemote';
 import {
   getSizeLimitedSimpleFpsOptions,
   getSizeLimitedSimpleResolutionOptions,
@@ -80,7 +81,7 @@ import {
 } from '../sizeLimitedResolution';
 
 const remote = window.require('@electron/remote');
-const { shell } = remote;
+const shell = lazyRemote(() => remote.shell);
 
 const sizeLimitQuickPicksMb = [10, 20, 25, 50, 100];
 
@@ -372,7 +373,7 @@ function ExportConfirm({
   toggleSettings: () => void;
   outputPlaybackRate: number;
   lossyMode: LossyMode | undefined;
-  neighbouringKeyFrames: Frame[];
+  neighbouringKeyFrames: readonly Pick<Frame, 'time'>[];
   findNearestKeyFrameTime: FindNearestKeyframeTime;
   sizeLimitedSourceVideoStream:
     | Pick<FFprobeStream, 'width' | 'height'>

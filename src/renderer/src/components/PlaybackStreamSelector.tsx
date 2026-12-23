@@ -1,15 +1,17 @@
-import type { ChangeEventHandler, ChangeEvent } from 'react';
-import { memo, useState, useCallback, useRef, useEffect } from 'react';
-import { MdSubtitles } from 'react-icons/md';
-import { motion } from 'motion/react';
+import type { ChangeEventHandler, ChangeEvent, MouseEventHandler } from 'react';
+import { memo, useState, useCallback } from 'react';
+import { LuCaptions } from 'react-icons/lu';
 import useTranslation from '../hooks/useTranslation';
 
+import AnchoredPopover from './AnchoredPopover';
+import PreviewButton from './PreviewButton';
 import Select from './Select';
 import Switch from './Switch';
 import styles from './PlaybackStreamSelector.module.css';
 import type { FFprobeStream } from '../../../common/ffprobe';
 
 
+/** Advanced mode's track button on the preview: which video, sound and subtitle tracks it plays. */
 function PlaybackStreamSelector({
   subtitleStreams,
   videoStreams,
@@ -31,53 +33,46 @@ function PlaybackStreamSelector({
   onActiveVideoStreamChange: (a?: number | undefined) => void,
   onActiveAudioStreamsChange: (a: Set<number>) => void,
 }) {
-  const [controlVisible, setControlVisible] = useState(false);
-  const timeoutRef = useRef<number>();
+  // The button, while its popover is open.
+  const [anchor, setAnchor] = useState<HTMLButtonElement>();
 
   const { t } = useTranslation();
 
-  const resetTimer = useCallback(() => {
-    clearTimeout(timeoutRef.current);
-    timeoutRef.current = window.setTimeout(() => setControlVisible(false), 10000);
+  const close = useCallback(() => setAnchor(undefined), []);
+  const toggle = useCallback<MouseEventHandler<HTMLButtonElement>>((e) => {
+    const button = e.currentTarget;
+    setAnchor((open) => (open == null ? button : undefined));
   }, []);
 
   const onChange = useCallback((e: ChangeEvent<HTMLSelectElement>, fn: (a: number | undefined) => void) => {
-    resetTimer();
     const index = e.target.value ? parseInt(e.target.value, 10) : undefined;
     fn(index);
     e.target.blur();
-  }, [resetTimer]);
+  }, []);
 
   const onActiveSubtitleChange2 = useCallback<ChangeEventHandler<HTMLSelectElement>>((e) => onChange(e, onActiveSubtitleChange), [onActiveSubtitleChange, onChange]);
   const onActiveVideoStreamChange2 = useCallback<ChangeEventHandler<HTMLSelectElement>>((e) => onChange(e, onActiveVideoStreamChange), [onActiveVideoStreamChange, onChange]);
   const handleActiveAudioStreamsChange = useCallback((index: number, checked: boolean) => {
-    resetTimer();
     const newActiveAudioStreamIndexes = new Set(activeAudioStreamIndexes);
     if (checked) newActiveAudioStreamIndexes.add(index);
     else newActiveAudioStreamIndexes.delete(index);
     onActiveAudioStreamsChange(newActiveAudioStreamIndexes);
-  }, [activeAudioStreamIndexes, onActiveAudioStreamsChange, resetTimer]);
+  }, [activeAudioStreamIndexes, onActiveAudioStreamsChange]);
 
-  const onIconClick = useCallback(() => {
-    resetTimer();
-    setControlVisible((v) => !v);
-  }, [resetTimer]);
-
-  useEffect(() => () => clearTimeout(timeoutRef.current), []);
+  const title = t('Tracks in the preview');
 
   return (
     <>
-      {controlVisible && (
-        <motion.div className={styles['wrapper']} initial={{ opacity: 0, transform: 'translateX(100%)' }} animate={{ opacity: 1, transform: 'translateX(0%)' }}>
-          {subtitleStreams.length > 0 && (
-            <div style={{ margin: '0 .5em' }}>
-              <div style={{ marginBottom: '.3em' }}>{t('Subtitle')}</div>
+      <PreviewButton title={title} expanded={anchor != null} onClick={toggle}>
+        <LuCaptions aria-hidden />
+      </PreviewButton>
 
-              <Select
-                value={activeSubtitleStreamIndex ?? ''}
-                onChange={onActiveSubtitleChange2}
-                onMouseMove={resetTimer}
-              >
+      {anchor != null && (
+        <AnchoredPopover anchor={anchor} onClose={close} label={title} keyboardFocus>
+          {subtitleStreams.length > 0 && (
+            <div className={styles['field']}>
+              <span className={styles['title']}>{t('Subtitle')}</span>
+              <Select aria-label={t('Subtitle')} value={activeSubtitleStreamIndex ?? ''} onChange={onActiveSubtitleChange2}>
                 <option value="">{t('Default')}</option>
                 {subtitleStreams.map((stream, i) => (
                   <option key={stream.index} value={stream.index}>#{i + 1} (id {stream.index + 1}) {stream.tags?.language}</option>
@@ -87,14 +82,9 @@ function PlaybackStreamSelector({
           )}
 
           {videoStreams.length > 0 && (
-            <div style={{ margin: '0 .5em' }}>
-              <div style={{ marginBottom: '.3em' }}>{t('Video track')}</div>
-
-              <Select
-                value={activeVideoStreamIndex ?? ''}
-                onChange={onActiveVideoStreamChange2}
-                onMouseMove={resetTimer}
-              >
+            <div className={styles['field']}>
+              <span className={styles['title']}>{t('Video track')}</span>
+              <Select aria-label={t('Video track')} value={activeVideoStreamIndex ?? ''} onChange={onActiveVideoStreamChange2}>
                 <option value="">{t('Default')}</option>
                 {videoStreams.map((stream, i) => (
                   <option key={stream.index} value={stream.index}>#{i + 1} (id {stream.index + 1}) {stream.codec_name}</option>
@@ -104,33 +94,24 @@ function PlaybackStreamSelector({
           )}
 
           {audioStreams.length > 0 && (
-            <div style={{ margin: '0 .5em' }}>
-              <div style={{ marginBottom: '.3em' }}>{t('Audio track')}</div>
-
+            <div className={styles['field']}>
+              <span className={styles['title']}>{t('Audio track')}</span>
               {audioStreams.map((audioStream, i) => (
-                <div key={audioStream.index}>
+                <label key={audioStream.index} htmlFor={`preview-audio-${audioStream.index}`} className={styles['track']}>
                   <Switch
-                    style={{ verticalAlign: 'middle', marginRight: '.4em' }}
+                    id={`preview-audio-${audioStream.index}`}
                     checked={activeAudioStreamIndexes.has(audioStream.index)}
-                    onClick={(e) => e.currentTarget.blur()}
                     onCheckedChange={(checked) => handleActiveAudioStreamsChange(audioStream.index, checked)}
                   />
-                  <span style={{ verticalAlign: 'middle', marginRight: '.1em' }}>
-                    #{i + 1} <span style={{ opacity: 0.5 }}>(id {audioStream.index + 1}) {audioStream.codec_name} {audioStream.tags?.language}</span>
+                  <span>
+                    #{i + 1} <span className={styles['trackDetails']}>(id {audioStream.index + 1}) {audioStream.codec_name} {audioStream.tags?.language}</span>
                   </span>
-                </div>
+                </label>
               ))}
             </div>
           )}
-        </motion.div>
+        </AnchoredPopover>
       )}
-
-      <MdSubtitles
-        size={30}
-        role="button"
-        style={{ margin: '0 7px', color: 'var(--gray-12)', opacity: 0.7 }}
-        onClick={onIconClick}
-      />
     </>
   );
 }
