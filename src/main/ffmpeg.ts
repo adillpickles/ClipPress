@@ -184,14 +184,16 @@ function runFfmpegProcess(args: readonly string[], customExecaOptions?: ExecaOpt
   return process;
 }
 
-export async function runFfmpegConcat({ ffmpegArgs, concatTxt, totalDuration, onProgress }: {
+/** abortFfmpeg(cancelId) stops it. */
+export const runFfmpegConcat = ({ ffmpegArgs, concatTxt, totalDuration, onProgress, cancelId }: {
   ffmpegArgs: string[],
   concatTxt: string,
   totalDuration: number,
   onProgress: (a: number) => void,
-}) {
+  cancelId?: string | undefined,
+}) => withCancelId(cancelId, async (cancelSignal) => {
   await loadExeca();
-  const process = runFfmpegProcess(ffmpegArgs);
+  const process = runFfmpegProcess(ffmpegArgs, cancelSignal != null ? { cancelSignal } : undefined);
 
   handleProgress(process, totalDuration, onProgress);
 
@@ -199,21 +201,23 @@ export async function runFfmpegConcat({ ffmpegArgs, concatTxt, totalDuration, on
   process.stdin.end(concatTxt);
 
   return process;
-}
+});
 
-export async function runFfmpegWithProgress({ ffmpegArgs, duration, onProgress }: {
+/** abortFfmpeg(cancelId) stops it. */
+export const runFfmpegWithProgress = ({ ffmpegArgs, duration, onProgress, cancelId }: {
   ffmpegArgs: string[],
   duration?: number | undefined,
   onProgress: (a: number) => void,
-}) {
+  cancelId?: string | undefined,
+}) => withCancelId(cancelId, async (cancelSignal) => {
   await loadExeca();
   // FFmpeg reports how far it is every 0.5 s by default, so a bar sat at 0% for most of a second at the start of every
   // export; every 0.1 s, the first report comes ~0.3 s sooner and the bar fills smoothly (no slower to run).
-  const process = runFfmpegProcess(['-stats_period', '0.1', ...ffmpegArgs]);
+  const process = runFfmpegProcess(['-stats_period', '0.1', ...ffmpegArgs], cancelSignal != null ? { cancelSignal } : undefined);
   assert(process.stderr != null);
   handleProgress(process, duration, onProgress);
   return process;
-}
+});
 
 /**
  * Runs FFmpeg and hands over its output as it comes rather than all at the end (e.g. each image of the timeline

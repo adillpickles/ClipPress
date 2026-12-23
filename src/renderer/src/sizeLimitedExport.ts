@@ -12,7 +12,7 @@ import type {
   SizeLimitSimpleResolution,
   SizeLimitVideoFormat,
 } from '../../common/types.js';
-import { decodeText, getDuration, getExperimentalArgs, getFfmpegPath, logStdoutStderr, readFirstCopiedPacketTime, readPackets, runFfmpeg, runFfmpegWithProgress } from './ffmpeg';
+import { countRecordedFrames, decodeText, getDuration, getExperimentalArgs, getFfmpegPath, logStdoutStderr, readFirstCopiedPacketTime, readPackets, runFfmpeg, runFfmpegWithProgress } from './ffmpeg';
 import { canCopyLosslessly, estimateLosslessCopy, getLosslessCopyArgs, maxLosslessLeadIn } from './losslessFit';
 import { hasSegmentCrop, getCropOutputSize, getSegmentCropFilter, getSegmentsCropRatio } from './segmentCrop';
 import mainApi from './mainApi';
@@ -40,8 +40,9 @@ import { UserFacingError } from '../errors';
 import { assertOutPathsNotSource } from './util/sourceProtection';
 import { getOverlayFontSize, getRotatedVideoDimensions, renderTextOverlayPng } from './textOverlays';
 import createAsyncCache from './util/asyncCache';
+import { waitUntilAborted } from './util/ffmpegCancel';
 import { SideBySideEncodeFailedError } from './clipsSideBySide';
-import { getEncoderSizeRules, getSourceFormatKey, canDropFramesEarly, getFrameDropFilter, getGpuEncoderInfo, getGpuFramesDownloadFormat, getGpuFramesFilter, getHardwareDecodeArgs, gpuEncoderLabels, gpuEncoders, isGpuEncoderAvailable, runWithGpuFallbacksCore, shouldKeepFramesOnGpu, shouldUseHardwareDecode, withoutGpuEncoders } from './gpuEncoders';
+import { getEncoderSizeRules, getLastFrameCount, getSourceFormatKey, canDropFramesEarly, canKeepFramesToTheEnd, isMissingFrames, getFrameDropFilter, getGpuEncoderInfo, getGpuFramesDownloadFormat, getGpuFramesFilter, getHardwareDecodeArgs, gpuEncoderLabels, gpuEncoders, isGpuEncoderAvailable, runWithGpuFallbacksCore, shouldKeepFramesOnGpu, shouldUseHardwareDecode, withoutGpuEncoders } from './gpuEncoders';
 import type { GpuEncoderName } from './gpuEncoders';
 import { getTempWorkDir } from './util/tempFiles';
 import { getEncodersToRetest, isSavedEncoderCheck } from './savedEncoderCheck';
@@ -321,8 +322,17 @@ export function canUseHardwareDecode({ enabled, inputCount, width, height, video
   return shouldUseHardwareDecode({ platform: process.platform, enabled: enabled && !hardwareDecodeFailed.has(getSourceFormatKey(videoStream)), inputCount, width, height });
 }
 
+/** FFmpeg reported success, but wrote fewer frames than the clip has. */
+class FramesMissingError extends Error {
+  constructor(frames: number | undefined, duration: number) {
+    super(`Only ${frames} frames were written for ${duration} s`);
+    this.name = 'FramesMissingError';
+  }
+}
+
 /** FFmpeg exited with an error that was not a user cancel or a full disk: worth one more try another way. */
 function isRetryableEncodeFailure(error: unknown) {
+  if (error instanceof FramesMissingError) return true;
   return isExecaError(error) && !isAbortedError(error) && !isOutOfSpaceError(error);
 }
 
@@ -356,7 +366,7 @@ export async function runWithGpuFallbacks<T>({ videoStream, ...args }: Omit<Para
 }
 
 /** {@link runWithGpuFallbacks} for a clip made beside others: one try, no fallbacks and nothing remembered. */
-async function runOnceSideBySide<T>({ hardwareDecode, run }: Pick<Parameters<typeof runWithGpuFallbacks<T>>[0], 'hardwareDecode' | 'run'>): Promise<T> {
+export async function runOnceSideBySide<T>({ hardwareDecode, run }: Pick<Parameters<typeof runWithGpuFallbacks<T>>[0], 'hardwareDecode' | 'run'>): Promise<T> {
   try {
     return await run(hardwareDecode);
   } catch (error) {
@@ -374,20 +384,43 @@ export function wasEncodedOnGpu(result: Pick<SizeLimitedExecutionResult, 'create
 const gpuFramesFailed = new Set<string>();
 
 /**
+ * For makeClipsAFewAtATime: the FFmpeg, "Use the GPU", the encoders found usable (and what this session learned about
+ * them), how the recording is decoded, and the export's own `settings`. The switch itself, as a recording the GPU can't
+ * decode is decoded the same way with it on and off.
+ */
+export async function getSideBySideProofKey({ gpuAcceleration, videoStream, settings, signal }: {
+  gpuAcceleration: boolean,
+  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'width' | 'height'>,
+  settings: unknown,
+  signal: AbortSignal,
+}) {
+  const { width, height } = videoStream;
+  return JSON.stringify([
+    getFfmpegPath(),
+    gpuAcceleration,
+    await waitUntilAborted(getSizeLimitedEncoderCapabilities(), signal),
+    getSourceFormatKey(videoStream), width, height,
+    canUseHardwareDecode({ videoStream, enabled: gpuAcceleration, inputCount: 1, width, height }),
+    gpuFramesFailed.has(getSourceFormatKey(videoStream)),
+    settings,
+  ]);
+}
+
+/**
  * The format an export's frames are copied off the GPU in, when they can stay there until `fps` has dropped the
  * unkept ones (`getGpuFramesFilter`); undefined when they're copied off as they're decoded.
  */
 export function getKeptGpuFramesFormat({ videoStream, ...keep }: Parameters<typeof shouldKeepFramesOnGpu>[0] & {
-  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt'>,
+  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'side_data_list'>,
 }) {
-  if (!shouldKeepFramesOnGpu(keep)) return undefined;
+  if (!shouldKeepFramesOnGpu({ videoStream, ...keep })) return undefined;
   if (gpuFramesFailed.has(getSourceFormatKey(videoStream))) return undefined;
   return getGpuFramesDownloadFormat(videoStream.pix_fmt);
 }
 
 /** {@link getKeptGpuFramesFormat} for a Fit a file size export. */
 function getGpuFramesFormat({ videoStream, clips, rotation, sourceFps }: {
-  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt'>,
+  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'side_data_list'>,
   clips: { rate: number, duration: number }[],
   rotation: number | undefined,
   sourceFps: number | undefined,
@@ -414,6 +447,33 @@ export async function runKeepingFramesOnGpu<T>({ videoStream, gpuFramesFormat, r
   const result = await run(undefined);
   // Only now is it clear the frames on the GPU were the problem (not, say, the encoder).
   gpuFramesFailed.add(getSourceFormatKey(videoStream));
+  return result;
+}
+
+/** Sources whose frames couldn't go from the GPU's decoder straight to its encoder (canKeepFramesToTheEnd). */
+const framesToTheEndFailed = new Set<string>();
+
+/**
+ * Runs with the frames on the GPU to the end when `allowed`, and if that fails (or lost frames), the way it goes without.
+ * `run` calls `onUsed` when it did so: an encode that scales the picture after all has nothing to do with a failure.
+ */
+async function runKeepingFramesToTheEnd<T>({ videoStream, allowed, run, runWithout }: {
+  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt'>,
+  allowed: boolean,
+  run: (onUsed: () => void) => Promise<T>,
+  runWithout: () => Promise<T>,
+}) {
+  const key = getSourceFormatKey(videoStream);
+  if (!allowed || framesToTheEndFailed.has(key)) return runWithout();
+  let used = false;
+  try {
+    return await run(() => { used = true; });
+  } catch (error) {
+    if (!used || !isRetryableEncodeFailure(error)) throw error;
+    console.warn('Export failed with its frames on the GPU to the end; retrying the usual way', error);
+  }
+  const result = await runWithout();
+  framesToTheEndFailed.add(key);
   return result;
 }
 
@@ -680,7 +740,7 @@ function getSegmentInputArgs({ filePath, segment, rotation, hardwareDecode, keep
   segment: SegmentToExport,
   rotation: number | undefined,
   hardwareDecode: boolean,
-  keepFramesOnGpu: boolean,
+  keepFramesOnGpu: Parameters<typeof getHardwareDecodeArgs>[1],
 }) {
   return [
     ...getHardwareDecodeArgs(hardwareDecode, keepFramesOnGpu),
@@ -830,19 +890,41 @@ function makeProgressMetadata({
   return { attemptNumber, maxAttempts, phaseNumber, phaseCount, retryReason } satisfies SizeLimitedProgressMetadata;
 }
 
+/** For an encode whose frames must be counted (they stayed on the GPU to the end). */
+interface CountedFrames {
+  /** The frame rate written. */
+  fps: number,
+  /** The recording's own frames in the clip, when each is written as it is (no other speed or frame rate). */
+  countRecorded: (() => Promise<number>) | undefined,
+}
+
 async function runSinglePassEncode({
   ffmpegArgs,
   duration,
   onProgress,
   progressMetadata,
+  signal,
+  countedFrames,
 }: {
   ffmpegArgs: string[],
   duration: number,
   onProgress: (progress: number, metadata?: SizeLimitedProgressMetadata) => void,
   progressMetadata: SizeLimitedProgressMetadata,
+  signal: AbortSignal | undefined,
+  countedFrames: CountedFrames | undefined,
 }) {
-  const result = await runFfmpegWithProgress({ ffmpegArgs, duration, onProgress: (progress) => onProgress(progress, progressMetadata) });
+  const result = await runFfmpegWithProgress({ ffmpegArgs, duration, onProgress: (progress) => onProgress(progress, progressMetadata), signal });
   logStdoutStderr(result);
+  if (countedFrames == null) return;
+  const frames = getLastFrameCount(decodeText(result.stderr));
+  if (!isMissingFrames({ frames, expected: duration * countedFrames.fps })) return;
+  // Not lost when the recording never had them.
+  const recorded = await countedFrames.countRecorded?.().catch((err: unknown) => {
+    if (signal?.aborted) throw err;
+    console.warn('Could not count the frames of the recording', err);
+    return undefined;
+  });
+  if (recorded == null || isMissingFrames({ frames, expected: recorded })) throw new FramesMissingError(frames, duration);
 }
 
 /**
@@ -870,21 +952,21 @@ async function runTwoPassEncode({
   onProgress: (progress: number, metadata?: SizeLimitedProgressMetadata) => void,
   pass1ProgressMetadata: SizeLimitedProgressMetadata,
   pass2ProgressMetadata: SizeLimitedProgressMetadata,
-  signal?: AbortSignal | undefined,
+  signal: AbortSignal | undefined,
 }) {
   const pass1Result = await runFfmpegWithProgress({
     ffmpegArgs: pass1Args,
     duration,
     onProgress: (progress) => onProgress(progress * firstPassShare, pass1ProgressMetadata),
+    signal,
   });
   logStdoutStderr(pass1Result);
 
-  // A Cancel that came as the first pass ended.
-  signal?.throwIfAborted();
   const pass2Result = await runFfmpegWithProgress({
     ffmpegArgs: pass2Args,
     duration,
     onProgress: (progress) => onProgress(firstPassShare + (progress * (1 - firstPassShare)), pass2ProgressMetadata),
+    signal,
   });
   logStdoutStderr(pass2Result);
 }
@@ -892,6 +974,7 @@ async function runTwoPassEncode({
 interface AttemptFiles {
   outPath: string,
   ffmpegArgs: string[],
+  countedFrames?: CountedFrames | undefined,
   passlogFile?: string | undefined,
   pass1Args?: string[] | undefined,
   pass1OutPath?: string | undefined,
@@ -908,8 +991,8 @@ async function executeAttempts({
   strategy: SizeLimitedResolvedStrategy,
   buildAttempt: (attempt: SizeLimitedRetryStep, tempPath?: string) => Promise<AttemptFiles>,
   onProgress: (progress: number, metadata?: SizeLimitedProgressMetadata) => void,
-  /** Cancel: FFmpeg is stopped while it runs; this catches a Cancel between its runs. */
-  signal?: AbortSignal | undefined,
+  /** Stops the FFmpeg running then; none starts after it. */
+  signal: AbortSignal | undefined,
 }) {
   return runSizeLimitedAttempts({
     plan,
@@ -944,7 +1027,9 @@ async function executeAttempts({
         });
       } else {
         await runSinglePassEncode({
+          signal,
           ffmpegArgs: attemptFiles.ffmpegArgs,
+          countedFrames: attemptFiles.countedFrames,
           duration: plan.duration,
           onProgress,
           progressMetadata: makeProgressMetadata({
@@ -982,7 +1067,7 @@ async function executeWithRetries(args: Parameters<typeof executeAttempts>[0] & 
  * Lossless when it fits: copies [start, end) as it is, from the keyframe before start, when its bytes already fit the
  * target. Undefined, with nothing left behind, when they don't (the export then encodes as usual).
  */
-async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, videoStream, audioStream, targetBytes, strategy, readStart, appendFfmpegCommandLog, onProgress }: {
+async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, videoStream, audioStream, targetBytes, strategy, readStart, appendFfmpegCommandLog, onProgress, signal }: {
   filePath: string,
   sourceDuration: number | undefined,
   start: number,
@@ -994,6 +1079,7 @@ async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, vi
   readStart: boolean,
   appendFfmpegCommandLog: (args: string[]) => void,
   onProgress: (progress: number) => void,
+  signal: AbortSignal | undefined,
 }): Promise<SizeLimitedExecutionResult | undefined> {
   // Far too big at the recording's average rate: not worth reading its packets.
   if (sourceDuration != null && sourceDuration > 0) {
@@ -1018,11 +1104,11 @@ async function copyLosslesslyIfItFits({ filePath, sourceDuration, start, end, vi
   const ffmpegArgs = getLosslessCopyArgs({ filePath, start, end, videoStream, audioStream, outPath: copyPath });
   appendFfmpegCommandLog(ffmpegArgs);
   // Asked of FFmpeg's own seek, not taken from the estimate: it may start on an earlier keyframe (see below).
-  const startRead = readStart ? readFirstCopiedPacketTime({ inputArgs: ['-ss', start.toFixed(5), '-i', filePath], streamIndex: videoStream.index }) : undefined;
+  const startRead = readStart ? readFirstCopiedPacketTime({ inputArgs: ['-ss', start.toFixed(5), '-i', filePath], streamIndex: videoStream.index, signal }) : undefined;
   // Its error counts only once the copy isn't writing any more.
   startRead?.catch(() => undefined);
   try {
-    const result = await runFfmpegWithProgress({ ffmpegArgs, duration: end - estimate.copyStart, onProgress });
+    const result = await runFfmpegWithProgress({ ffmpegArgs, duration: end - estimate.copyStart, onProgress, signal });
     logStdoutStderr(result);
     const firstAt = await startRead;
     const size = await readFileSize(copyPath);
@@ -1074,6 +1160,7 @@ async function resolveSizeLimitedPlan({
   duration,
   hasAudio,
   getOutputPixelRate,
+  signal,
 }: {
   /** "Use the GPU": off keeps the presets on the CPU (advanced mode's own encoder choice still wins). */
   gpuAcceleration: boolean,
@@ -1093,8 +1180,9 @@ async function resolveSizeLimitedPlan({
   hasAudio: boolean,
   /** The pixels the encode makes each second at a video bitrate (the size may follow it), when known. */
   getOutputPixelRate: (plannedVideoBitrate: number) => number | undefined,
+  signal: AbortSignal | undefined,
 }) {
-  const found = await getSizeLimitedEncoderCapabilities();
+  const found = await waitUntilAborted(getSizeLimitedEncoderCapabilities(), signal);
   const capabilities = !gpuAcceleration && controlMode === 'simple' ? withoutGpuEncoders(found) : found;
   const strategy = resolveSizeLimitedStrategy({
     controlMode,
@@ -1199,7 +1287,7 @@ export async function exportSizeLimitedSegment({
   advancedH264NvencPreset: SizeLimitAdvancedNvencPreset,
   advancedHevcCpuPreset: SizeLimitAdvancedH264CpuPreset,
   advancedHevcNvencPreset: SizeLimitAdvancedNvencPreset,
-  videoStream: Pick<FFprobeStream, 'index' | 'width' | 'height' | 'codec_name' | 'pix_fmt'> & Partial<Pick<FFprobeStream, 'r_frame_rate'>>,
+  videoStream: Pick<FFprobeStream, 'index' | 'width' | 'height' | 'codec_name' | 'pix_fmt' | 'side_data_list'> & Partial<Pick<FFprobeStream, 'r_frame_rate'>>,
   audioStream: Pick<FFprobeStream, 'index' | 'codec_name'> | undefined,
   enableOverwriteOutput: boolean,
   ffmpegExperimental: boolean,
@@ -1242,6 +1330,7 @@ export async function exportSizeLimitedSegment({
   const segmentRate = getSegmentPlaybackRate(segment, outputPlaybackRate);
   const plannedDuration = getSegmentOutputDuration(segment, outputPlaybackRate);
   const resolvePlan = () => resolveSizeLimitedPlan({
+    signal,
     gpuAcceleration,
     controlMode,
     preset,
@@ -1311,6 +1400,7 @@ export async function exportSizeLimitedSegment({
     readStart,
     appendFfmpegCommandLog,
     onProgress: (progress) => onProgress(progress),
+    signal,
   }) : undefined;
 
   const preparedOverlayAssets = copied == null
@@ -1349,17 +1439,15 @@ export async function exportSizeLimitedSegment({
         ({ strategy, plan } = next);
         return true;
       },
-      run: (hardwareDecode) => keepingFramesOnGpu({
-        videoStream,
-        gpuFramesFormat: hardwareDecode ? getGpuFramesFormat({ videoStream, clips: [{ rate: segmentRate, duration: plannedDuration }], rotation: sourceRotation ?? rotation, sourceFps }) : undefined,
-        run: (gpuFramesFormat) => executeWithRetries({
+      run: (hardwareDecode) => {
+        const gpuFramesFormatIfKept = hardwareDecode ? getGpuFramesFormat({ videoStream, clips: [{ rate: segmentRate, duration: plannedDuration }], rotation: sourceRotation ?? rotation, sourceFps }) : undefined;
+        const encode = (gpuFramesFormat: string | undefined, onKeptToTheEnd?: () => void) => executeWithRetries({
           signal,
           outPath,
           plan,
           strategy,
           buildAttempt: async (attempt, tempPath = outPath) => {
             const attemptOutPath = makeAttemptPath(tempPath, attempt.attemptNumber);
-            const inputArgs = getSegmentInputArgs({ filePath, segment, rotation, hardwareDecode, keepFramesOnGpu: gpuFramesFormat != null });
             const outputTrimArgs = ['-t', plannedDuration.toFixed(5)];
             const profileArgs = {
               resolution,
@@ -1375,8 +1463,12 @@ export async function exportSizeLimitedSegment({
             const baseVideoFilter = buildSizeLimitedVideoFilter({ videoProfile });
             const dimensions = getRotatedVideoDimensions({ width: videoStream.width!, height: videoStream.height!, rotation: sourceRotation ?? rotation });
             const cropFilter = getSegmentCropFilter(segment, dimensions.width, dimensions.height);
-            const framesFilter = gpuFramesFormat != null
-              ? getGpuFramesFilter({ rate: segmentRate, downloadFormat: gpuFramesFormat, outputFps: videoProfile.outputFps, dropToLoweredFps: true })
+            // Only the timing and the frame rate change: nothing needs the picture on the CPU.
+            const keptToTheEnd = onKeptToTheEnd != null && frame != null && cropFilter == null && videoProfile.outputWidth == null && videoProfile.outputHeight == null;
+            if (keptToTheEnd) onKeptToTheEnd();
+            const inputArgs = getSegmentInputArgs({ filePath, segment, rotation, hardwareDecode, keepFramesOnGpu: keptToTheEnd ? 'to_the_end' : gpuFramesFormat != null });
+            const framesFilter = keptToTheEnd || gpuFramesFormat != null
+              ? getGpuFramesFilter({ rate: segmentRate, downloadFormat: keptToTheEnd ? undefined : gpuFramesFormat, outputFps: videoProfile.outputFps, dropToLoweredFps: true })
               : getFrameDropFilter({ rate: segmentRate, outputFps: videoProfile.outputFps, duration: plannedDuration, keptFps: frame?.fps });
             const videoFilter = [getVideoTimingFilter(segmentRate), framesFilter, cropFilter, baseVideoFilter].filter(Boolean).join(',');
             const segmentOverlayAssets = preparedOverlayAssets.filter((overlayAsset) => overlayAsset.start < segment.end && overlayAsset.end > segment.start);
@@ -1473,6 +1565,7 @@ export async function exportSizeLimitedSegment({
               ...commonArgs,
               ...outputTrimArgs,
               ...getSizeLimitedCommonEncodeArgs({
+                framesOnGpu: keptToTheEnd,
                 strategy,
                 videoBitrate: attempt.videoBitrate,
                 audioBitrate: attempt.audioBitrate,
@@ -1491,14 +1584,26 @@ export async function exportSizeLimitedSegment({
             ];
 
             appendFfmpegCommandLog(ffmpegArgs);
-            return { ffmpegArgs, outPath: attemptOutPath };
+            const countRecorded = segmentRate === 1 && videoProfile.outputFps == null
+              ? async () => countRecordedFrames({ filePath, streamIndex: videoStream.index, start: segment.start, duration: segment.end - segment.start, signal })
+              : undefined;
+            return { ffmpegArgs, outPath: attemptOutPath, countedFrames: keptToTheEnd ? { fps: frame.fps, countRecorded } : undefined };
           },
           onProgress: (progress, metadata) => {
             onStageChange?.(metadata);
             onProgress(progress, metadata);
           },
-        }),
-      }),
+        });
+        return runKeepingFramesToTheEnd({
+          videoStream,
+          // One encode at a time, with nothing drawn on the picture, at its own speed or faster (slowed down, frames are
+          // repeated, which can't be counted).
+          allowed: hardwareDecode && !sideBySide && segmentRate >= 1 && preparedOverlayAssets.length === 0 && magnifyAssets.length === 0
+            && canKeepFramesToTheEnd({ encoder: strategy.encoder, videoStream, sourceFps, duration: plannedDuration, rotation: sourceRotation ?? rotation }),
+          run: (onUsed) => encode(gpuFramesFormatIfKept, onUsed),
+          runWithout: () => keepingFramesOnGpu({ videoStream, gpuFramesFormat: gpuFramesFormatIfKept, run: (gpuFramesFormat) => encode(gpuFramesFormat) }),
+        });
+      },
     });
   } finally {
     await Promise.all(preparedOverlayAssets.map((asset) => deleteIfExists(asset.imagePath)));
@@ -1578,7 +1683,7 @@ export async function exportSizeLimitedMerge({
   advancedH264NvencPreset: SizeLimitAdvancedNvencPreset,
   advancedHevcCpuPreset: SizeLimitAdvancedH264CpuPreset,
   advancedHevcNvencPreset: SizeLimitAdvancedNvencPreset,
-  videoStream: Pick<FFprobeStream, 'index' | 'width' | 'height' | 'codec_name' | 'pix_fmt'> & Partial<Pick<FFprobeStream, 'r_frame_rate'>>,
+  videoStream: Pick<FFprobeStream, 'index' | 'width' | 'height' | 'codec_name' | 'pix_fmt' | 'side_data_list'> & Partial<Pick<FFprobeStream, 'r_frame_rate'>>,
   audioStream: Pick<FFprobeStream, 'index'> | undefined,
   enableOverwriteOutput: boolean,
   ffmpegExperimental: boolean,
@@ -1615,6 +1720,7 @@ export async function exportSizeLimitedMerge({
   const addedFiles = mixing ? addedAudioFiles : [];
   const plannedDuration = segments.reduce((sum, segment) => sum + getSegmentOutputDuration(segment, outputPlaybackRate), 0);
   const resolvePlan = () => resolveSizeLimitedPlan({
+    signal,
     gpuAcceleration,
     controlMode,
     preset,

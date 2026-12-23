@@ -1,3 +1,5 @@
+import { nanoid } from 'nanoid';
+
 interface PublishFs {
   rename: (from: string, to: string) => Promise<void>,
   link: (from: string, to: string) => Promise<void>,
@@ -36,9 +38,10 @@ export default async function publishFile(fromPath: string, toPath: string, over
   }
   // From another drive (exports are made in ClipPress's temporary folder): copied beside the destination under a
   // temporary name first, so its real name only ever holds a whole file, then published from there in one step.
-  // A short name of its own, so a long export name doesn't push it past Windows' 255 characters.
+  // A short name of its own, so a long export name doesn't push it past Windows' 255 characters, and a random one: clips
+  // made side by side can finish in the same millisecond.
   const folderEnd = Math.max(toPath.lastIndexOf('/'), toPath.lastIndexOf('\\')) + 1;
-  const stagedPath = `${toPath.slice(0, folderEnd)}.clippress-${process.pid}-${Date.now()}.tmp`;
+  const stagedPath = `${toPath.slice(0, folderEnd)}.clippress-${process.pid}-${nanoid(8)}.tmp`;
   try {
     await fs.copyExclusive(fromPath, stagedPath);
     await publishOnSameDrive(stagedPath, toPath, overwrite, fs);

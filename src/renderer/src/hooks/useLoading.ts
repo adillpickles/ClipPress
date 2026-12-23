@@ -31,11 +31,14 @@ export default function useLoading() {
     setWorkingState(val);
   }, [t]);
 
+  const abortController = working?.abortController;
   const abortWorking = useCallback(() => {
     console.log('User clicked abort');
-    abortFfmpegs(); // todo use abortcontroller for this also
-    working?.abortController?.abort();
-  }, [working?.abortController]);
+    // Work with a controller hands its signal to every FFmpeg it starts, so nothing else stops with it (a filmstrip
+    // being made). Work without one: every FFmpeg.
+    if (abortController != null) abortController.abort();
+    else abortFfmpegs();
+  }, [abortController]);
 
   return {
     working,

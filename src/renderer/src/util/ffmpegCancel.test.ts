@@ -1,7 +1,7 @@
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { describe, expect, test, vi } from 'vitest';
 
-import runCancellable from './ffmpegCancel';
+import runCancellable, { waitUntilAborted } from './ffmpegCancel';
 
 describe('runCancellable', () => {
   test('aborting the signal stops the call by its id', async () => {
@@ -49,5 +49,25 @@ describe('runCancellable', () => {
 
   test('no signal: no id', async () => {
     await expect(runCancellable(undefined, vi.fn(), async (cancelId) => cancelId)).resolves.toBeUndefined();
+  });
+});
+
+describe('waitUntilAborted', () => {
+  test('gives the answer, or its error', async () => {
+    const { signal } = new AbortController();
+    await expect(waitUntilAborted(Promise.resolve('found'), signal)).resolves.toBe('found');
+    await expect(waitUntilAborted(Promise.reject(new Error('failed')), signal)).rejects.toThrow('failed');
+    await expect(waitUntilAborted(Promise.resolve('found'), undefined)).resolves.toBe('found');
+  });
+
+  test('stops waiting on an abort, and the work goes on', async () => {
+    const controller = new AbortController();
+    const { promise: work, resolve: finish } = Promise.withResolvers<string>();
+    const waiting = waitUntilAborted(work, controller.signal).catch((err: unknown) => err);
+    controller.abort();
+    expect(((await waiting) as Error).name).toBe('AbortError');
+    finish('found');
+    await expect(work).resolves.toBe('found');
+    await expect(waitUntilAborted(work, controller.signal)).rejects.toThrow();
   });
 });

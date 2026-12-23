@@ -93,6 +93,7 @@ import {
   exportSizeLimitedMerge,
   exportSizeLimitedSegment,
   wasEncodedOnGpu,
+  getSideBySideProofKey,
   pickSizeLimitedStreams,
   prefetchEncoderCapabilities,
   prepareNewFfmpeg,
@@ -306,7 +307,7 @@ import { encodeLlcProjectFile, getProjectSegmentsToLoad, getProjectSounds, isUnt
 import { getJoinedName, getJoinedStreams } from './addVideoAfter';
 import { getKeptUndecodableSounds, isSoundCopied, withoutSounds } from './undecodableExport';
 import type { UndecodableSound } from './undecodableExport';
-import makeClipsAFewAtATime from './clipsSideBySide';
+import makeClipsAFewAtATime, { gpuClipsAtOnce } from './clipsSideBySide';
 import type { ProjectSounds } from './llcProject';
 import type { ProjectSession } from './projectAutoSave';
 import saveBeforeClose from './saveBeforeClose';
@@ -387,9 +388,6 @@ import {
 import type { UndoableSetOptions } from './undoableHistory';
 
 const electron = window.require('electron');
-
-/** Clips of a Fit a file size export made at once, once the GPU's encoder is seen to work (clipsSideBySide.ts). */
-const sizeLimitedClipsAtOnce = 3;
 
 /** An export file smaller than this is empty: an MP4 header alone is a few hundred bytes, a second of sound several KB. */
 const emptyExportBytes = 1024;
@@ -3948,14 +3946,14 @@ function App() {
   const willMerge = segmentsToExport.length > 1 && autoMerge;
   const keptUndecodableSounds = useMemo(() => getKeptUndecodableSounds({ copyFileStreams, allFilesMeta }), [allFilesMeta, copyFileStreams]);
   /** The kept sounds this export can't have: FFmpeg can't decode them, and they can't be copied as they are either. */
-  const getSoundsLeftOut = useCallback(async (isSizeLimited: boolean) => {
+  const getSoundsLeftOut = useCallback(async (isSizeLimited: boolean, signal?: AbortSignal) => {
     // Nearly always: nothing to ask.
     if (keptUndecodableSounds.length === 0) return [];
     const segments = getGuaranteedSegments(segmentsToExport, fileDuration);
     const isLeftOut = async (sound: UndecodableSound) => {
       if (soundOnlyExport || fileFormat == null) return true;
       const copied = isSoundCopied({ sound, segments, fileFormat: allFilesMeta[sound.path]?.format, paramsByStreamId, isSizeLimited, drawsOnPicture: exportNeedsPicture, willMerge, mixesSounds: hasExportSounds, outputPlaybackRate });
-      return !copied || !(await canFormatHoldSound({ filePath: sound.path, stream: sound.stream, outFormat: fileFormat }));
+      return !copied || !(await canFormatHoldSound({ filePath: sound.path, stream: sound.stream, outFormat: fileFormat, signal }));
     };
     const leftOut = await Promise.all(keptUndecodableSounds.map((sound) => isLeftOut(sound)));
     return keptUndecodableSounds.filter((_sound, index) => leftOut[index]);
@@ -4569,7 +4567,7 @@ function App() {
       // Checked again before the original is recycled, so a file that changed meanwhile is never touched.
       const sourceIdentity = await identifyFile(filePath);
 
-      const soundsLeftOut = await getSoundsLeftOut(quality.isSizeLimited);
+      const soundsLeftOut = await getSoundsLeftOut(quality.isSizeLimited, exportAbort.signal);
       const soundsLeftOutWarning = getSoundsLeftOutNote(soundsLeftOut);
       const exportedFileStreams = withoutSounds(copyFileStreams, soundsLeftOut);
       if (!quality.isSizeLimited && !soundOnlyExport && exportedFileStreams.every(({ streamIds }) => streamIds.length === 0)) {
@@ -4774,10 +4772,16 @@ function App() {
           try {
             await makeClipsAFewAtATime({
               count: sizeLimitedSegmentsForExport.length,
-              atOnce: sizeLimitedClipsAtOnce,
+              atOnce: gpuClipsAtOnce,
               signal: exportAbort.signal,
               makeClip: exportClip,
               isProof: wasEncodedOnGpu,
+              getProofKey: async () => getSideBySideProofKey({
+                gpuAcceleration: exportGpuAcceleration,
+                videoStream: sizeLimitedVideoStream,
+                settings: [quality, sizeLimitVideoFormat, sizeLimitAdvancedEncoder, sizeLimitAdvancedTwoPass, sizeLimitAdvancedAv1CpuPreset, sizeLimitAdvancedAv1NvencPreset, sizeLimitAdvancedH264CpuPreset, sizeLimitAdvancedH264NvencPreset, sizeLimitAdvancedHevcCpuPreset, sizeLimitAdvancedHevcNvencPreset],
+                signal: exportAbort.signal,
+              }),
               results: clipResults,
             });
           } finally {
@@ -5046,7 +5050,7 @@ function App() {
         setExportWorking({ text: getCuttingText(segmentsToExport.length), detailText: withQuickExportLabel(undefined), phase: 'cutting' });
         // Read here, where they're known to be set: the closure below can't see that.
         const { index: videoStreamIndex, width: videoWidth, height: videoHeight } = textPicture;
-        const videoFormat: Pick<FFprobeStream, 'codec_name' | 'pix_fmt'> = textPicture;
+        const videoFormat: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'side_data_list'> = textPicture;
         const cutWithTexts = (segments: typeof segmentsToExport, names: string[], onClipWritten: ((path: string, index: number) => void) | undefined) => cutMultipleWithTextOverlays({
           outputDir,
           segments,
@@ -5175,6 +5179,7 @@ function App() {
             await extractStreams({
               customOutDir,
               streams: nonCopiedExtraStreams,
+              signal: exportAbort.signal,
             });
             notices.add(
               i18n.t('Unprocessable streams were exported as separate files.'),
@@ -5452,6 +5457,7 @@ function App() {
           await extractStreams({
             customOutDir,
             streams: nonCopiedExtraStreams,
+            signal: exportAbort.signal,
           });
           notices.add(
             i18n.t('Unprocessable streams were exported as separate files.'),

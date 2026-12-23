@@ -25,3 +25,15 @@ export default function createForwardJobProgress() {
     return shown;
   };
 }
+
+/**
+ * The progress of `count` clips that may be made side by side, as one number that never goes back: a clip counts with the
+ * furthest it got. FFmpeg's last line can come after its clip is done, and a clip that's made again starts from nothing.
+ */
+export function createClipsProgress({ count, onProgress }: { count: number, onProgress: (progress: number) => void }) {
+  const furthest = Array.from({ length: count }, () => 0);
+  return (index: number, progress: number) => {
+    furthest[index] = Math.max(furthest[index] ?? 0, progress);
+    onProgress(furthest.reduce((total, clip) => total + clip, 0) / count);
+  };
+}

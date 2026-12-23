@@ -26,13 +26,13 @@ import mainApi from './mainApi';
 import { firstShelfThumbnail } from './shelfThumbnails';
 import { getExportedPictureArgs, getLastJpeg, hasNoPicture, parseExportedDuration } from './exportedFilePicture';
 import runCancellable from './util/ffmpegCancel';
-import getFirstPacketTime from './util/framecrc';
+import getFirstPacketTime, { countPacketsWithin } from './util/framecrc';
 import { loadProbeFromDisk, saveProbe } from './timelineCacheIo';
 
 const ffmpeg = lazyRemote(() => window.require('@electron/remote').require('./index.js').ffmpeg);
 const { stat } = window.require('fs/promises');
 
-const { mapTimesToSegments, detectSceneChanges, captureFrames, captureFrameToFile, captureFrameToClipboard, getFfCommandLine, runFfmpegConcat, runFfmpegWithProgress, getDuration, abortFfmpegs, getFfmpegPath, checkFfExists } = ffmpeg;
+const { mapTimesToSegments, detectSceneChanges, captureFrames, captureFrameToFile, captureFrameToClipboard, getFfCommandLine, getDuration, abortFfmpegs, getFfmpegPath, checkFfExists } = ffmpeg;
 
 // ffprobe's path changes only with Settings' FFmpeg folder (setCustomFfPath): asked of main once, not on every open
 // (a blocking call, which waits for main, and main is busiest just as a recording opens).
@@ -60,12 +60,21 @@ function viaCallbacks<K extends RunnerName>(name: K, ...args: Parameters<MainRun
 export const runFfprobe = (...args: Parameters<typeof ffmpeg.runFfprobe>) => viaCallbacks('runFfprobe', ...args);
 
 
-export { mapTimesToSegments, detectSceneChanges, captureFrames, captureFrameToFile, captureFrameToClipboard, getFfCommandLine, runFfmpegConcat, runFfmpegWithProgress, getDuration, abortFfmpegs, getFfmpegPath, setCustomFfPath };
+export { mapTimesToSegments, detectSceneChanges, captureFrames, captureFrameToFile, captureFrameToClipboard, getFfCommandLine, getDuration, abortFfmpegs, getFfmpegPath, setCustomFfPath };
 
 // The ones below stop when their signal aborts (runCancellable: a signal can't cross to the main process).
 
 export function runFfmpeg(args: readonly string[], { cancelSignal, ...options }: NonNullable<Parameters<typeof ffmpeg.runFfmpeg>[1]> = {}, additionalOptions: { logCli?: boolean } = {}) {
   return runCancellable(cancelSignal, ffmpeg.abortFfmpeg, (cancelId) => viaCallbacks('runFfmpeg', args, options, { ...additionalOptions, cancelId }));
+}
+
+/** An encode or a copy, with its progress. Without a `signal`, only Cancel's {@link abortFfmpegs} stops it. */
+export function runFfmpegWithProgress({ signal, ...options }: Omit<Parameters<typeof ffmpeg.runFfmpegWithProgress>[0], 'cancelId'> & { signal?: AbortSignal | undefined }) {
+  return runCancellable(signal, ffmpeg.abortFfmpeg, (cancelId) => ffmpeg.runFfmpegWithProgress({ ...options, cancelId }));
+}
+
+export function runFfmpegConcat({ signal, ...options }: Omit<Parameters<typeof ffmpeg.runFfmpegConcat>[0], 'cancelId'> & { signal?: AbortSignal | undefined }) {
+  return runCancellable(signal, ffmpeg.abortFfmpeg, (cancelId) => ffmpeg.runFfmpegConcat({ ...options, cancelId }));
 }
 
 export function renderWaveformPng({ signal, ...options }: Omit<Parameters<typeof ffmpeg.renderWaveformPng>[0], 'cancelId'> & { signal?: AbortSignal }) {
@@ -103,9 +112,15 @@ export const decodeText = (array: Uint8Array) => new TextDecoder().decode(new Ui
  * When a copy's first packet plays, from where its input is seeked to (before it: negative). FFmpeg's own seek, for a
  * single packet: working out which keyframe it goes to is not the same.
  */
-export async function readFirstCopiedPacketTime({ inputArgs, streamIndex }: { inputArgs: readonly string[], streamIndex: number }) {
-  const { stdout } = await runFfmpeg(['-hide_banner', '-v', 'error', ...inputArgs, '-map', `0:${streamIndex}`, '-c', 'copy', '-frames', '1', '-f', 'framecrc', '-']);
+export async function readFirstCopiedPacketTime({ inputArgs, streamIndex, signal }: { inputArgs: readonly string[], streamIndex: number, signal: AbortSignal | undefined }) {
+  const { stdout } = await runFfmpeg(['-hide_banner', '-v', 'error', ...inputArgs, '-map', `0:${streamIndex}`, '-c', 'copy', '-frames', '1', '-f', 'framecrc', '-'], { ...(signal != null && { cancelSignal: signal }) });
   return getFirstPacketTime(decodeText(stdout));
+}
+
+/** How many frames the recording itself has in a clip: fewer than its frame rate says when it dropped some. Reads the clip, decodes nothing. */
+export async function countRecordedFrames({ filePath, streamIndex, start, duration, signal }: { filePath: string, streamIndex: number, start: number, duration: number, signal: AbortSignal | undefined }) {
+  const { stdout } = await runFfmpeg(['-hide_banner', '-v', 'error', '-ss', start.toFixed(5), '-t', duration.toFixed(5), '-i', filePath, '-map', `0:${streamIndex}`, '-c', 'copy', '-f', 'framecrc', '-'], { ...(signal != null && { cancelSignal: signal }) });
+  return countPacketsWithin(decodeText(stdout), duration);
 }
 
 export function logStdoutStderr({ stdout, stderr }: { stdout: Uint8Array, stderr: Uint8Array }) {
@@ -861,7 +876,12 @@ const heldSounds = new Map<string, Promise<boolean>>();
  * Whether a file of this type can hold a sound copied as it is, asked of FFmpeg itself: it writes one packet of it, to
  * nowhere. Only for sounds it can't decode (any other is encoded where a file type doesn't take it, or kept as it was).
  */
-export async function canFormatHoldSound({ filePath, stream, outFormat }: { filePath: string, stream: Pick<FFprobeStream, 'index' | 'codec_name' | 'codec_tag'>, outFormat: string }) {
+export async function canFormatHoldSound({ filePath, stream, outFormat, signal }: {
+  filePath: string,
+  stream: Pick<FFprobeStream, 'index' | 'codec_name' | 'codec_tag'>,
+  outFormat: string,
+  signal?: AbortSignal | undefined,
+}): Promise<boolean> {
   const key = `${outFormat}|${stream.codec_name}|${stream.codec_tag}`;
   let held = heldSounds.get(key);
   if (held == null) {
@@ -870,16 +890,23 @@ export async function canFormatHoldSound({ filePath, stream, outFormat }: { file
       // Written front to back: there's nothing to seek in.
       ...(isMov(outFormat) ? ['-movflags', 'empty_moov+default_base_moof'] : []),
       '-f', outFormat, '-y', isWindows ? 'NUL' : '/dev/null',
-    ]).then(() => true, (err: unknown) => {
+    ], { ...(signal != null && { cancelSignal: signal }) }).then(() => true, (err: unknown) => {
       if (isExecaError(err) && isMuxNotSupported(err)) return false;
       // It couldn't be tried: the export finds out, and the next one asks again.
       heldSounds.delete(key);
+      if (signal?.aborted) throw err;
       console.warn('Could not check whether the file type holds the sound', outFormat, err);
       return true;
     });
     heldSounds.set(key, held);
   }
-  return held;
+  try {
+    return await held;
+  } catch (err) {
+    // Cancelled: by whoever asked first, if not by this one.
+    if (signal?.aborted) throw err;
+    return canFormatHoldSound({ filePath, stream, outFormat, signal });
+  }
 }
 
 // https://superuser.com/questions/543589/information-about-ffmpeg-command-line-options
