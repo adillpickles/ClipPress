@@ -351,6 +351,23 @@ export function layoutTextOverlay({ text, widthPx, fontSizePx, style = {}, ctx: 
 }
 
 /**
+ * `layoutTextOverlay` keeping each text's last layout (by `id`), for the preview: moving one text doesn't measure the
+ * words of all of them again. Measured again when its words, size, width or font change; its colours don't matter.
+ */
+export function createTextOverlayLayouts() {
+  const kept = new Map<string, { key: string, layout: ReturnType<typeof layoutTextOverlay> }>();
+  return (id: string, options: Parameters<typeof layoutTextOverlay>[0]) => {
+    const { text, widthPx, fontSizePx, style = {} } = options;
+    const key = [widthPx, fontSizePx, getTextOverlayFont(style, fontSizePx), text].join('\n');
+    const last = kept.get(id);
+    if (last?.key === key) return last.layout;
+    const layout = layoutTextOverlay(options);
+    kept.set(id, { key, layout });
+    return layout;
+  };
+}
+
+/**
  * Where in the text a point of its box falls (video pixels from the box's top left), from the same layout the box and
  * the export use: the line under it, then the letter boundary nearest it. For a click that starts typing: the
  * browser's own answer for a text box counts within the clicked line only.

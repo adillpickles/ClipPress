@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createDefaultTextOverlayClip, sanitizeOverlayClip, minTextOverlayDuration, getVideoStreamRotation, getRotatedVideoDimensions, fitTextOverlayBox, getOverlayFontSize, layoutTextOverlay, getTextLaneRows, getTextOverlayOffsetAt } from './textOverlays';
+import { createTextOverlayLayouts, createDefaultTextOverlayClip, sanitizeOverlayClip, minTextOverlayDuration, getVideoStreamRotation, getRotatedVideoDimensions, fitTextOverlayBox, getOverlayFontSize, layoutTextOverlay, getTextLaneRows, getTextOverlayOffsetAt } from './textOverlays';
 
 describe('video rotation', () => {
   it('reads modern display matrices in the same direction as the preview and crop bounds', () => {
@@ -194,5 +194,34 @@ describe('text lane rows', () => {
     expect(rowsOf(getTextLaneRows([text('a', 5, 7), text('b', 2, 6), text('c', 3, 8)], drag))).toEqual({ a: '1/2', b: '1/2', c: '0/2' });
     // Without the drag, rows are worked out afresh.
     expect(rowsOf(getTextLaneRows([text('a', 20, 24), text('b', 2, 6), text('c', 3, 8)]))).toEqual({ a: '0/1', b: '0/2', c: '1/2' });
+  });
+});
+
+describe('createTextOverlayLayouts', () => {
+  let measured = 0;
+  const ctx = { font: '', measureText: (value: string) => { measured += 1; return { width: value.length * 10 }; } } as unknown as CanvasRenderingContext2D;
+  const base = { text: 'aaaa bbbb', widthPx: 100, fontSizePx: 20, ctx };
+
+  it('measures a text again only when its words, size, width or font change', () => {
+    const getLayout = createTextOverlayLayouts();
+    const first = getLayout('a', base);
+    expect(first).toEqual(layoutTextOverlay(base));
+    measured = 0;
+    expect(getLayout('a', { ...base, style: { color: '#ff0000', underline: true } })).toBe(first);
+    expect(measured).toBe(0);
+    for (const change of [{ text: 'aaaa cccc' }, { widthPx: 300 }, { fontSizePx: 30 }, { style: { bold: true } }, { style: { italic: true } }, { style: { fontFamily: 'Impact' } }]) {
+      measured = 0;
+      expect(getLayout('a', { ...base, ...change })).toEqual(layoutTextOverlay({ ...base, ...change }));
+      expect(measured).toBeGreaterThan(0);
+      expect(getLayout('a', base)).toEqual(first);
+    }
+  });
+
+  it('keeps each text its own', () => {
+    const getLayout = createTextOverlayLayouts();
+    const a = getLayout('a', base);
+    const b = getLayout('b', { ...base, text: 'other' });
+    expect(getLayout('a', base)).toBe(a);
+    expect(getLayout('b', { ...base, text: 'other' })).toBe(b);
   });
 });
