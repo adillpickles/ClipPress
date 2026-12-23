@@ -509,7 +509,7 @@ export interface FFprobeStream {
    */
   tags?: FFprobeStreamTags,
 
-  side_data_list?: { side_data_type: string, rotation?: number }[],
+  side_data_list?: { side_data_type: string, rotation?: number, displaymatrix?: string }[],
 }
 
 /**

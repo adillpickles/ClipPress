@@ -740,7 +740,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     overlayClips: OverlayClip[],
     videoStreamIndex: number,
     /** The picture's codec and pixel format: whether its frames can stay on the GPU. */
-    videoFormat: Pick<FFprobeStream, 'codec_name' | 'pix_fmt'>,
+    videoFormat: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'side_data_list'>,
     /** The picture's frame rate, if known: the export keeps it (MP4/MOV), so a clip's unkept frames can go early. */
     sourceFps: number | undefined,
     videoWidth: number,
@@ -1043,7 +1043,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     movFastStart: boolean,
     paramsByStreamId: ParamsByStreamId,
     overlayClips: OverlayClip[],
-    videoStream: Pick<FFprobeStream, 'index' | 'codec_name' | 'pix_fmt'> & { width: number, height: number },
+    videoStream: Pick<FFprobeStream, 'index' | 'codec_name' | 'pix_fmt' | 'side_data_list'> & { width: number, height: number },
     audioStream: Pick<FFprobeStream, 'index'> | undefined,
     sourceFps: number | undefined,
     onProgress: (progress: number) => void,
