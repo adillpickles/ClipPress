@@ -1503,21 +1503,24 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
   // This is just used to load something into the player with correct duration,
   // so that the user can seek and then we render frames using ffmpeg & MediaSource
-  const html5ifyDummy = useCallback(async ({ filePath: filePathArg, outPath, onProgress }: {
+  const html5ifyDummy = useCallback(async ({ filePath: filePathArg, duration: knownDuration, outPath, onProgress }: {
     filePath: string,
+    /** Its length, where it's known. */
+    duration?: number | undefined,
     outPath: string,
     onProgress: (p: number) => void,
   }) => {
     console.log('Making ffmpeg-assisted dummy file', { filePathArg, outPath });
     await assertOutPathIsNotSource(outPath, [filePathArg]);
 
-    const duration = await getDuration(filePathArg);
+    const duration = knownDuration ?? await getDuration(filePathArg);
 
     const ffmpegArgs = [
       '-hide_banner',
 
-      // This is just a fast way of generating an empty dummy file
-      '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+      // This is just a fast way of generating an empty dummy file. Mono at 8 kHz: it's silence, made before the preview
+      // can start, and the player only needs its length.
+      '-f', 'lavfi', '-i', 'anullsrc=channel_layout=mono:sample_rate=8000',
       '-t', String(duration),
       '-acodec', 'flac',
       '-y', outPath,
@@ -1530,9 +1533,11 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     await transferTimestamps({ inPath: filePathArg, outPath, duration, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart });
   }, [appendFfmpegCommandLog, assertOutPathIsNotSource, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart]);
 
-  const html5ify = useCallback(async ({ customOutDir, filePath: filePathArg, speed, hasAudio, hasVideo, onProgress }: {
+  const html5ify = useCallback(async ({ customOutDir, filePath: filePathArg, duration: knownDuration, speed, hasAudio, hasVideo, onProgress }: {
     customOutDir: string | undefined,
     filePath: string,
+    /** Its length, where it's known: the instant preview needn't read it. */
+    duration?: number | undefined,
     speed: Html5ifyMode,
     hasAudio: boolean,
     hasVideo: boolean,
@@ -1543,7 +1548,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     if (speed === 'fastest') {
       // In ClipPress's own temporary folder, never next to the recording: it's only a stand-in for this session.
       const path = join(getTempWorkDir(), `${parse(filePathArg).name}-${html5ifiedPrefix}${html5dummySuffix}.mkv`);
-      await html5ifyDummy({ filePath: filePathArg, outPath: path, onProgress });
+      await html5ifyDummy({ filePath: filePathArg, duration: knownDuration, outPath: path, onProgress });
       return path;
     }
 

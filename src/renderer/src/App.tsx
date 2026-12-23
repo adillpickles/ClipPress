@@ -6170,6 +6170,7 @@ function App() {
             'fastest',
             firstVideoStream != null,
             firstAudioStream != null,
+            parseFfprobeDuration(ffprobeMeta.format.duration),
           );
           if (isStale()) return;
         }
@@ -7942,6 +7943,7 @@ function App() {
               'fastest',
               hasVideo,
               hasAudio,
+              parseFfprobeDuration(mainFileFormat?.duration),
             );
             showNotNativelySupportedMessage();
           }
