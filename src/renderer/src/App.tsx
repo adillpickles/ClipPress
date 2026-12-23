@@ -363,6 +363,7 @@ import { DirectoryAccessDeclinedError, EmptyExportError, UnsupportedFileError, U
 import SwalContainer from './components/SwalContainer';
 import ErrorDialog from './components/ErrorDialog';
 import useErrorHandling from './hooks/useErrorHandling';
+import useStableHandlers from './hooks/useStableHandlers';
 import GenericDialog, { useDialog } from './components/GenericDialog';
 import useHtml5ify from './hooks/useHtml5ify';
 import WhatsNew from './components/WhatsNew';
@@ -8056,65 +8057,45 @@ function App() {
     ],
   );
 
-  useEffect(() => {
-    const openFiles = async (filePaths: string[]) => userOpenFiles(filePaths.map((p) => resolvePathIfNeeded(p)));
-
-    async function actionWithCatch(fn: () => Promise<void>) {
-      try {
-        await fn();
-      } catch (err) {
-        handleError({ err });
-      }
-    }
-
-    const allActions = [
+  // What the menus and the HTTP API can run, by name. Subscribed once (there are over a hundred, and they change with every
+  // edit); each runs the latest.
+  const [mainActionNames] = useState(() => Object.keys(mainActions));
+  const { runNamedAction, handleActionError, openDroppedFiles } = useStableHandlers({
+    runNamedAction: async (action: string, args: unknown[]) => {
       // actions with arguments:
-      [
-        'openFiles',
-        async (...argsRaw: unknown[]) => {
-          await openFiles(...openFilesActionArgsSchema.parse(argsRaw));
-        },
-      ] as const,
-      [
-        'goToTimecodeDirect',
-        async (...argsRaw: unknown[]) => {
-          await goToTimecodeDirect(
-            ...goToTimecodeDirectArgsSchema.parse(argsRaw),
-          );
-        },
-      ] as const,
-      ...Object.entries({
-        // todo separate actions per type and move them into mainActions? https://github.com/mifi/lossless-cut/issues/254#issuecomment-932649424
-        importEdlFile,
-        exportEdlFile: tryExportEdlFile,
-        promptDownloadMediaUrl: promptDownloadMediaUrlWrapper,
-      }).map(
-        ([key, fn]) => [
-          key,
-          async (...args: unknown[]) => {
-            await (fn as (...args2: unknown[]) => Promise<void>)(...args);
-          },
-        ] as const,
-      ),
-      // all main actions (no arguments):
-      ...Object.entries(mainActions).map(
-        ([key, fn]) => [
-          key,
-          async () => {
-            fn();
-          },
-        ] as const,
-      ),
-    ];
-
-    const allActionsMap = Object.fromEntries(allActions);
-
-    const actionsWithCatch = allActions.map(
-      ([key, fn]) => [
-        key,
-        (...args: Parameters<typeof fn>) => actionWithCatch(() => fn(...args)),
-      ] as const,
-    );
+      // todo separate actions per type and move them into mainActions? https://github.com/mifi/lossless-cut/issues/254#issuecomment-932649424
+      switch (action) {
+        case 'openFiles': {
+          await userOpenFiles(openFilesActionArgsSchema.parse(args)[0].map((p) => resolvePathIfNeeded(p)));
+          break;
+        }
+        case 'goToTimecodeDirect': {
+          await goToTimecodeDirect(...goToTimecodeDirectArgsSchema.parse(args));
+          break;
+        }
+        case 'importEdlFile': {
+          await (importEdlFile as (...args2: unknown[]) => Promise<void>)(...args);
+          break;
+        }
+        case 'exportEdlFile': {
+          await (tryExportEdlFile as (...args2: unknown[]) => Promise<void>)(...args);
+          break;
+        }
+        case 'promptDownloadMediaUrl': {
+          await (promptDownloadMediaUrlWrapper as (...args2: unknown[]) => Promise<void>)(...args);
+          break;
+        }
+        default: {
+          // all main actions (no arguments):
+          mainActions[action as keyof typeof mainActions]();
+        }
+      }
+    },
+    handleActionError: (err: unknown) => handleError({ err }),
+    openDroppedFiles: (filePaths: string[]) => { userOpenFiles(filePaths); },
+  });
+  useEffect(() => {
+    const names = ['openFiles', 'goToTimecodeDirect', 'importEdlFile', 'exportEdlFile', 'promptDownloadMediaUrl', ...mainActionNames];
 
     async function tryApiAction(
       event: IpcRendererEvent,
@@ -8122,10 +8103,9 @@ function App() {
     ) {
       console.log('API action:', action, args);
       try {
-        const fn = allActionsMap[action];
-        if (!fn) throw new Error(`Action not found: ${action}`);
+        if (!names.includes(action)) throw new Error(`Action not found: ${action}`);
         // todo validate arguments
-        await (args != null ? fn(...args) : fn());
+        await runNamedAction(action, args ?? []);
       } catch (err) {
         console.error(err);
       } finally {
@@ -8134,10 +8114,10 @@ function App() {
       }
     }
 
-    const ipcActions = actionsWithCatch.map(
-      ([key, fn]) => [
-        key,
-        (_event: IpcRendererEvent, ...args: Parameters<typeof fn>) => actionWithCatch(() => fn(...args)),
+    const ipcActions = names.map(
+      (name) => [
+        name,
+        (_event: IpcRendererEvent, ...args: unknown[]) => { runNamedAction(name, args).catch(handleActionError); },
       ] as const,
     );
 
@@ -8148,24 +8128,7 @@ function App() {
       ipcActions.forEach(([key, action]) => electron.ipcRenderer.off(key, action));
       electron.ipcRenderer.off('apiAction', tryApiAction);
     };
-  }, [
-    checkFileOpened,
-    customOutDir,
-    detectedFps,
-    filePath,
-    getFrameCount,
-    getKeyboardAction,
-    goToTimecodeDirect,
-    handleError,
-    importEdlFile,
-    loadCutSegments,
-    mainActions,
-    promptDownloadMediaUrlWrapper,
-    selectedSegments,
-    toggleKeyboardShortcuts,
-    tryExportEdlFile,
-    userOpenFiles,
-  ]);
+  }, [handleActionError, mainActionNames, runNamedAction]);
 
   // Edit > Undo/Redo (see menu.ts): typing in a focused text field, otherwise the editor's changes.
   useEffect(() => {
@@ -8222,12 +8185,12 @@ function App() {
         .filter(Boolean);
       if (filePaths.length === 0) return;
       await mainApi.focusWindow();
-      userOpenFiles(filePaths);
+      openDroppedFiles(filePaths);
     }
     const element = appDropRef.current;
     element?.addEventListener('drop', onDrop);
     return () => element?.removeEventListener('drop', onDrop);
-  }, [userOpenFiles]);
+  }, [openDroppedFiles]);
 
   // Show where a dragged file will go: the overlay while a clip is open, the welcome screen's drop card otherwise.
   useEffect(() => {
