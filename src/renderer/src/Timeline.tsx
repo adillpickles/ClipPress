@@ -23,7 +23,7 @@ import type { AddedSound, QuietStretch, FormatTimecode, InverseCutSegment, Overv
 import Button from './components/Button';
 import type { UseSegments } from './hooks/useSegments';
 import { makeMouseGestureFinder } from './shortcutKeys';
-import useGlidingSegments from './hooks/useGlidingSegments';
+import useGlide from './hooks/useGlidingSegments';
 import useStableHandlers from './hooks/useStableHandlers';
 import { snapDraggedEdge } from './clipEdgeSnap';
 import { getTextLaneRows, minTextOverlayDuration } from './textOverlays';
@@ -190,13 +190,6 @@ function getStackedTextGeometry({ row, rows }: TextLaneRow, laneHeight: number) 
   const height = (laneHeight - 1 - (2 * stackedTextInset) - ((rows - 1) * stackedTextGap)) / rows;
   return { top: stackedTextInset + (row * (height + stackedTextGap)), height };
 }
-
-/**
- * The speed band's inset from its clip's edges. It clears TimelineSeg's 10px trim handles, so pressing a selected
- * clip's edge always trims. Every band has it, selected clip or not: pressing a band selects its clip, and the
- * band mustn't then move under the cursor.
- */
-const retimeOverlayInset = 12;
 
 function Timeline({
   fileDurationNonZero,
@@ -431,7 +424,7 @@ function Timeline({
 
   const retimeDragging = retimeDrag != null;
   // What the lanes draw: an edit's new edges glide in, on every lane together.
-  const drawnSegments = useGlidingSegments(cutSegments, retimeDragging || segmentDragging);
+  const glide = useGlide(cutSegments, retimeDragging || segmentDragging);
   const timelineMapRef = useRef(timelineMap);
   useEffect(() => {
     timelineMapRef.current = timelineMap;
@@ -1156,14 +1149,18 @@ function Timeline({
   // Each clip's own tiles, so frames coming in and scrolling redraw only the clips they show in (off-screen ones have none).
   const [lastClipTiles] = useState(() => ({ current: new Map<string, readonly FilmTile[]>() }));
   const clipTiles = useMemo(() => {
-    const next = pickClipTiles(filmTiles, drawnSegments.flatMap((seg) => {
+    const next = pickClipTiles(filmTiles, cutSegments.flatMap((seg) => {
       if (seg.end == null) return [];
       const segLanePercent = getSegmentLanePercent(seg.segId);
-      return [{ id: seg.segId, left: (segLanePercent(seg.start) / 100) * lanePx, right: (segLanePercent(seg.end) / 100) * lanePx }];
+      // From where it's drawn now to where it is: all of what a glide between them shows.
+      const shown = glide.edges.get().get(seg.segId);
+      const start = Math.min(seg.start, shown?.start ?? seg.start);
+      const end = Math.max(seg.end, shown?.end ?? seg.end);
+      return [{ id: seg.segId, left: (segLanePercent(start) / 100) * lanePx, right: (segLanePercent(end) / 100) * lanePx }];
     }), lastClipTiles.current);
     lastClipTiles.current = next;
     return next;
-  }, [drawnSegments, filmTiles, getSegmentLanePercent, lanePx, lastClipTiles]);
+  }, [cutSegments, filmTiles, getSegmentLanePercent, glide.edges, lanePx, lastClipTiles]);
   // The filmstrip does what's in view first, and makes denser frames when zoomed in past its own: as dense as the
   // most stretched part of the view needs (a slowed clip's tiles each span less of the recording).
   const { setView: setFilmstripView } = filmstripSource;
@@ -1326,7 +1323,8 @@ function Timeline({
                 return (
                   <TimelineSeg
                     key={seg.segId}
-                    seg={drawnSegments[i] ?? seg}
+                    seg={seg}
+                    glide={glide}
                     segNum={i}
                     onSegClick={clipHandlers.onSegClick}
                     isActive={i === currentSegIndexSafe}
@@ -1355,9 +1353,6 @@ function Timeline({
               })}
 
               {retimeSegments.map(({ seg, index }) => {
-                const drawn = drawnSegments[index] ?? seg;
-                const segLanePercent = getSegmentLanePercent(seg.segId);
-                const left = segLanePercent(drawn.start);
                 const dragging = retimeDrag?.segId === seg.segId;
                 const speed = dragging ? retimeDrag.speed : getSegmentSpeed(seg);
                 return (
@@ -1365,9 +1360,10 @@ function Timeline({
                     key={seg.segId}
                     segId={seg.segId}
                     index={index}
-                    left={`calc(${left}% + ${retimeOverlayInset}px)`}
-                    // max(): a clip narrower than the insets gets no band rather than a negative width.
-                    width={`max(0px, calc(${segLanePercent(drawn.end ?? seg.end) - left}% - ${retimeOverlayInset * 2}px))`}
+                    start={seg.start}
+                    end={seg.end}
+                    glide={glide}
+                    toLanePercent={getSegmentLanePercent(seg.segId)}
                     speed={speed}
                     committedSpeed={getSegmentSpeed(seg)}
                     outputDuration={getSegmentOutputDuration({ ...seg, speed })}
@@ -1393,7 +1389,8 @@ function Timeline({
                 peaksStore={audioPeaks}
                 trackGainDb={audioTrackGainDb}
                 height={audioHeight}
-                segments={drawnSegments}
+                segments={cutSegments}
+                glide={glide}
                 activeIndex={currentSegIndexSafe}
                 noneTicked={noneTicked}
                 invertCutSegments={invertCutSegments}

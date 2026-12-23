@@ -7,6 +7,8 @@ import type { QuietStretch, StateSegment } from '../types';
 import { getQuietFactor, getQuietFactorAt } from '../addedSounds';
 import createClipLookup from '../clipLookup';
 import type { AudioPeaksStore } from '../hooks/useAudioPeaks';
+import { useShownSegments } from '../hooks/useGlidingSegments';
+import type { Glide } from '../hooks/useGlidingSegments';
 import { useStoredValue } from '../valueStore';
 import { getPreviewGainFactor } from '../hooks/usePreviewAudioGain';
 import { combineAudioGain, dbToPercent, isClipVolumeChanged } from '../util/audioGain';
@@ -19,12 +21,14 @@ import styles from './AudioLane.module.css';
  * The track volume scales the whole waveform, and a clip's own volume its stretch on top (as they play); a clip's
  * volume also shows as a small badge. Right-click a clip to change it.
  */
-function AudioLane({ peaksStore, trackGainDb, height, segments, activeIndex, noneTicked, invertCutSegments, toLanePercent, getSegmentLanePercent, pxToTime, movedClips, lanePx, visibleStartPx, viewportPx, onClipContextMenu, onClipClick, quiet, pendingQuiet, onEditQuiet }: {
+function AudioLane({ peaksStore, trackGainDb, height, segments: clipsAsTheyAre, glide, activeIndex, noneTicked, invertCutSegments, toLanePercent, getSegmentLanePercent, pxToTime, movedClips, lanePx, visibleStartPx, viewportPx, onClipContextMenu, onClipClick, quiet, pendingQuiet, onEditQuiet }: {
   peaksStore: AudioPeaksStore,
   /** The volume of the drawn track, under every clip's. */
   trackGainDb: number | undefined,
   height: number,
   segments: readonly StateSegment[],
+  /** Where they're drawn meanwhile, when an edit moves their edges. */
+  glide: Glide,
   activeIndex: number,
   /** With no clip ticked, the export takes all of them. */
   noneTicked: boolean,
@@ -52,6 +56,7 @@ function AudioLane({ peaksStore, trackGainDb, height, segments, activeIndex, non
   const { t } = useTranslation();
   const { darkMode } = useUserSettings();
   const peaks = useStoredValue(peaksStore);
+  const segments = useShownSegments(glide, clipsAsTheyAre);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Within the lane: the scroll position can still be the one from before a zoom-out, and a canvas sticking out
   // past the lane's end would make the timeline scrollable beyond it.

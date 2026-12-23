@@ -5,6 +5,8 @@ import { FaCaretDown } from 'react-icons/fa';
 
 import { segmentSpeedPresets } from '../segmentSpeed';
 import { formatClipLength } from '../util/clockTime';
+import { useShownEdges } from '../hooks/useGlidingSegments';
+import type { Glide } from '../hooks/useGlidingSegments';
 import styles from './SegmentSpeed.module.css';
 import LaneDeleteButton from './LaneDeleteButton';
 import { openMenu } from './Menu';
@@ -12,15 +14,25 @@ import { openMenu } from './Menu';
 const baseArrowSpacing = 14;
 
 /**
+ * The speed band's inset from its clip's edges. It clears TimelineSeg's 10px trim handles, so pressing a selected
+ * clip's edge always trims. Every band has it, selected clip or not: pressing a band selects its clip, and the
+ * band mustn't then move under the cursor.
+ */
+const overlayInset = 12;
+
+/**
  * Resolve-style retime header: a slim band along the bottom of the clip block, so showing it doesn't add a lane. The
  * timeline owns the drag because a speed change ripples every lane; this only renders the bar and its menus.
  */
-function SegmentRetimeBar({ segId, index, left, width, speed, committedSpeed, outputDuration, isActive, dragging, onHandleMouseDown, onSelect, onChange, onEdit, onRemove, onHide }: {
+function SegmentRetimeBar({ segId, index, start, end, glide, toLanePercent, speed, committedSpeed, outputDuration, isActive, dragging, onHandleMouseDown, onSelect, onChange, onEdit, onRemove, onHide }: {
   /** The clip it belongs to, by id and by place: the handlers are shared by every band. */
   segId: string,
   index: number,
-  left: string,
-  width: string,
+  /** The clip's edges, and where they're drawn meanwhile when an edit moves them. */
+  start: number,
+  end: number,
+  glide: Glide,
+  toLanePercent: (time: number) => number,
   speed: number,
   committedSpeed: number,
   outputDuration: number,
@@ -36,6 +48,8 @@ function SegmentRetimeBar({ segId, index, left, width, speed, committedSpeed, ou
   onHide: (id: string) => void,
 }) {
   const { t } = useTranslation();
+  const shown = useShownEdges(glide, segId, start, end);
+  const left = toLanePercent(shown.start);
 
   /** Under the speed button, or where the strip was right-clicked. */
   const openSpeedMenu = (at: HTMLElement | { x: number, y: number }) => {
@@ -67,7 +81,11 @@ function SegmentRetimeBar({ segId, index, left, width, speed, committedSpeed, ou
       data-active={isActive}
       data-dragging={dragging}
       data-overlay="true"
-      style={{ left, width }}
+      style={{
+        left: `calc(${left}% + ${overlayInset}px)`,
+        // max(): a clip narrower than the insets gets no band rather than a negative width.
+        width: `max(0px, calc(${toLanePercent(shown.end) - left}% - ${overlayInset * 2}px))`,
+      }}
       onMouseDown={(event) => event.stopPropagation()}
       onClick={() => onSelect(index)}
       // Double-click anywhere on it for the exact speed (resetting is in there, and in its menu).

@@ -8,6 +8,8 @@ import type { ColorInstance } from 'color';
 
 import useUserSettings from './hooks/useUserSettings';
 import { useSegColors } from './contexts';
+import { useShownEdges } from './hooks/useGlidingSegments';
+import type { Glide } from './hooks/useGlidingSegments';
 import type { FormatTimecode, StateSegment } from './types';
 import { getSegmentSpeed } from './segmentSpeed';
 import { fadeInArrivingFrame } from './filmstrip';
@@ -327,9 +329,11 @@ function Segment({
 }
 
 function SegmentOrMarker({
-  seg, toLanePercent, instant, isActive, picked = false, segNum, onSegClick, invertCutSegments, formatTimecode, selected, speedControlsVisible, onEditSpeed, onRemoveSpeed, onToggleSpeedControls, onEditCrop, onEditVolume, filmTiles, filmLoading, lanePx, onTrimHandleMouseDown, onRemove, removeKeys, speedKeys, cropKeys,
+  seg: segAsItIs, glide, toLanePercent, instant, isActive, picked = false, segNum, onSegClick, invertCutSegments, formatTimecode, selected, speedControlsVisible, onEditSpeed, onRemoveSpeed, onToggleSpeedControls, onEditCrop, onEditVolume, filmTiles, filmLoading, lanePx, onTrimHandleMouseDown, onRemove, removeKeys, speedKeys, cropKeys,
 } : {
   seg: StateSegment,
+  /** Where its edges are drawn meanwhile, when an edit moves them. */
+  glide: Glide,
   toLanePercent: (time: number) => number,
   instant: boolean,
   isActive: boolean,
@@ -360,7 +364,10 @@ function SegmentOrMarker({
 }) {
   const { getSegColor } = useSegColors();
 
-  const segColor = useMemo(() => getSegColor(seg), [getSegColor, seg]);
+  const { start, end } = useShownEdges(glide, segAsItIs.segId, segAsItIs.start, segAsItIs.end);
+  const seg = useMemo(() => (start === segAsItIs.start && end === segAsItIs.end ? segAsItIs : { ...segAsItIs, start, end }), [end, segAsItIs, start]);
+
+  const segColor = useMemo(() => getSegColor(segAsItIs), [getSegColor, segAsItIs]);
 
   const getTimePercent = useCallback((t: number) => `${toLanePercent(t)}%`, [toLanePercent]);
 
