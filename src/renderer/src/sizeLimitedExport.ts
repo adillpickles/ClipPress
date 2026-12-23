@@ -375,6 +375,27 @@ export function wasEncodedOnGpu(result: Pick<SizeLimitedExecutionResult, 'create
 const gpuFramesFailed = new Set<string>();
 
 /**
+ * For makeClipsAFewAtATime: the FFmpeg, the encoders found usable in it (and what this session learned about them), how
+ * the recording is decoded, and the export's own `settings`.
+ */
+export async function getSideBySideProofKey({ gpuAcceleration, videoStream, settings, signal }: {
+  gpuAcceleration: boolean,
+  videoStream: Pick<FFprobeStream, 'codec_name' | 'pix_fmt' | 'width' | 'height'>,
+  settings: unknown,
+  signal: AbortSignal,
+}) {
+  const { width, height } = videoStream;
+  return JSON.stringify([
+    getFfmpegPath(),
+    await waitUntilAborted(getSizeLimitedEncoderCapabilities(), signal),
+    getSourceFormatKey(videoStream), width, height,
+    canUseHardwareDecode({ videoStream, enabled: gpuAcceleration, inputCount: 1, width, height }),
+    gpuFramesFailed.has(getSourceFormatKey(videoStream)),
+    settings,
+  ]);
+}
+
+/**
  * The format an export's frames are copied off the GPU in, when they can stay there until `fps` has dropped the
  * unkept ones (`getGpuFramesFilter`); undefined when they're copied off as they're decoded.
  */

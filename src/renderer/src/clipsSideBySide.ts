@@ -20,33 +20,50 @@ export class SideBySideEncodeFailedError extends Error {
 }
 
 /**
+ * What this session's exports have shown to work on the GPU (`getProofKey`): the next export just like one of them needs
+ * no clip on its own first, so two clips go together too. All forgotten when a clip fails beside others.
+ */
+const proven = new Set<string>();
+/** What failed beside others in this session: always one clip on its own first, as in a session's first export. */
+const failedTogether = new Set<string>();
+
+/**
  * Makes `count` clips. One at a time until one of them shows the fast way works (`isProof`: made on the GPU, with
- * every fallback, so it's settled what works on this PC); the rest then `atOnce` at a time. A clip that throws
+ * every fallback, so it's settled what works on this PC), unless this session has shown it already (`getProofKey`); the
+ * rest then `atOnce` at a time. A clip that throws
  * {@link SideBySideEncodeFailedError} is made again on its own afterwards. After any other failure the clips being made
  * are stopped (`clipSignal`), none is started or tried again, and the failure is thrown once they have ended.
  *
  * `results` is filled as clips finish, so what was made before a failure is still known.
  */
-export default async function makeClipsAFewAtATime<T>({ count, atOnce, signal, makeClip, isProof, results }: {
+export default async function makeClipsAFewAtATime<T>({ count, atOnce, signal, makeClip, isProof, getProofKey, results }: {
   count: number,
   atOnce: number,
   signal: AbortSignal,
   /** Makes one clip. `sideBySide`: other clips are being made too. */
   makeClip: (index: number, sideBySide: boolean, clipSignal: AbortSignal) => Promise<T>,
   isProof: (result: T) => boolean,
+  /** Everything that decides how the GPU is used for these clips, as it is now: only the same again counts as shown. */
+  getProofKey?: (() => Promise<string>) | undefined,
   results: (T | undefined)[],
 }) {
   let next = 0;
-  let proven = false;
-  while (next < count && !(proven && count - next >= 2)) {
+  // Only ever saves time: an export never fails over it.
+  const getKey = async () => getProofKey?.().catch(() => undefined);
+  const keyBefore = await getKey();
+  let settled = keyBefore != null && proven.has(keyBefore);
+  while (next < count && !(settled && count - next >= 2)) {
     signal.throwIfAborted();
     // eslint-disable-next-line no-await-in-loop
     const result = await makeClip(next, false, signal);
     // eslint-disable-next-line no-param-reassign
     results[next] = result;
-    proven = isProof(result);
+    settled = isProof(result);
     next += 1;
   }
+  // Asked again: a clip's fallbacks may have settled on another encoder.
+  const key = await getKey();
+  if (key != null && settled && !failedTogether.has(key)) proven.add(key);
   if (next >= count) return;
 
   const stopOthers = new AbortController();
@@ -69,6 +86,10 @@ export default async function makeClipsAFewAtATime<T>({ count, atOnce, signal, m
       stopOthers.abort();
     }
   }, { concurrency: atOnce });
+  if (onTheirOwn.length > 0) {
+    proven.clear();
+    if (key != null) failedTogether.add(key);
+  }
   if (failure != null) throw failure.error;
 
   for (const index of onTheirOwn.sort((a, b) => a - b)) {

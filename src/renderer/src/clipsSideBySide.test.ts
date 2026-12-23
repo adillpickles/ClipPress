@@ -121,6 +121,51 @@ describe('makeClipsAFewAtATime', () => {
     await expect(run(4, test).done).rejects.toBe(boom);
   });
 
+  it('goes side by side at once when the session has shown the same works', async () => {
+    const getProofKey = async () => 'same card, same settings';
+    const runWith = async (test: ReturnType<typeof setup>, count: number, key = getProofKey) => {
+      const results: (Made | undefined)[] = [];
+      await makeClipsAFewAtATime({ count, atOnce: 3, signal: new AbortController().signal, makeClip: test.makeClip, isProof: (made) => made.onGpu, getProofKey: key, results });
+      expect(results.map((made) => made?.index)).toEqual(Array.from({ length: count }, (_, i) => i));
+    };
+    const modes = (test: ReturnType<typeof setup>) => test.calls.map((call) => call.sideBySide);
+
+    // The first export has to see a clip made on the GPU.
+    const cpu = setup({ onGpu: () => false });
+    await runWith(cpu, 2);
+    const two = setup();
+    await runWith(two, 2);
+    expect(modes(two)).toEqual([false, false]);
+    const twoAgain = setup();
+    await runWith(twoAgain, 2);
+    expect(modes(twoAgain)).toEqual([true, true]);
+    // One clip: nothing to put beside it.
+    const one = setup();
+    await runWith(one, 1);
+    expect(modes(one)).toEqual([false]);
+    // Other settings, another encoder: shown anew.
+    const other = setup();
+    await runWith(other, 2, async () => 'same card, other settings');
+    expect(modes(other)).toEqual([false, false]);
+
+    // A clip fails beside another: made on its own, and from then on every export like it starts with one clip again.
+    const failing = setup({ fail: (index, sideBySide) => (index === 1 && sideBySide ? new SideBySideEncodeFailedError(new Error('no free encoder')) : undefined) });
+    await runWith(failing, 2);
+    expect(modes(failing)).toEqual([true, true, false]);
+    for (let i = 0; i < 2; i += 1) {
+      const next = setup();
+      // eslint-disable-next-line no-await-in-loop
+      await runWith(next, 3);
+      expect(modes(next)).toEqual([false, true, true]);
+    }
+  });
+
+  it('exports as before when what the session knows cannot be asked', async () => {
+    const test = setup();
+    await makeClipsAFewAtATime({ count: 3, atOnce: 3, signal: new AbortController().signal, makeClip: test.makeClip, isProof: () => true, getProofKey: async () => { throw new Error('no FFmpeg'); }, results: [] });
+    expect(test.calls.map((call) => call.sideBySide)).toEqual([false, true, true]);
+  });
+
   it('stops on Cancel', async () => {
     const cancel = new AbortController();
     const test = setup();

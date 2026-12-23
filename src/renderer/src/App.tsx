@@ -89,6 +89,7 @@ import {
   exportSizeLimitedMerge,
   exportSizeLimitedSegment,
   wasEncodedOnGpu,
+  getSideBySideProofKey,
   pickSizeLimitedStreams,
   prefetchEncoderCapabilities,
   prepareNewFfmpeg,
@@ -4648,6 +4649,12 @@ function App() {
               signal: exportAbort.signal,
               makeClip: exportClip,
               isProof: wasEncodedOnGpu,
+              getProofKey: async () => getSideBySideProofKey({
+                gpuAcceleration: exportGpuAcceleration,
+                videoStream: sizeLimitedVideoStream,
+                settings: [quality, sizeLimitVideoFormat, sizeLimitAdvancedEncoder, sizeLimitAdvancedTwoPass, sizeLimitAdvancedAv1CpuPreset, sizeLimitAdvancedAv1NvencPreset, sizeLimitAdvancedH264CpuPreset, sizeLimitAdvancedH264NvencPreset, sizeLimitAdvancedHevcCpuPreset, sizeLimitAdvancedHevcNvencPreset],
+                signal: exportAbort.signal,
+              }),
               results: clipResults,
             });
           } finally {
