@@ -10,7 +10,7 @@ import { fitCropToRatio } from '../segmentCrop';
 import type { SegmentCrop } from '../segmentCrop';
 import { detectSceneChanges as ffmpegDetectSceneChanges, readFrames, mapTimesToSegments, findKeyframeNearTime } from '../ffmpeg';
 import { getFileSize, shuffleArray } from '../util';
-import { errorToast } from '../swal';
+import getSwal, { errorToast } from '../swal';
 import { createNumSegments as createNumSegmentsDialog, createFixedByteSixedSegments as createFixedByteSixedSegmentsDialog, createRandomSegments as createRandomSegmentsDialog, labelSegmentDialog, askForShiftSegments, askForAlignSegments, selectSegmentsByLabelDialog, askForSegmentDuration, toastError } from '../dialogs';
 import { createSegment, sortSegments, invertSegments, combineOverlappingSegments as combineOverlappingSegments2, combineSelectedSegments as combineSelectedSegments2, isDurationValid, addSegmentColorIndex, filterNonMarkers, makeDurationSegments, isInitialSegment, clampSegments } from '../segments';
 import type { FfmpegDialog } from '../ffmpegParameters';
@@ -174,6 +174,16 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     }, clampDuration, asOpened ? { merge: true } : undefined);
   }, [clearSegColorCounter, createIndexedSegment, safeSetCutSegments]);
 
+  const currentSegIndexSafe = Math.min(currentSegIndex, cutSegments.length - 1);
+
+  const currentCutSeg = useMemo(() => cutSegments[currentSegIndexSafe], [currentSegIndexSafe, cutSegments]);
+
+  const deleteCurrentCutSeg = useCallback(() => {
+    if (currentCutSeg == null) return;
+    safeSetCutSegments((existing) => existing.filter((s) => s !== currentCutSeg));
+  }, [currentCutSeg, safeSetCutSegments]);
+
+  /** Looks through the current segment (or everything) and puts what it finds in that segment's place. */
   const detectSegments = useCallback(async ({ name, workingText, errorText, fn }: {
     name: string,
     workingText: string,
@@ -186,20 +196,25 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
       setWorking({ text: workingText });
       setProgress(0);
 
+      let found = false;
       // todo throttle?
       const { ffmpegArgs } = await fn((detectedSegment) => {
         console.log('Detected', name, detectedSegment);
+        // Only once there is something to put in its place: a search that finds nothing, fails or is stopped leaves the segment.
+        if (!found) deleteCurrentCutSeg();
+        found = true;
         loadCutSegments({ segments: [detectedSegment], append: true, getNextCurrentSegIndex: (edl) => edl.length - 1, clampDuration: fileDuration });
         seekAbs(detectedSegment.start);
       });
       appendFfmpegCommandLog(ffmpegArgs);
+      if (!found) getSwal().toast.fire({ icon: 'info', text: i18n.t('Nothing found') });
     } catch (err) {
       if (!(err instanceof Error && err.name === 'AbortError')) handleError({ err, title: errorText });
     } finally {
       setWorking(undefined);
       setProgress(undefined);
     }
-  }, [filePath, workingRef, setWorking, setProgress, appendFfmpegCommandLog, loadCutSegments, fileDuration, seekAbs, handleError]);
+  }, [filePath, workingRef, setWorking, setProgress, appendFfmpegCommandLog, deleteCurrentCutSeg, loadCutSegments, fileDuration, seekAbs, handleError]);
 
   const getScopeSegment = useCallback((seg: Pick<StateSegment, 'name' | 'start' | 'end' | 'tags'>, index: number): ScopeSegment => {
     const { start, end, name, tags } = seg;
@@ -208,15 +223,6 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
   }, []);
 
   const haveInvalidSegs = useMemo(() => cutSegments.some((cutSegment) => cutSegment.end != null && cutSegment.start >= cutSegment.end), [cutSegments]);
-
-  const currentSegIndexSafe = Math.min(currentSegIndex, cutSegments.length - 1);
-
-  const currentCutSeg = useMemo(() => cutSegments[currentSegIndexSafe], [currentSegIndexSafe, cutSegments]);
-
-  const deleteCurrentCutSeg = useCallback(() => {
-    if (currentCutSeg == null) return;
-    safeSetCutSegments((existing) => existing.filter((s) => s !== currentCutSeg));
-  }, [currentCutSeg, safeSetCutSegments]);
 
   const currentCutSegOrWholeTimeline = useMemo(() => {
     const { start = 0, end = fileDurationNonZero } = currentCutSeg ?? {};
@@ -247,43 +253,37 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     const dialogType = 'blackdetect';
     const parameters = await showParametersDialog({ title: i18n.t('Detect black scenes'), dialogType, docUrl: 'https://ffmpeg.org/ffmpeg-filters.html#blackdetect' });
     if (parameters == null) return;
-    // Only once the parameters are confirmed: Cancel leaves the clip where it was.
-    deleteCurrentCutSeg();
     const { mode, ...filterOptions } = parameters;
     setFfmpegParametersForDialog(dialogType, parameters);
     invariant(mode === '1' || mode === '2');
     invariant(filePath != null);
     await detectSegments({ name: 'blackScenes', workingText: i18n.t('Detecting black scenes'), errorText: i18n.t('Failed to detect black scenes'), fn: async (onSegmentDetected) => blackDetect({ filePath, streamId: activeVideoStreamIndex, filterOptions, boundingMode: mode === '1', onProgress: setProgress, onSegmentDetected, from: start, to: end, ffmpegHwaccel }) });
-  }, [currentCutSegOrWholeTimeline, deleteCurrentCutSeg, showParametersDialog, setFfmpegParametersForDialog, filePath, detectSegments, activeVideoStreamIndex, setProgress, ffmpegHwaccel]);
+  }, [currentCutSegOrWholeTimeline, showParametersDialog, setFfmpegParametersForDialog, filePath, detectSegments, activeVideoStreamIndex, setProgress, ffmpegHwaccel]);
 
   const detectSilentScenes = useCallback(async () => {
     const { start, end } = currentCutSegOrWholeTimeline;
     const dialogType = 'silencedetect';
     const parameters = await showParametersDialog({ title: i18n.t('Detect silent scenes'), dialogType, docUrl: 'https://ffmpeg.org/ffmpeg-filters.html#silencedetect' });
     if (parameters == null) return;
-    // Only once the parameters are confirmed: Cancel leaves the clip where it was.
-    deleteCurrentCutSeg();
     setFfmpegParametersForDialog(dialogType, parameters);
     const { mode, ...filterOptions } = parameters;
     invariant(mode === '1' || mode === '2');
     invariant(filePath != null);
     await detectSegments({ name: 'silentScenes', workingText: i18n.t('Detecting silent scenes'), errorText: i18n.t('Failed to detect silent scenes'), fn: async (onSegmentDetected) => silenceDetect({ filePath, streamId: [...activeAudioStreamIndexes][0], filterOptions, boundingMode: mode === '1', onProgress: setProgress, onSegmentDetected, from: start, to: end, ffmpegHwaccel }) });
-  }, [activeAudioStreamIndexes, currentCutSegOrWholeTimeline, deleteCurrentCutSeg, detectSegments, ffmpegHwaccel, filePath, setFfmpegParametersForDialog, setProgress, showParametersDialog]);
+  }, [activeAudioStreamIndexes, currentCutSegOrWholeTimeline, detectSegments, ffmpegHwaccel, filePath, setFfmpegParametersForDialog, setProgress, showParametersDialog]);
 
   const detectSceneChanges = useCallback(async () => {
     const { start, end } = currentCutSegOrWholeTimeline;
     const dialogType = 'sceneChange';
     const parameters = await showParametersDialog({ title: i18n.t('Detect scene changes'), dialogType });
     if (parameters == null) return;
-    // Only once the parameters are confirmed: Cancel leaves the clip where it was.
-    deleteCurrentCutSeg();
     setFfmpegParametersForDialog(dialogType, parameters);
     invariant(filePath != null);
     // eslint-disable-next-line prefer-destructuring
     const minChange = parameters['minChange'];
     invariant(minChange != null);
     await detectSegments({ name: 'sceneChanges', workingText: i18n.t('Detecting scene changes'), errorText: i18n.t('Failed to detect scene changes'), fn: async (onSegmentDetected) => ffmpegDetectSceneChanges({ filePath, streamId: activeVideoStreamIndex, minChange, onProgress: setProgress, onSegmentDetected, from: start, to: end, ffmpegHwaccel }) });
-  }, [activeVideoStreamIndex, currentCutSegOrWholeTimeline, deleteCurrentCutSeg, detectSegments, ffmpegHwaccel, filePath, setFfmpegParametersForDialog, setProgress, showParametersDialog]);
+  }, [activeVideoStreamIndex, currentCutSegOrWholeTimeline, detectSegments, ffmpegHwaccel, filePath, setFfmpegParametersForDialog, setProgress, showParametersDialog]);
 
   const createSegmentsFromKeyframes = useCallback(async () => {
     const { start, end } = currentCutSegOrWholeTimeline;
