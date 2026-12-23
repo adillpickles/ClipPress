@@ -93,8 +93,12 @@
   opacity: .35;
 }
 
+:global(.light-theme) .bindingRemove {
+  opacity: .7;
+}
+
 .row:hover .bindingRemove,
-.bindingRemove:focus-visible {
+.row .bindingRemove:focus-visible {
   opacity: 1;
 }
 

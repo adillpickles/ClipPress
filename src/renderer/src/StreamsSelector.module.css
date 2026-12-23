@@ -94,6 +94,15 @@
   opacity: .55;
 }
 
+/* Half see-through, it can't be read on a light card: grey and struck through is enough. */
+:global(.light-theme) .track:not(.trackOn) .trackToggle {
+  opacity: 1;
+}
+
+:global(.light-theme) .track:not(.trackOn) :is(.trackToggle, .trackNum, .trackDetails) {
+  color: var(--cp-text-subtle);
+}
+
 .track:not(.trackOn) .trackName {
   text-decoration: line-through;
 }
@@ -281,6 +290,11 @@
 /* Left out: greyed, the label struck through (the export options' toggles do the same). */
 .simpleRow:not(.simpleRowOn) {
   opacity: .55;
+}
+
+:global(.light-theme) .simpleRow:not(.simpleRowOn) {
+  color: var(--cp-text-subtle);
+  opacity: 1;
 }
 
 .simpleRow:not(.simpleRowOn) .simpleRowLabel {

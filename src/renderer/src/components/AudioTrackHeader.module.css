@@ -34,8 +34,8 @@
 }
 
 .iconButtonChanged:hover {
-  color: var(--cp-accent-text);
-  background: color-mix(in srgb, var(--accent-9) 26%, transparent);
+  color: var(--cp-accent-text-hover);
+  background: var(--cp-accent-soft-hover);
 }
 
 /* The preview is muted: easy to forget, so it stands out, over the track's tint too. */
