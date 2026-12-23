@@ -1,15 +1,5 @@
 import { constants, copyFile, readFile, unlink } from 'node:fs/promises';
 
-/** Read persisted keys before electron-store fills in defaults and writes them back. */
-export async function readStoredConfigKeys(configPath: string): Promise<Set<string>> {
-  try {
-    return new Set(Object.keys(JSON.parse(await readFile(configPath, 'utf8')) as object));
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return new Set();
-    throw error;
-  }
-}
-
 /**
  * Deciding what to do with a config file we cannot read.
  *

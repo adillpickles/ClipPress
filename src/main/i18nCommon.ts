@@ -14,11 +14,14 @@ export function setCustomLocalesPath(p: string) {
   customLocalesPath = p;
 }
 
-function getLangPath(subPath: string) {
-  if (customLocalesPath != null) return join(customLocalesPath, subPath);
-  if (app.isPackaged) return join(process.resourcesPath, 'locales', subPath);
-  return join('locales', subPath);
+/** The folder with a folder per language. */
+export function getLocalesDir() {
+  if (customLocalesPath != null) return customLocalesPath;
+  if (app.isPackaged) return join(process.resourcesPath, 'locales');
+  return 'locales';
 }
+
+const getLangPath = (subPath: string) => join(getLocalesDir(), subPath);
 
 export const fallbackLng = 'en';
 

@@ -6,7 +6,7 @@ import type * as FfmpegModule from './ffmpeg';
 let ffmpeg: typeof FfmpegModule;
 beforeAll(async () => {
   const electronStub: object = new Proxy(() => electronStub, { get: (_target, key) => (key === 'then' ? undefined : electronStub) });
-  vi.stubGlobal('window', { require: () => electronStub, process: {} });
+  vi.stubGlobal('window', { require: () => electronStub, process: {}, startupInfo: {} });
   ffmpeg = await import('./ffmpeg');
 });
 

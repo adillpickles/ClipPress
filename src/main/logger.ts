@@ -4,6 +4,7 @@ import { app } from 'electron';
 import { join } from 'node:path';
 import type { Logger } from 'winston';
 
+import isConsoleWanted from './consoleWanted.js';
 
 // https://mifi.no/blog/winston-electron-logger/
 
@@ -12,9 +13,11 @@ export const logFilePath = join(logDirPath, 'app.log');
 
 type Level = 'info' | 'warn' | 'error';
 
+const logsToConsole = isConsoleWanted({ isPackaged: app.isPackaged, args: process.argv.slice(1) });
+
 /*
  * winston (the file log) takes about 45 ms to load, so it isn't loaded while the app starts: until
- * `loadFileLogger` runs (right after the window is created), messages go to the console at once and are kept,
+ * `loadFileLogger` runs (right after the window is created), messages go to the console (if there is one) at once and are kept,
  * with the time they were logged, to be written to the file then.
  */
 let fileLogger: Logger | undefined;
@@ -29,6 +32,7 @@ function log(level: Level, args: unknown[]) {
     return;
   }
   pending.push({ level, message, timestamp });
+  if (!logsToConsole) return;
   const line = `${timestamp} ${level}: ${message}`;
   // eslint-disable-next-line no-console
   if (level === 'error') console.error(line); else if (level === 'warn') console.warn(line); else console.log(line);
@@ -56,7 +60,7 @@ export function loadFileLogger() {
         winston.format.printf((info) => `${info['timestamp']} ${info.level}: ${info.message}`),
       ),
     });
-    created.add(new winston.transports.Console());
+    if (logsToConsole) created.add(new winston.transports.Console());
     // At most 3 files of 1 MB: enough recent history to diagnose a problem without letting the log grow with use.
     created.add(new winston.transports.File({ level: 'debug', filename: logFilePath, options: { flags: 'a' }, maxsize: 1e6, maxFiles: 3, tailable: true }));
     for (const entry of pending.splice(0)) created.log(entry);

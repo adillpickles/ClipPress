@@ -13,7 +13,7 @@ import type { CaptureFormat, FfmpegHwAccel, Waveform } from '../common/types.js'
 import type { FFprobeFormat } from '../common/ffprobe.js';
 import isDev from './isDev.js';
 import logger from './logger.js';
-import { parseFfmpegProgressLine } from './progress.js';
+import { createProgressFilter, parseFfmpegProgressLine } from './progress.js';
 import { parseBlackScene, parseSilence } from './detectionLines.js';
 import { formatFfmpegNumber, getHwaccelArgs, parseFfprobeDuration } from '../common/util.js';
 import { getFfmpegJpegQuality } from './ffmpegUtil.js';
@@ -94,6 +94,7 @@ function handleProgress(
 ) {
   if (!onProgress) return;
   if (process.stderr == null) return;
+  const isVisible = createProgressFilter();
   onProgress(0);
 
   const rl = readline.createInterface({ input: process.stderr });
@@ -102,7 +103,7 @@ function handleProgress(
 
     try {
       const progress = parseFfmpegProgressLine({ line, customMatcher, duration });
-      if (progress != null) {
+      if (progress != null && isVisible(progress)) {
         onProgress(progress);
       }
     } catch (err) {

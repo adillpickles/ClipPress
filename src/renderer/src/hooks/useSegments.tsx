@@ -32,9 +32,10 @@ import type { Segment as ScopeSegment } from '../../../common/userTypes';
 import type { FfmpegHwAccel } from '../../../common/types';
 import useUndoableState from './useUndoableState';
 import type { EditTracker } from '../editHistoryOrder';
+import lazyRemote from '../lazyRemote';
 
 const remote = window.require('@electron/remote');
-const { ffmpeg: { blackDetect, silenceDetect } } = remote.require('./index.js');
+const { blackDetect, silenceDetect } = lazyRemote(() => remote.require('./index.js').ffmpeg);
 
 
 const offsetSegments = (segments: DefiniteSegmentBase[], offset: number) => segments.map((s) => ({ start: s.start + offset, end: s.end + offset }));

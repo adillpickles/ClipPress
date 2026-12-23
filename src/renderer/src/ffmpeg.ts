@@ -19,13 +19,14 @@ import { parseSrt, parseSrtToSegments } from './edlFormats';
 import { classifyFfprobeFailure, getFfprobeFailureDetail } from './util/ffprobeFailure';
 import { hasUncheckedSound, markUndecodableSounds } from './util/undecodableSounds';
 import { UnsupportedFileError, UserFacingError } from '../errors';
+import lazyRemote from './lazyRemote';
 import mainApi from './mainApi';
 import { firstShelfThumbnail } from './shelfThumbnails';
 import runCancellable from './util/ffmpegCancel';
 import getFirstPacketTime from './util/framecrc';
 import { loadProbeFromDisk, saveProbe } from './timelineCacheIo';
 
-const { ffmpeg } = window.require('@electron/remote').require('./index.js');
+const ffmpeg = lazyRemote(() => window.require('@electron/remote').require('./index.js').ffmpeg);
 const { stat } = window.require('fs/promises');
 
 const { mapTimesToSegments, detectSceneChanges, captureFrames, captureFrameToFile, captureFrameToClipboard, getFfCommandLine, runFfmpegConcat, runFfmpegWithProgress, getDuration, abortFfmpegs, getFfmpegPath, checkFfExists } = ffmpeg;
@@ -39,7 +40,8 @@ function getFfprobePath(): string {
 }
 function setCustomFfPath(path: string | undefined) {
   ffprobePath = undefined;
-  ffmpeg.setCustomFfPath(path);
+  // Not waited for: the page's calls reach the main process in order, so the next one already uses it.
+  mainApi.setCustomFfPath(path).catch((err: unknown) => console.error('Failed to set the FFmpeg folder', err));
 }
 
 type Runners = typeof ffmpeg.runWithCallbacks;

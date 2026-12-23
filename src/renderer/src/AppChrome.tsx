@@ -1,11 +1,16 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from 'i18next';
+import isEqual from 'lodash/isEqual';
 import { FiArrowLeft, FiCopy, FiMinus, FiSquare, FiX } from 'react-icons/fi';
 
 import { openMenu } from './components/Menu';
 import type { MenuEntry } from './components/Menu';
 import mainApi from './mainApi';
+import startupInfo from './startupInfo';
+import { startSettings } from './startSettings';
+import { getMenuBarNames } from '../../common/menuBar';
+import getEffectiveSimpleMode from '../../common/interfaceMode';
 import type { AppMenuItem } from '../../main';
 import type { KeyBinding } from '../../common/types';
 import styles from './AppChrome.module.css';
@@ -88,11 +93,14 @@ function AppChrome({ keyBindingByAction, onGoHome }: {
   const { t } = useTranslation();
   // File > Close's keys: a key binding when there is one, else the menu's own Ctrl+W.
   const homeKeys = keyBindingByAction['closeCurrentFile']?.keys ?? 'ControlLeft+KeyW';
-  const [isMaximized, setIsMaximized] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(startupInfo.isMaximized);
   const [isFocused, setIsFocused] = useState(() => document.hasFocus());
-  // The menu buttons, fetched in one call now and whenever the main process rebuilds the menu (language or
-  // interface mode changed). Reading remote menu items here instead costs a synchronous call per property.
-  const [menuItems, setMenuItems] = useState<{ index: number, key: string, label: string }[]>([]);
+  // The menu buttons: at first by the names the menu will have (the main process builds it only after the first
+  // picture), then fetched in one call whenever it rebuilds the menu (language or interface mode changed). Reading
+  // remote menu items here instead costs a synchronous call per property.
+  const [menuItems, setMenuItems] = useState<{ index: number, key: string, label: string }[]>(() => (
+    getMenuBarNames(i18n.t, getEffectiveSimpleMode(startSettings)).map((label, index) => ({ index, key: label, label }))
+  ));
   // The menu that is popped up, so its button stays pressed like a native menu bar's while the pointer is in the menu.
   const [openIndex, setOpenIndex] = useState<number>();
 
@@ -104,7 +112,10 @@ function AppChrome({ keyBindingByAction, onGoHome }: {
       latest += 1;
       const request = latest;
       mainApi.getMenuBarItems()
-        .then((items) => { if (request === latest) setMenuItems(items); })
+        .then((items) => {
+          // None: not built yet, and `menuUpdated` comes once it is.
+          if (request === latest && items.length > 0) setMenuItems((current) => (isEqual(current, items) ? current : items));
+        })
         .catch((err: unknown) => console.error('Failed to read the menu', err));
     };
     ipcRenderer.on('menuUpdated', refresh);
@@ -122,17 +133,16 @@ function AppChrome({ keyBindingByAction, onGoHome }: {
     window.addEventListener('focus', onFocus);
     window.addEventListener('blur', onBlur);
 
-    const currentWindow = remote.getCurrentWindow();
-    const syncMaximized = () => setIsMaximized(currentWindow.isMaximized());
-    syncMaximized();
-    currentWindow.on('maximize', syncMaximized);
-    currentWindow.on('unmaximize', syncMaximized);
+    const { ipcRenderer } = window.require('electron');
+    const onMaximizedChange = (_event: unknown, maximized: boolean) => setIsMaximized(maximized);
+    ipcRenderer.on('maximized-changed', onMaximizedChange);
+    // It may have changed since the page loaded.
+    mainApi.isWindowMaximized().then(setIsMaximized).catch((err: unknown) => console.error('Failed to read the window state', err));
 
     return () => {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('blur', onBlur);
-      currentWindow.removeListener('maximize', syncMaximized);
-      currentWindow.removeListener('unmaximize', syncMaximized);
+      ipcRenderer.removeListener('maximized-changed', onMaximizedChange);
     };
   }, []);
 

@@ -1,4 +1,3 @@
-// eslint-disable-next-line import/prefer-default-export
 export function parseFfmpegProgressLine({ line, customMatcher, duration: durationIn }: {
   line: string,
   customMatcher?: ((a: string) => void) | undefined,
@@ -45,4 +44,21 @@ export function parseFfmpegProgressLine({ line, customMatcher, duration: duratio
 
   const progress = Math.min(progressTime / duration, 1); // sometimes progressTime will be greater than cutDuration
   return progress;
+}
+
+/** A ten-thousandth of the export: a hundredth of a percent, and far less than a pixel of the bar. */
+const smallestVisibleStep = 0.0001;
+
+/**
+ * Tells which progress reports are worth sending to the page. FFmpeg makes ten a second, and each crosses to the page:
+ * those that wouldn't move anything there are left out (in a long export most of them, or the same time again while
+ * it isn't getting further). The rest go at once, so the bar moves exactly as often as it would.
+ */
+export function createProgressFilter() {
+  let sent = 0;
+  return (progress: number) => {
+    if (progress === sent || (progress < 1 && Math.abs(progress - sent) < smallestVisibleStep)) return false;
+    sent = progress;
+    return true;
+  };
 }

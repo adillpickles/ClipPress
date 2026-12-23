@@ -11,8 +11,10 @@ import { useGenericDialogContext } from './GenericDialog';
 import type { FfmpegDialog } from '../ffmpegParameters';
 import { getHint, getLabel, getOptions } from '../ffmpegParameters';
 import styles from './DetectionDialog.module.css';
+import lazyRemote from '../lazyRemote';
 
-const { shell } = window.require('@electron/remote');
+const remote = window.require('@electron/remote');
+const shell = lazyRemote(() => remote.shell);
 
 /** What to look for, before FFmpeg detects black scenes, silence or scene changes. */
 export default function DetectionDialog({ title, dialogType, initialParameters, docUrl, onSubmit }: {

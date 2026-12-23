@@ -9,7 +9,6 @@ import type fsPromises from 'node:fs/promises';
 import type os from 'node:os';
 import type url from 'node:url';
 import type crypto from 'node:crypto';
-import type mimeTypes from 'mime-types';
 import type cueParser from 'cue-parser';
 
 import '@fontsource-variable/open-sans';
@@ -21,8 +20,9 @@ import ErrorBoundary from './ErrorBoundary';
 import { listenForCloseRequests } from './closeRequests';
 import { installSelectEscapeGuard } from './selectEscapeGuard';
 import './i18n';
+import startupInfo from './startupInfo';
 
-import type { RemoteApiLegacy, RemoteRpcApi } from '../../main';
+import type { RemoteApiLegacy, RemoteRpcApi, StartupInfo } from '../../main';
 
 import './main.css';
 import './swal2.scss';
@@ -49,11 +49,11 @@ declare global {
       T extends 'crypto' ? typeof crypto :
       T extends 'url' ? typeof url :
       T extends 'node:fs/promises' ? typeof fsPromises :
-      T extends 'mime-types' ? typeof mimeTypes :
       T extends 'cue-parser' ? typeof cueParser :
       never
     );
     electron: RemoteRpcApi;
+    startupInfo: StartupInfo;
   }
   interface Navigator {
     keyboard: {
@@ -68,9 +68,7 @@ performance.mark('clippress:modules-evaluated');
 
 enableMapSet();
 
-const { app } = window.require('@electron/remote');
-
-console.log('Version', app.getVersion());
+console.log('Version', startupInfo.appVersion);
 
 // Before rendering, so that closing works even if the editor fails to render.
 listenForCloseRequests();
@@ -90,6 +88,13 @@ root.render(
     </ErrorBoundary>
   </StrictMode>,
 );
+
+// The main process builds the menu now, rather than while the page is starting.
+new PerformanceObserver((list, observer) => {
+  if (list.getEntriesByName('first-contentful-paint').length === 0) return;
+  observer.disconnect();
+  window.require('electron').ipcRenderer.send('first-picture');
+}).observe({ type: 'paint', buffered: true });
 
 // Later, once the app is idle: leftovers of exports that were killed, in ClipPress's temporary folder.
 setTimeout(() => {

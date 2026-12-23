@@ -18,12 +18,13 @@ import type { FileOpenExtra } from '../components/FileOpenChoice';
 import mainApi from '../mainApi';
 import type { ProjectSaveFailure } from '../projectAutoSave';
 import type { UserCloseChoice } from '../saveBeforeClose';
+import lazyRemote from '../lazyRemote';
 
 const { lstat } = window.require('fs/promises');
 const { basename, dirname } = window.require('path');
 const { existsSync } = window.require('fs');
 const remote = window.require('@electron/remote');
-const { dialog } = remote;
+const dialog = lazyRemote(() => remote.dialog);
 
 
 // Since Electron 43 an Open dialog given no folder starts in Downloads, and Windows no longer remembers the last one:
