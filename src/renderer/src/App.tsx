@@ -2525,6 +2525,7 @@ function App() {
   // file its waveform; joined clips each in their timeline colour.
   const exportStripShown = working?.phase != null && exportProgressStyle !== 'bar';
   const exportStripPeaks = useStoredValueWhile(audioPeaks, exportStripShown && !hasVideo);
+  const exportStripFilm = useStoredValueWhile(filmstrip.store, exportStripShown && hasVideo);
   const exportStrip = useMemo<ExportStrip | undefined>(() => {
     if (!exportStripShown) return undefined;
     const clips = segmentsToExport.map((segment) => ({ start: segment.start, end: segment.end, outputDuration: getSegmentOutputDuration(segment, outputPlaybackRate) }));
@@ -2533,13 +2534,14 @@ function App() {
       : undefined;
     const sparks = exportProgressStyle === 'pictures-sparks';
     if (hasVideo) {
-      if (filmstrip.aspect == null) return undefined;
-      const frames = pickExportFrames(filmstrip.frames, clips, Math.min(8, Math.max(3, Math.round(23 / (2.75 * filmstrip.aspect)))));
+      const aspect = exportStripFilm?.aspect ?? filmstrip.aspect;
+      if (exportStripFilm == null || aspect == null) return undefined;
+      const frames = pickExportFrames(exportStripFilm.frames, clips, Math.min(8, Math.max(3, Math.round(23 / (2.75 * aspect)))));
       return frames.length > 0 ? { frames, tints, sparks } : undefined;
     }
     const waveform = exportStripPeaks != null ? pickExportWaveform(exportStripPeaks, clips, 64) : [];
     return waveform.length > 0 ? { waveform, tints, sparks } : undefined;
-  }, [cutSegments, exportProgressStyle, exportStripPeaks, exportStripShown, filmstrip.aspect, filmstrip.frames, hasVideo, outputPlaybackRate, segColorsContext, segmentsToExport]);
+  }, [cutSegments, exportProgressStyle, exportStripFilm, exportStripPeaks, exportStripShown, filmstrip.aspect, hasVideo, outputPlaybackRate, segColorsContext, segmentsToExport]);
 
   // While the filmstrip and the waveform of a recording that's opening are made, background work waits (keyframes,
   // FFmpeg's self-check, the encoder check).
@@ -3722,7 +3724,7 @@ function App() {
       ? (first.name || (filePath != null ? parsePath(filePath).name : ''))
       : t('{{count}} clips', { count: segmentsToExport.length });
     const picture = first != null && first.end != null
-      ? pickExportFrames(filmstrip.frames, [{ start: first.start, end: first.end, outputDuration: getSegmentOutputDuration(first, outputPlaybackRate) }], 1)[0]?.url
+      ? pickExportFrames(filmstrip.store.get().frames, [{ start: first.start, end: first.end, outputDuration: getSegmentOutputDuration(first, outputPlaybackRate) }], 1)[0]?.url
       : undefined;
     const reason = (() => {
       if (err instanceof EmptyExportError) return t('The export came out empty.');
@@ -3757,7 +3759,7 @@ function App() {
         showNotification({ icon: 'info', text: t('The details are copied: paste them into the report.') });
       }
     }, (dialogErr: unknown) => console.error('Could not show the failed export', dialogErr));
-  }, [filePath, filmstrip.frames, openExportFailedDialog, openSendReportDialogWithState, outputPlaybackRate, safeOutputFileName, segmentsToExport, showNotification, simpleMode, t]);
+  }, [filePath, filmstrip.store, openExportFailedDialog, openSendReportDialogWithState, outputPlaybackRate, safeOutputFileName, segmentsToExport, showNotification, simpleMode, t]);
 
   /**
    * Settings > Export > After exporting > "Move the original to the Recycle Bin". Only after every planned file was

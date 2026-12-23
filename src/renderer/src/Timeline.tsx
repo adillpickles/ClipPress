@@ -37,6 +37,7 @@ import { createTimelineMap, getMaxScale, getMovedSegments, getRetimeAutoScrollSt
 import type { TimelineMap } from './timelineMap';
 import { fadeInArrivingFrame, filmTileHeight, getFilmTileSlots, getFilmTiles } from './filmstrip';
 import type { FilmTile } from './filmstrip';
+import { useFilmstripSnapshot } from './hooks/useFilmstrip';
 import type { Filmstrip } from './hooks/useFilmstrip';
 import type { AudioPeaksStore } from './hooks/useAudioPeaks';
 import AudioLane from './components/AudioLane';
@@ -215,7 +216,7 @@ function Timeline({
   overviewWaveform,
   shouldShowWaveform,
   shouldShowKeyframes,
-  filmstrip,
+  filmstrip: filmstripSource,
   audioPeaks,
   audioTrackGainDb,
   showAudioLane,
@@ -1140,6 +1141,7 @@ function Timeline({
 
   // The filmstrip: tiles of the video's shape at the clip blocks' height, side by side, made only for the visible
   // stretch and a few tiles either side (in steps of 8 tiles, so scrolling re-renders them rarely).
+  const filmstrip = useFilmstripSnapshot(filmstripSource);
   const showFilm = !invertCutSegments;
   const filmTileWidth = filmTileHeight * (filmstrip.aspect ?? 16 / 9);
   const filmStepPx = filmTileWidth * 8;
@@ -1151,7 +1153,7 @@ function Timeline({
     : []), [filmFromPx, filmTileWidth, filmToPx, filmstrip.covered, filmstrip.frames, lanePx, pxToTime, showFilm]);
   // The filmstrip does what's in view first, and makes denser frames when zoomed in past its own: as dense as the
   // most stretched part of the view needs (a slowed clip's tiles each span less of the recording).
-  const { setView: setFilmstripView } = filmstrip;
+  const { setView: setFilmstripView } = filmstripSource;
   const filmTileSeconds = lanePx > 0 ? ((laneDuration / lanePx) * filmTileWidth) / getMaxScale(timelineMap, visibleStart, visibleEnd) : 0;
   useEffect(() => {
     if (!showFilm || !(filmTileSeconds > 0) || !(visibleEnd > visibleStart)) return;
