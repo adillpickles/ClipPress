@@ -151,13 +151,16 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
   ]), [safeSetCutSegments]);
 
   // todo combine with safeSetCutSegments?
-  const loadCutSegments = useCallback(({ segments, append, clampDuration, getNextCurrentSegIndex, asOpened = false }: {
+  const loadCutSegments = useCallback(({ segments, append, replacing, clampDuration, getNextCurrentSegIndex, asOpened = false, undo }: {
     segments: SegmentBase[],
     append: boolean,
     clampDuration?: number | undefined,
     getNextCurrentSegIndex?: (newEdl: SegmentBase[]) => number,
     /** The clips a recording opens with: where undo stops, not an edit (one Ctrl+Z would otherwise empty them). */
     asOpened?: boolean,
+    /** With `append`: a segment that goes as they come, in the same undo step. */
+    replacing?: StateSegment | undefined,
+    undo?: UndoableSetOptions | undefined,
   }) => {
     if (segments.length === 0) throw new UserFacingError(i18n.t('No valid segments found'));
 
@@ -166,22 +169,23 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     if (!append) clearSegColorCounter();
 
     safeSetCutSegments((existingSegments) => {
-      const needToAppend = append && !isInitialSegment(existingSegments);
+      const keptSegments = existingSegments.filter((s) => s !== replacing);
+      const needToAppend = append && !isInitialSegment(keptSegments);
       let newSegments = segments.map((segment, i) => createIndexedSegment({ segment, incrementCount: needToAppend || i > 0 }));
-      if (needToAppend) newSegments = [...existingSegments, ...newSegments];
+      if (needToAppend) newSegments = [...keptSegments, ...newSegments];
       if (getNextCurrentSegIndex) setCurrentSegIndex(getNextCurrentSegIndex(newSegments));
       return newSegments;
-    }, clampDuration, asOpened ? { merge: true } : undefined);
+    }, clampDuration, asOpened ? { merge: true } : undo);
   }, [clearSegColorCounter, createIndexedSegment, safeSetCutSegments]);
 
   const currentSegIndexSafe = Math.min(currentSegIndex, cutSegments.length - 1);
 
   const currentCutSeg = useMemo(() => cutSegments[currentSegIndexSafe], [currentSegIndexSafe, cutSegments]);
 
-  const deleteCurrentCutSeg = useCallback(() => {
-    if (currentCutSeg == null) return;
-    safeSetCutSegments((existing) => existing.filter((s) => s !== currentCutSeg));
-  }, [currentCutSeg, safeSetCutSegments]);
+  /** Puts these where the current segment was (or adds them, when there is none), and selects the last one. */
+  const replaceCurrentCutSeg = useCallback((segments: SegmentBase[]) => {
+    loadCutSegments({ segments, append: true, replacing: currentCutSeg, getNextCurrentSegIndex: (edl) => edl.length - 1, clampDuration: fileDuration });
+  }, [currentCutSeg, fileDuration, loadCutSegments]);
 
   /** Looks through the current segment (or everything) and puts what it finds in that segment's place. */
   const detectSegments = useCallback(async ({ name, workingText, errorText, fn }: {
@@ -197,13 +201,14 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
       setProgress(0);
 
       let found = false;
+      // Everything one search finds is one undo step.
+      const undo = { coalesceKey: `detect:${Date.now()}`, wholeGesture: true };
       // todo throttle?
       const { ffmpegArgs } = await fn((detectedSegment) => {
         console.log('Detected', name, detectedSegment);
-        // Only once there is something to put in its place: a search that finds nothing, fails or is stopped leaves the segment.
-        if (!found) deleteCurrentCutSeg();
+        // The segment searched goes only once there is something to put in its place: a search that finds nothing, fails or is stopped leaves it.
+        loadCutSegments({ segments: [detectedSegment], append: true, replacing: found ? undefined : currentCutSeg, getNextCurrentSegIndex: (edl) => edl.length - 1, clampDuration: fileDuration, undo });
         found = true;
-        loadCutSegments({ segments: [detectedSegment], append: true, getNextCurrentSegIndex: (edl) => edl.length - 1, clampDuration: fileDuration });
         seekAbs(detectedSegment.start);
       });
       appendFfmpegCommandLog(ffmpegArgs);
@@ -214,7 +219,7 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
       setWorking(undefined);
       setProgress(undefined);
     }
-  }, [filePath, workingRef, setWorking, setProgress, appendFfmpegCommandLog, deleteCurrentCutSeg, loadCutSegments, fileDuration, seekAbs, handleError]);
+  }, [filePath, workingRef, setWorking, setProgress, appendFfmpegCommandLog, currentCutSeg, loadCutSegments, fileDuration, seekAbs, handleError]);
 
   const getScopeSegment = useCallback((seg: Pick<StateSegment, 'name' | 'start' | 'end' | 'tags'>, index: number): ScopeSegment => {
     const { start, end, name, tags } = seg;
@@ -292,9 +297,8 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     const keyframes = (await readFrames({ filePath, from: start, to: end, streamIndex: videoStream.index })).filter((frame) => frame.keyframe);
     const newSegments = mapTimesToSegments(keyframes.map((keyframe) => keyframe.time), true);
     // Only once the new segments are in hand: no video, or a failed read, leaves the segment where it was.
-    deleteCurrentCutSeg();
-    loadCutSegments({ segments: newSegments, append: true, getNextCurrentSegIndex: (edl) => edl.length - 1, clampDuration: fileDuration });
-  }, [currentCutSegOrWholeTimeline, deleteCurrentCutSeg, fileDuration, filePath, loadCutSegments, videoStream]);
+    replaceCurrentCutSeg(newSegments);
+  }, [currentCutSegOrWholeTimeline, filePath, replaceCurrentCutSeg, videoStream]);
 
   const removeSegments = useCallback((removeSegmentIds: string[]) => {
     // Simple mode: removing the last clips goes back to the whole recording, as it opened.
@@ -706,18 +710,16 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     if (!checkFileOpened() || currentCutSegOrWholeTimeline.duration <= 0) return;
     const segments = await createNumSegmentsDialog(currentCutSegOrWholeTimeline.duration);
     if (!segments) return;
-    deleteCurrentCutSeg();
-    loadCutSegments({ segments: offsetSegments(segments, currentCutSegOrWholeTimeline.start), append: true, getNextCurrentSegIndex: (edl) => edl.length - 1, clampDuration: fileDuration });
-  }, [checkFileOpened, currentCutSegOrWholeTimeline.duration, currentCutSegOrWholeTimeline.start, deleteCurrentCutSeg, fileDuration, loadCutSegments]);
+    replaceCurrentCutSeg(offsetSegments(segments, currentCutSegOrWholeTimeline.start));
+  }, [checkFileOpened, currentCutSegOrWholeTimeline.duration, currentCutSegOrWholeTimeline.start, replaceCurrentCutSeg]);
 
   const createFixedDurationSegments = useCallback(async () => {
     if (!checkFileOpened() || currentCutSegOrWholeTimeline.duration <= 0) return;
     const segmentDuration = await askForSegmentDuration({ totalDuration: currentCutSegOrWholeTimeline.duration, inputPlaceholder: timecodePlaceholder, parseTimecode });
     if (segmentDuration == null) return;
-    deleteCurrentCutSeg();
     const segments = makeDurationSegments(segmentDuration, currentCutSegOrWholeTimeline.duration);
-    loadCutSegments({ segments: offsetSegments(segments, currentCutSegOrWholeTimeline.start), append: true, getNextCurrentSegIndex: (edl) => edl.length - 1, clampDuration: fileDuration });
-  }, [checkFileOpened, currentCutSegOrWholeTimeline.duration, currentCutSegOrWholeTimeline.start, deleteCurrentCutSeg, fileDuration, loadCutSegments, parseTimecode, timecodePlaceholder]);
+    replaceCurrentCutSeg(offsetSegments(segments, currentCutSegOrWholeTimeline.start));
+  }, [checkFileOpened, currentCutSegOrWholeTimeline.duration, currentCutSegOrWholeTimeline.start, parseTimecode, replaceCurrentCutSeg, timecodePlaceholder]);
 
   const createFixedByteSizedSegments = useCallback(async () => {
     if (!checkFileOpened() || !isDurationValid(fileDuration)) return;
@@ -741,9 +743,8 @@ function useSegments({ filePath, workingRef, setWorking, setProgress, videoStrea
     if (!checkFileOpened() || currentCutSegOrWholeTimeline.duration <= 0) return;
     const segments = await createRandomSegmentsDialog(currentCutSegOrWholeTimeline.duration);
     if (!segments) return;
-    deleteCurrentCutSeg();
-    loadCutSegments({ segments: offsetSegments(segments, currentCutSegOrWholeTimeline.start), append: true, getNextCurrentSegIndex: (edl) => edl.length - 1, clampDuration: fileDuration });
-  }, [checkFileOpened, currentCutSegOrWholeTimeline.duration, currentCutSegOrWholeTimeline.start, deleteCurrentCutSeg, fileDuration, loadCutSegments]);
+    replaceCurrentCutSeg(offsetSegments(segments, currentCutSegOrWholeTimeline.start));
+  }, [checkFileOpened, currentCutSegOrWholeTimeline.duration, currentCutSegOrWholeTimeline.start, replaceCurrentCutSeg]);
 
   const selectSegmentsByLabel = useCallback(async () => {
     const value = await selectSegmentsByLabelDialog(currentCutSeg?.name);
