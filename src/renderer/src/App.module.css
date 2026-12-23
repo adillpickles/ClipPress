@@ -53,6 +53,11 @@ video.video::-webkit-media-text-track-display {
   background: #000;
 }
 
+/* The black shows through the thin edge, as a dark outline around the light waveform. */
+:global(.light-theme) .previewCard:has([data-big-waveform]) {
+  background: var(--gray-3);
+}
+
 /* Advanced mode's volume and tracks, in the preview's corner. */
 .previewButtons {
   position: absolute;
