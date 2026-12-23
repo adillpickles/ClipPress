@@ -90,6 +90,9 @@ describe('sounds in an exported file', () => {
       '[rec0][s0]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.98:level=false[mix]',
     ]);
     expect(args.join(' ')).toContain('-c copy -map 0:0 -map [mix] -c:1 aac -b:1 128000 -disposition:1 default -map 0:2 ');
+    // A mono recording stays as loud in the stereo mix.
+    const mono = buildSoundMixArgs({ ...base, streams: [picture, { ...makeAudio(1), channels: 1 }] })!;
+    expect(getGraph(mono)[0]).toBe('[0:1]aresample=48000:async=1:min_hard_comp=0.01:first_pts=0,pan=stereo|c0=c0|c1=c0,apad=whole_dur=30.0000[rec0]');
     // The file's first sound, or the one that can be decoded.
     const fromIphone = buildSoundMixArgs({ ...base, sounds: [{ ...sound, streamIndex: 2 }], streams: [picture, makeAudio(1)] })!;
     expect(getGraph(fromIphone)[1]).toContain('[1:2]aresample');

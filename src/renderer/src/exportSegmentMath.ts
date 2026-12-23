@@ -230,7 +230,10 @@ export function buildMergedOverlayFilters({ overlayAssets, magnifyAssets = [], s
  * An audio track mixed into an export's one track, at its own volume (dB; undefined for as recorded). `added`: from the
  * file added at that place in the export's list of added files (its own input), not from the recording.
  */
-export interface MixedAudioTrack { index: number, gainDb: number | undefined, added?: number | undefined }
+export interface MixedAudioTrack { index: number, gainDb: number | undefined, added?: number | undefined, mono?: boolean | undefined }
+
+/** A mono sound in both speakers as loud as players play it: FFmpeg's own way to stereo makes it 3 dB quieter. */
+export const monoToStereoFilter = 'pan=stereo|c0=c0|c1=c0';
 
 /** Tracks that have to be mixed: two or more, or any from an added file (another input). */
 export function isAudioMix(tracks: readonly MixedAudioTrack[] | undefined): tracks is readonly MixedAudioTrack[] {
@@ -264,7 +267,8 @@ export function buildAudioMixFilter({ inputIndex, tracks, after = [], outputLabe
   /** The input of an added file's track, by its place in the added files. */
   getAddedInputIndex?: ((added: number) => number) | undefined,
 }) {
-  const graph = tracks.map(({ index, gainDb, added }, track) => `[${added != null && getAddedInputIndex != null ? getAddedInputIndex(added) : inputIndex}:${index}]${['aresample=async=1:first_pts=0', ...(isNeutralAudioGain(gainDb) ? [] : [getVolumeFilter(gainDb!)])].join(',')}[mix${inputIndex}t${track}]`);
+  const stereo = tracks.some(({ mono }) => !mono);
+  const graph = tracks.map(({ index, gainDb, added, mono }, track) => `[${added != null && getAddedInputIndex != null ? getAddedInputIndex(added) : inputIndex}:${index}]${['aresample=async=1:first_pts=0', ...(mono && stereo ? [monoToStereoFilter] : []), ...(isNeutralAudioGain(gainDb) ? [] : [getVolumeFilter(gainDb!)])].join(',')}[mix${inputIndex}t${track}]`);
   const mix = [`amix=inputs=${tracks.length}:duration=longest:normalize=0`, 'alimiter=limit=1:level=0:latency=1', ...after.filter(Boolean)];
   graph.push(`${tracks.map((_, track) => `[mix${inputIndex}t${track}]`).join('')}${mix.join(',')}${outputLabel}`);
   return graph;
