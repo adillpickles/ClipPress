@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 import AnchoredPopover from './AnchoredPopover';
 import HelpTip from './HelpTip';
 import styles from './AudioTrackHeader.module.css';
+import { useStoredValue } from '../valueStore';
+import type { ValueStore } from '../valueStore';
 import { defaultAudioGainDb, formatVolumePercent, getTrackVolumeLevel, maxClipVolumePercent, sliderPercentToTrackGainDb, snapToFullVolume, trackGainToSliderPercent } from '../util/audioGain';
 
 export interface TrackGainControl {
@@ -19,9 +21,9 @@ export interface TrackGainControl {
  * export (what used to be "Clip gain" on the preview) with the preview's own volume and mute under it. Only
  * simple mode has it, so the volume reads in % like a clip's; advanced mode's controls keep dB.
  */
-function AudioTrackHeader({ previewVolume, onPreviewVolumeChange, onTogglePreviewMuted, gainControls, onGainChange }: {
-  /** 0..1, what you hear here only. */
-  previewVolume: number,
+function AudioTrackHeader({ previewVolume: previewVolumeStore, onPreviewVolumeChange, onTogglePreviewMuted, gainControls, onGainChange }: {
+  /** 0..1, what you hear here only. Read here, so changing it draws this header and not the whole editor. */
+  previewVolume: ValueStore<number>,
   onPreviewVolumeChange: (volume: number) => void,
   onTogglePreviewMuted: () => void,
   gainControls: TrackGainControl[],
@@ -33,6 +35,7 @@ function AudioTrackHeader({ previewVolume, onPreviewVolumeChange, onTogglePrevie
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const pointerDownRef = useRef(false);
 
+  const previewVolume = useStoredValue(previewVolumeStore);
   const previewMuted = previewVolume === 0;
   const previewPercent = Math.round(previewVolume * 100);
   const single = gainControls.length === 1 ? gainControls[0] : undefined;

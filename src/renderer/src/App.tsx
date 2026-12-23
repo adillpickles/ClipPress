@@ -4,7 +4,7 @@ import type {
   FocusEventHandler,
   DragEventHandler,
 } from 'react';
-import { Fragment, lazy, memo, Suspense, useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { Fragment, lazy, memo, Suspense, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
 import { FaRegTimesCircle } from 'react-icons/fa';
 import { MdRotate90DegreesCcw } from 'react-icons/md';
 import { AnimatePresence, MotionConfig } from 'motion/react';
@@ -959,7 +959,9 @@ function App() {
     [detectedFileFormat, outFormatLocked, setFileFormat, setOutFormatLocked],
   );
 
-  const previousPlaybackVolume = useRef(playbackVolume);
+  const previewMuted = useSyncExternalStore(playbackVolume.subscribe, () => playbackVolume.get() === 0);
+  const [initialPlaybackVolume] = useState(playbackVolume.get);
+  const previousPlaybackVolume = useRef(initialPlaybackVolume);
   const toggleMuted = useCallback(() => {
     setPlaybackVolume((volume) => {
       if (volume === 0) {
@@ -1071,7 +1073,9 @@ function App() {
 
   // Also when a recording opens: the <video> is only there once one is.
   useEffect(() => {
-    if (videoRef.current) videoRef.current.volume = playbackVolume;
+    const apply = () => { if (videoRef.current) videoRef.current.volume = playbackVolume.get(); };
+    apply();
+    return playbackVolume.subscribe(apply);
   }, [playbackVolume, videoRef, filePath]);
 
   const mainStreams = useMemo(
@@ -8662,7 +8666,7 @@ function App() {
                             <video
                               className={styles['video']}
                               tabIndex={-1}
-                              muted={playbackVolume === 0 || compatPlayerEnabled}
+                              muted={previewMuted || compatPlayerEnabled}
                               ref={videoRef}
                               style={videoStyle}
                               src={fileUri}
