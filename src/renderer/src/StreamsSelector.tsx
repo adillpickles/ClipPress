@@ -315,7 +315,7 @@ const Stream = memo(({ filePath, stream, onToggle, toggleCopyStreamIds, copyStre
         ))}
       </Select>
 
-      <DropdownMenu.Root modal={false}>
+      <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <Button variant="ghost" style={{ padding: 0, width: '2rem' }} aria-label={t('More options')}><FiMoreHorizontal aria-hidden /></Button>
         </DropdownMenu.Trigger>
@@ -393,7 +393,7 @@ function FileHeading({ path, format, chapters, keptCount, trackCount, onRemoveCl
         {changeEnabledStreamsFilter && <Button size="sm" onClick={changeEnabledStreamsFilter}>{t('Filter…')}</Button>}
         {onRemoveClick && <Button size="sm" onClick={onRemoveClick}>{t('Remove')}</Button>}
 
-        <DropdownMenu.Root modal={false}>
+        <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
             <Button size="sm">{t('File')} <FiChevronDown aria-hidden /></Button>
           </DropdownMenu.Trigger>
