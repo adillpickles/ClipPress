@@ -1,0 +1,51 @@
+.title {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+}
+
+.commands {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  max-height: 62vh;
+  margin-top: .5rem;
+  overflow-y: auto;
+}
+
+.command {
+  flex-shrink: 0;
+  padding: .5rem .5rem .7rem .85rem;
+  border: 1px solid var(--cp-line);
+  border-radius: var(--cp-radius-lg);
+  background: var(--cp-bg);
+}
+
+.commandHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--cp-text-muted);
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.command code {
+  display: block;
+  margin-top: .35rem;
+  padding-right: .35rem;
+  color: var(--cp-text);
+  font-family: var(--cp-font-mono);
+  font-size: .78rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.empty {
+  margin-top: .25rem;
+  color: var(--cp-text-muted);
+  font-size: .875rem;
+  line-height: 1.45;
+}

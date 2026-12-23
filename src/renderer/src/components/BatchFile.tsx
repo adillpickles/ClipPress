@@ -2,11 +2,14 @@ import type { CSSProperties, MouseEventHandler } from 'react';
 import { memo, useRef, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FaFile, FaTimes } from 'react-icons/fa';
+import { FiX } from 'react-icons/fi';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 
 import useContextMenu from '../hooks/useContextMenu';
+import useUserSettings from '../hooks/useUserSettings';
 import { dangerColor, primaryColor, primaryTextColor } from '../colors';
+import styles from './BatchFilesList.module.css';
 
 function BatchFile({ path, index, isOpen, isSelected, name, onSelect, onDelete, dragging }: {
   path: string,
@@ -21,6 +24,7 @@ function BatchFile({ path, index, isOpen, isSelected, name, onSelect, onDelete, 
   const ref = useRef<HTMLDivElement | null>(null);
 
   const { t } = useTranslation();
+  const { simpleMode } = useUserSettings();
   const contextMenuTemplate = useMemo(() => [
     { label: t('Remove'), click: () => onDelete?.(path) },
   ], [t, onDelete, path]);
@@ -60,11 +64,31 @@ function BatchFile({ path, index, isOpen, isSelected, name, onSelect, onDelete, 
     e.currentTarget.blur();
   }, [onSelect, path]);
 
-  const handleDeleteClick = useCallback<MouseEventHandler<SVGElement>>((e) => {
+  const handleDeleteClick = useCallback<MouseEventHandler<SVGElement | HTMLButtonElement>>((e) => {
     e.stopPropagation();
     onDelete?.(path);
     e.currentTarget.blur();
   }, [onDelete, path]);
+
+  if (!simpleMode) {
+    return (
+      // The name inside it is the button; the row around it only makes it easier to hit and to drag.
+      // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+      <div
+        // eslint-disable-next-line react/jsx-props-no-spreading
+        {...sortable.listeners}
+        ref={setRef}
+        className={[styles['file'], ...(isSelected ? [styles['fileSelected']] : []), ...(isOpen ? [styles['fileOpen']] : []), ...(dragging ? [styles['fileDragging']] : [])].join(' ')}
+        style={{ visibility: style.visibility, transform: style.transform, transition: style.transition }}
+        title={path}
+        onClick={handleClick}
+      >
+        <span className={styles['fileNum']}>{index + 1}</span>
+        <button type="button" className={styles['fileName']} aria-current={isOpen || undefined}><span>{name}</span></button>
+        {onDelete && <button type="button" className={[styles['iconButton'], styles['remove']].join(' ')} title={t('Remove from the list')} onClick={handleDeleteClick}><FiX aria-hidden /></button>}
+      </div>
+    );
+  }
 
   return (
     <div

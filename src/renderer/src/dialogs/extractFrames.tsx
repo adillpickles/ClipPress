@@ -6,18 +6,18 @@ import getSwal from '../swal';
 // eslint-disable-next-line import/prefer-default-export
 export async function askExtractFramesAsImages({ segmentsNumFrames, plural, fps }: { segmentsNumFrames: number, plural: boolean, fps: number }) {
   const { value: captureChoice } = await getSwal().Swal.fire<string>({
-    text: i18n.t(plural ? 'Extract frames of the selected segments as images' : 'Extract frames of the current segment as images'),
-    icon: 'question',
+    title: i18n.t('Save frames as images'),
+    text: plural ? i18n.t('From the selected segments.') : i18n.t('From the current segment.'),
     input: 'radio',
     inputValue: 'thumbnailFilter',
     showCancelButton: true,
-    customClass: { input: 'swal2-losslesscut-radio' },
+    confirmButtonText: i18n.t('Continue'),
     inputOptions: {
-      thumbnailFilter: i18n.t('Capture the best image every nth second'),
-      selectNthSec: i18n.t('Capture exactly one image every nth second'),
-      selectNthFrame: i18n.t('Capture exactly one image every nth frame'),
-      selectScene: i18n.t('Capture frames that differ the most from the previous frame'),
-      everyFrame: i18n.t('Capture every single frame as an image'),
+      thumbnailFilter: i18n.t('The best frame of every few seconds'),
+      selectNthSec: i18n.t('One frame every few seconds'),
+      selectNthFrame: i18n.t('One frame out of every few'),
+      selectScene: i18n.t('Frames where the picture changes'),
+      everyFrame: i18n.t('Every frame'),
     },
   });
 
@@ -28,10 +28,9 @@ export async function askExtractFramesAsImages({ segmentsNumFrames, plural, fps 
 
   if (captureChoice === 'thumbnailFilter') {
     const { value } = await getSwal().Swal.fire({
-      text: i18n.t('Capture the best image every nth second'),
-      icon: 'question',
+      title: i18n.t('The best frame of every few seconds'),
       input: 'text',
-      inputLabel: i18n.t('Enter the max number of seconds between each image (decimal)'),
+      text: i18n.t('How many seconds?'),
       inputValue: 5,
       showCancelButton: true,
     });
@@ -47,10 +46,9 @@ export async function askExtractFramesAsImages({ segmentsNumFrames, plural, fps 
     let nthFrame: number;
     if (captureChoice === 'selectNthFrame') {
       const { value } = await getSwal().Swal.fire({
-        text: i18n.t('Capture exactly one image every nth frame'),
-        icon: 'question',
+        title: i18n.t('One frame out of every few'),
         input: 'number',
-        inputLabel: i18n.t('Enter the number of frames between each image (integer)'),
+        text: i18n.t('How many frames?'),
         inputValue: 30,
         showCancelButton: true,
       });
@@ -60,10 +58,9 @@ export async function askExtractFramesAsImages({ segmentsNumFrames, plural, fps 
       nthFrame = intervalFrames;
     } else {
       const { value } = await getSwal().Swal.fire({
-        text: i18n.t('Capture exactly one image every nth second'),
-        icon: 'question',
+        title: i18n.t('One frame every few seconds'),
         input: 'text',
-        inputLabel: i18n.t('Enter the number of seconds between each image (decimal)'),
+        text: i18n.t('How many seconds?'),
         inputValue: 5,
         showCancelButton: true,
       });
@@ -78,10 +75,9 @@ export async function askExtractFramesAsImages({ segmentsNumFrames, plural, fps 
   }
   if (captureChoice === 'selectScene') {
     const { value } = await getSwal().Swal.fire({
-      text: i18n.t('Capture frames that differ the most from the previous frame'),
-      icon: 'question',
+      title: i18n.t('Frames where the picture changes'),
       input: 'text',
-      inputLabel: i18n.t('Enter a decimal number between 0 and 1 (sane values are 0.3 - 0.5)'),
+      text: i18n.t('How big a change, from 0 to 1? Between 0.3 and 0.5 works for most videos.'),
       inputValue: '0.4',
       showCancelButton: true,
     });
@@ -99,9 +95,9 @@ export async function askExtractFramesAsImages({ segmentsNumFrames, plural, fps 
   if (estimatedMaxNumFiles > 1000) {
     const { isConfirmed } = await getSwal().Swal.fire({
       icon: 'warning',
-      text: i18n.t('Note that depending on input parameters, up to {{estimatedMaxNumFiles}} files may be produced!', { estimatedMaxNumFiles }),
+      text: i18n.t('This can save up to {{count}} images.', { count: estimatedMaxNumFiles }),
       showCancelButton: true,
-      confirmButtonText: i18n.t('Confirm'),
+      confirmButtonText: i18n.t('Continue'),
     });
     if (!isConfirmed) return undefined;
   }

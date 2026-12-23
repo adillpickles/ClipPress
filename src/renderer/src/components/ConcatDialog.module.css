@@ -1,0 +1,157 @@
+/* Join files in the advanced editor. The simple editor keeps its own layout (ConcatDialog.tsx). */
+.header {
+  flex-shrink: 0;
+  padding: 1.15rem 1.5rem .5rem;
+}
+
+.header .description {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  margin: 0;
+}
+
+/* The scrollbar's 10px gutter is always kept, so nothing shifts when the options open. */
+.body {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: .5rem calc(1.5rem - 10px) 1rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.files {
+  max-height: 30vh;
+  margin: 0;
+  padding: .3rem 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--cp-line);
+  border-radius: var(--cp-radius-lg);
+  background: var(--cp-bg);
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 2.1rem;
+  padding: 0 .5rem 0 .8rem;
+  font-size: .875rem;
+}
+
+.fileNum {
+  flex-shrink: 0;
+  min-width: 1.1rem;
+  color: var(--cp-text-subtle);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fileName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cp-text);
+}
+
+.fileStatus {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding-right: .3rem;
+  color: var(--cp-text-subtle);
+  font-size: .8125rem;
+}
+
+.fileMatches {
+  color: var(--cp-accent-text);
+}
+
+.differences {
+  all: unset;
+  flex-shrink: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .2rem .45rem;
+  border-radius: var(--cp-radius-sm);
+  color: var(--cp-warning);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+
+.differences:hover {
+  background: var(--cp-warning-soft);
+}
+
+.differences:focus-visible {
+  box-shadow: var(--cp-focus-ring);
+}
+
+/* One file's differences: what, then this file's value beside the first file's. */
+.differenceList {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+  margin-top: .5rem;
+  font-size: .875rem;
+}
+
+.differenceRow {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: 1.5rem;
+  padding: .5rem 0;
+  border-bottom: 1px solid var(--cp-line);
+}
+
+.differenceRow:last-child {
+  border-bottom: none;
+}
+
+.differenceRow > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.differenceHeadings {
+  padding-top: 0;
+  color: var(--cp-text-subtle);
+  font-size: .75rem;
+  font-weight: 600;
+}
+
+.differenceName {
+  color: var(--cp-text-muted);
+}
+
+.differenceWide {
+  grid-column: 2 / -1;
+}
+
+.moreOptions {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+
+/* The options' rows, close under their toggle. */
+.optionRows {
+  padding-top: .15rem;
+}
+
+.footer {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: flex-end;
+  padding: .85rem 1.5rem;
+  border-top: 1px solid var(--cp-line);
+  background: var(--cp-bg);
+}

@@ -1,97 +1,55 @@
+/* The app's menu look (Menu.module.css), for the menus made with Radix. */
 .DropdownMenuContent {
-	font-size: .9em;
-  color: var(--gray-12);
-	min-width: 10em;
-  border: .1em solid var(--gray-3);
-	background-color: var(--gray-1);
-	border-radius: .3em;
-	padding: .2em;
-	box-shadow:
-		0px 1em 3.8em -1em rgba(22, 23, 24, 0.35),
-		0px 1em 2em -1.5em rgba(22, 23, 24, 0.2);
-	animation-duration: 400ms;
-	animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
-	will-change: transform, opacity;
-}
-.DropdownMenuContent[data-side="top"] {
-	animation-name: slideDownAndFade;
-}
-.DropdownMenuContent[data-side="right"] {
-	animation-name: slideLeftAndFade;
-}
-.DropdownMenuContent[data-side="bottom"] {
-	animation-name: slideUpAndFade;
-}
-.DropdownMenuContent[data-side="left"] {
-	animation-name: slideRightAndFade;
+  min-width: 10rem;
+  max-width: 22rem;
+  box-sizing: border-box;
+  padding: 5px;
+  border-radius: var(--cp-radius-lg);
+  border: 1px solid var(--cp-line-strong);
+  background: var(--cp-raised);
+  box-shadow: var(--cp-shadow-popover);
+  color: var(--cp-text);
+  font-size: .8125rem;
+  animation: dropdown-menu-in .14s cubic-bezier(.2, .8, .2, 1);
 }
 
 .DropdownMenuItem {
-	line-height: 1.2;
-	display: flex;
-	align-items: center;
-	padding: .5em .8em;
-  border-radius: .3em;
-	position: relative;
-	user-select: none;
-	outline: none;
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 1.95rem;
+  padding: 0 .6rem;
+  border-radius: var(--cp-radius-sm);
+  cursor: default;
+  outline: none;
+  user-select: none;
+  white-space: nowrap;
 }
-.DropdownMenuItem[data-disabled],
+
+.DropdownMenuItem > svg {
+  flex-shrink: 0;
+  color: var(--cp-text-muted);
+}
+
 .DropdownMenuItem[data-highlighted] {
-  background-color: var(--gray-3);
-  cursor: pointer;
+  background: var(--cp-hover);
+}
+
+.DropdownMenuItem[data-disabled] {
+  opacity: .45;
 }
 
 .DropdownMenuSeparator {
-	height: .1em;
-	background-color: var(--gray-3);
-	margin: .1em .5em;
+  height: 1px;
+  margin: 4px .6rem;
+  background: var(--cp-line);
 }
 
-.DropdownMenuArrow {
-	fill: var(--gray-3);
+@keyframes dropdown-menu-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
 }
 
-@keyframes slideUpAndFade {
-	from {
-		opacity: 0;
-		transform: translateY(2px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-@keyframes slideRightAndFade {
-	from {
-		opacity: 0;
-		transform: translateX(-.2em);
-	}
-	to {
-		opacity: 1;
-		transform: translateX(0);
-	}
-}
-
-@keyframes slideDownAndFade {
-	from {
-		opacity: 0;
-		transform: translateY(.2em);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-@keyframes slideLeftAndFade {
-	from {
-		opacity: 0;
-		transform: translateX(.2em);
-	}
-	to {
-		opacity: 1;
-		transform: translateX(0);
-	}
+:global(html.reduce-motion) .DropdownMenuContent {
+  animation: none;
 }

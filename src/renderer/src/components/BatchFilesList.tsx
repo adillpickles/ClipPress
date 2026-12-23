@@ -1,18 +1,21 @@
-import type { DragEventHandler } from 'react';
+import type { DragEventHandler, PointerEvent as ReactPointerEvent } from 'react';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'motion/react';
 import { FaTimes, FaHatWizard, FaSortAlphaDown, FaSortAlphaUp } from 'react-icons/fa';
 import { AiOutlineMergeCells } from 'react-icons/ai';
+import { FiX } from 'react-icons/fi';
 import type { DragEndEvent, DragStartEvent, UniqueIdentifier } from '@dnd-kit/core';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 
 import BatchFile from './BatchFile';
+import Button from './Button';
 import { controlsBackground, darkModeTransition, primaryColor, primaryContrastColor } from '../colors';
 import type { BatchFile as BatchFileType } from '../types';
 import useUserSettings from '../hooks/useUserSettings';
+import styles from './BatchFilesList.module.css';
 
 
 const iconStyle = {
@@ -21,6 +24,9 @@ const iconStyle = {
   cursor: 'pointer',
   padding: '.2em .3em',
 };
+
+const minWidth = 200;
+const maxWidth = 600;
 
 function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBatchFiles, onBatchFileSelect, batchListRemoveFile, closeBatch, onMergeFilesClick, onBatchConvertToSupportedFormatClick, onDrop, tipKeys }: {
   selectedBatchFiles: string[],
@@ -81,6 +87,67 @@ function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBa
 
   const draggingFile = useMemo(() => sortableList.find((s) => s.id === draggingId), [sortableList, draggingId]);
 
+  // The advanced editor: its right edge drags.
+  const [draggedWidth, setDraggedWidth] = useState<number>();
+  const shownWidth = draggedWidth ?? width;
+  const onEdgePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const startX = e.clientX;
+    const edge = e.currentTarget;
+    edge.setPointerCapture(e.pointerId);
+    const onMove = (move: PointerEvent) => setDraggedWidth(Math.min(maxWidth, Math.max(minWidth, shownWidth + move.clientX - startX)));
+    edge.addEventListener('pointermove', onMove);
+    edge.addEventListener('lostpointercapture', () => edge.removeEventListener('pointermove', onMove), { once: true });
+  };
+
+  const list = (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd} onDragStart={handleDragStart} modifiers={[restrictToVerticalAxis]}>
+      <SortableContext items={sortableList} strategy={verticalListSortingStrategy}>
+        <div className={simpleMode ? undefined : `consistent-scrollbar ${styles['files']}`} style={simpleMode ? { overflowX: 'hidden', overflowY: 'auto' } : undefined}>
+          {sortableList.map(({ batchFile: { path, name } }, index) => (
+            <BatchFile key={path} index={index} path={path} name={name} isSelected={selectedBatchFiles.includes(path)} isOpen={filePath === path} onSelect={onBatchFileSelect} onDelete={batchListRemoveFile} />
+          ))}
+        </div>
+      </SortableContext>
+
+      <DragOverlay>
+        {draggingFile ? <BatchFile dragging index={sortableList.indexOf(draggingFile)} path={draggingFile.batchFile.path} name={draggingFile.batchFile.name} /> : null}
+      </DragOverlay>
+    </DndContext>
+  );
+
+  if (!simpleMode) {
+    return (
+      <motion.div
+        className={`no-user-select ${styles['panel']}`}
+        style={{ width: shownWidth }}
+        initial={{ x: -shownWidth }}
+        animate={{ x: 0 }}
+        exit={{ x: -shownWidth }}
+        transition={springAnimation}
+        onDrop={onDrop}
+      >
+        <div className={styles['header']}>
+          <div>
+            <div className={styles['title']}>{t('Files')}</div>
+            <div className={styles['subtitle']}>{t('{{count}} in the list', { count: batchFiles.length })}</div>
+          </div>
+          <button type="button" className={styles['iconButton']} title={t('Close all files')} data-tip-keys={tipKeys?.close} onClick={closeBatch}><FiX aria-hidden /></button>
+        </div>
+
+        <div className={styles['actions']}>
+          <Button size="sm" variant="primary" className={styles['grow']} title={t('Join the files into one, in this order')} data-tip-keys={tipKeys?.merge} onClick={onMergeFilesClick}>{t('Join…')}</Button>
+          <Button size="sm" className={styles['grow']} title={t('Convert to supported format')} data-tip-keys={tipKeys?.convert} onClick={onBatchConvertToSupportedFormatClick}>{t('Convert…')}</Button>
+          <button type="button" className={styles['iconButton']} title={sortDesc === false ? t('Sort by name, Z to A') : t('Sort by name, A to Z')} onClick={onSortClick}><SortIcon aria-hidden /></button>
+        </div>
+
+        {list}
+
+        <div className={styles['edge']} onPointerDown={onEdgePointerDown} />
+      </motion.div>
+    );
+  }
+
   return (
     <motion.div
       className="no-user-select"
@@ -101,19 +168,7 @@ function BatchFilesList({ selectedBatchFiles, filePath, width, batchFiles, setBa
         <FaTimes role="button" data-tip={t('Close batch')} aria-label={t('Close batch')} data-tip-keys={tipKeys?.close} style={{ ...iconStyle, fontSize: '1.1em', color: 'var(--gray-11)' }} onClick={closeBatch} />
       </div>
 
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd} onDragStart={handleDragStart} modifiers={[restrictToVerticalAxis]}>
-        <SortableContext items={sortableList} strategy={verticalListSortingStrategy}>
-          <div style={{ overflowX: 'hidden', overflowY: 'auto' }}>
-            {sortableList.map(({ batchFile: { path, name } }, index) => (
-              <BatchFile key={path} index={index} path={path} name={name} isSelected={selectedBatchFiles.includes(path)} isOpen={filePath === path} onSelect={onBatchFileSelect} onDelete={batchListRemoveFile} />
-            ))}
-          </div>
-        </SortableContext>
-
-        <DragOverlay>
-          {draggingFile ? <BatchFile dragging index={sortableList.indexOf(draggingFile)} path={draggingFile.batchFile.path} name={draggingFile.batchFile.name} /> : null}
-        </DragOverlay>
-      </DndContext>
+      {list}
     </motion.div>
   );
 }

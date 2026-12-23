@@ -1,0 +1,146 @@
+/* The advanced editor's file name: the name the export will have, and a template editor that opens under it. */
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  margin-bottom: .4rem;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  color: var(--cp-text-muted);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+
+/* As the simple export sheet's automatic name (ExportConfirm's .fileNamePreview), on one line. */
+.preview {
+  display: flex;
+  padding: .5rem .7rem;
+  border-radius: var(--cp-radius);
+  border: 1px solid var(--cp-line);
+  background: var(--cp-bg);
+  color: var(--cp-text);
+  font-size: .8125rem;
+  line-height: 1.4;
+}
+
+.previewName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.rejected {
+  margin-left: .4rem;
+  color: var(--cp-danger);
+  text-decoration: line-through;
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  margin-top: .5rem;
+  padding: .85rem .9rem;
+  border-radius: var(--cp-radius-lg);
+  border: 1px solid var(--cp-line);
+  background: var(--cp-bg);
+}
+
+.editor input.template {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--cp-font-mono);
+  font-size: .8125rem;
+}
+
+.variables {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .3rem;
+  margin-top: -.25rem;
+}
+
+.variable {
+  all: unset;
+  cursor: pointer;
+  padding: .15rem .4rem;
+  border-radius: var(--cp-radius-sm);
+  color: var(--cp-text-muted);
+  font-family: var(--cp-font-mono);
+  font-size: .75rem;
+  transition: background-color .12s ease, color .12s ease;
+}
+
+.variable:hover {
+  background: var(--cp-hover);
+  color: var(--cp-text);
+}
+
+.variable:focus-visible {
+  box-shadow: var(--cp-focus-ring);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  min-height: 2rem;
+  font-size: .8125rem;
+}
+
+.settingName {
+  color: var(--cp-text);
+  cursor: pointer;
+}
+
+.settingControl {
+  margin-left: auto;
+}
+
+.problem {
+  display: flex;
+  align-items: baseline;
+  gap: .4rem;
+  margin-top: .5rem;
+  font-size: .8125rem;
+  line-height: 1.45;
+}
+
+.problem svg {
+  flex-shrink: 0;
+  position: relative;
+  top: .1em;
+}
+
+.names {
+  max-height: min(24rem, 60vh);
+  overflow-y: auto;
+  margin: .5rem 0 0;
+  padding: 0 0 0 1.75rem;
+  color: var(--cp-text);
+  font-size: .8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.names li {
+  padding: .2rem 0;
+}
+
+.names li::marker {
+  color: var(--cp-text-subtle);
+}

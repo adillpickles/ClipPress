@@ -63,10 +63,10 @@ export const showOpenDialog = async ({
 export async function askForYouTubeInput({ fileDuration }: { fileDuration?: number | undefined }) {
   const example = i18n.t('YouTube video description\n00:00 Intro\n00:01 Chapter 2\n00:00:02.123 Chapter 3');
   const { value } = await getSwal().Swal.fire({
-    title: i18n.t('Import text chapters / YouTube'),
+    title: i18n.t('Import chapters from text'),
     input: 'textarea',
     inputPlaceholder: example,
-    text: i18n.t('Paste or type a YouTube chapters description or textual chapter description'),
+    text: i18n.t('Paste a YouTube description, or write a time and a name on each line.'),
     showCancelButton: true,
     inputValidator: (v) => {
       if (v) {
@@ -213,7 +213,8 @@ async function askForNumSegments() {
     },
     showCancelButton: true,
     inputValue: '2',
-    text: i18n.t('Divide timeline into a number of equal length segments'),
+    title: i18n.t('Split into equal segments'),
+    text: i18n.t('How many segments?'),
     inputValidator: (v) => {
       const parsed = parseInt(v, 10);
       if (!Number.isNaN(parsed) && parsed >= 2 && parsed <= maxSegments) return null;
@@ -246,7 +247,8 @@ export async function askForSegmentDuration({ totalDuration, inputPlaceholder, p
     input: 'text',
     showCancelButton: true,
     inputValue: inputPlaceholder,
-    text: i18n.t('Divide timeline into a number of segments with the specified length'),
+    title: i18n.t('Split into segments of one length'),
+    text: i18n.t('How long is each segment?'),
     inputValidator: (v) => {
       const segmentDuration = parseTimecode(v);
       if (segmentDuration != null) {
@@ -284,7 +286,8 @@ async function askForSegmentsRandomDurationRange() {
     input: 'text',
     showCancelButton: true,
     inputValue: 'Duration 3 to 5, Gap 0 to 2',
-    text: i18n.t('Divide timeline into segments with randomized durations and gaps between segments, in a range specified in seconds with the correct format.'),
+    title: i18n.t('Make random segments'),
+    text: i18n.t('Lengths and gaps are picked between these numbers of seconds.'),
     inputValidator: (v) => {
       const parsed = parse(v);
       if (!parsed) return i18n.t('Invalid input');
@@ -297,16 +300,17 @@ async function askForSegmentsRandomDurationRange() {
   return parse(value);
 }
 
-async function askForSegmentsStartOrEnd(text: string) {
+async function askForSegmentsStartOrEnd({ title, text }: { title: string, text: string }) {
   const { value } = await getSwal().Swal.fire<string>({
     input: 'radio',
     showCancelButton: true,
     inputOptions: {
-      start: i18n.t('Start'),
-      end: i18n.t('End'),
+      start: i18n.t('Segment starts'),
+      end: i18n.t('Segment ends'),
       both: i18n.t('Both'),
     },
     inputValue: 'both',
+    title,
     text,
   });
   if (!value) return undefined;
@@ -336,7 +340,8 @@ export async function askForShiftSegments({ inputPlaceholder, parseTimecode }: {
     input: 'text',
     showCancelButton: true,
     inputValue: inputPlaceholder,
-    text: i18n.t('Shift all segments on the timeline by this amount. Negative values will be shifted back, while positive value will be shifted forward in time.'),
+    title: i18n.t('Shift all segments'),
+    text: i18n.t('By how much? Start with a minus to shift them back.'),
     inputValidator: (v) => {
       const parsed = parseValue(v);
       if (parsed == null) return i18n.t('Please input a valid duration. Example: {{example}}', { example: inputPlaceholder });
@@ -348,7 +353,7 @@ export async function askForShiftSegments({ inputPlaceholder, parseTimecode }: {
   const parsed = parseValue(value);
   invariant(parsed != null);
 
-  const startOrEnd = await askForSegmentsStartOrEnd(i18n.t('Do you want to shift the start or end timestamp by {{time}}?', { time: formatDuration({ seconds: parsed, shorten: true }) }));
+  const startOrEnd = await askForSegmentsStartOrEnd({ title: i18n.t('Shift all segments'), text: i18n.t('What moves by {{time}}?', { time: formatDuration({ seconds: parsed, shorten: true }) }) });
   if (startOrEnd == null) return undefined;
 
   return {
@@ -359,7 +364,7 @@ export async function askForShiftSegments({ inputPlaceholder, parseTimecode }: {
 
 
 export async function askForAlignSegments() {
-  const startOrEnd = await askForSegmentsStartOrEnd(i18n.t('Do you want to align the segment start or end timestamps to keyframes?'));
+  const startOrEnd = await askForSegmentsStartOrEnd({ title: i18n.t('Align segments to keyframes'), text: i18n.t('What moves?') });
   if (startOrEnd == null) return undefined;
 
   const { value: mode } = await getSwal().Swal.fire<FindKeyframeMode | 'opposing'>({
@@ -369,10 +374,11 @@ export async function askForAlignSegments() {
       nearest: i18n.t('Nearest keyframe'),
       before: i18n.t('Previous keyframe'),
       after: i18n.t('Next keyframe'),
-      opposing: i18n.t('Segment start to previous keyframe and end to next keyframe'),
+      opposing: i18n.t('Starts to the previous keyframe, ends to the next'),
     } satisfies Record<FindKeyframeMode | 'opposing', unknown>,
     inputValue: 'before',
-    text: i18n.t('Do you want to align segment times to the nearest, previous or next keyframe?'),
+    title: i18n.t('Align segments to keyframes'),
+    text: i18n.t('Where to?'),
   });
 
   if (mode == null) return undefined;
@@ -415,7 +421,8 @@ export async function createFixedByteSixedSegments({ fileDuration, fileSize }: {
     showCancelButton: true,
     inputValue: example,
     inputPlaceholder: example,
-    text: i18n.t('Divide timeline into a number of segments with an approximate byte size'),
+    title: i18n.t('Split into segments of one size'),
+    text: i18n.t('About how big is each segment?'),
     inputValidator: (v) => {
       const bytes = parseBytesHuman(v);
       if (bytes != null) return undefined;
@@ -467,11 +474,11 @@ export async function showConcatFailedDialog({ fileFormat, simpleMode = false }:
   if (simpleMode) return showSimpleConcatFailedDialog({ title: i18n.t('Could not join these clips') });
   const html = (
     <div style={{ textAlign: 'left' }}>
-      <Trans>Try each of the following before merging again:</Trans>
+      <Trans>Try one of these, then join them again:</Trans>
       <ol>
         <MovSuggestion fileFormat={fileFormat} />
         <OutputFormatSuggestion />
-        <li><Trans>Disable <b>merge options</b></Trans></li>
+        <li><Trans>Turn off what you turned on under <b>More options</b></Trans></li>
         <WorkingDirectorySuggestion />
         <DifferentFileSuggestion />
         <HelpSuggestion />
@@ -480,26 +487,22 @@ export async function showConcatFailedDialog({ fileFormat, simpleMode = false }:
     </div>
   );
 
-  const { value } = await getSwal().ReactSwal.fire({ title: i18n.t('Unable to merge files'), html, showConfirmButton: true, showCancelButton: true, cancelButtonText: i18n.t('OK'), confirmButtonText: i18n.t('Report'), reverseButtons: true, focusCancel: true });
+  const { value } = await getSwal().ReactSwal.fire({ title: i18n.t('Could not join the files'), html, showConfirmButton: true, showCancelButton: true, cancelButtonText: i18n.t('OK'), confirmButtonText: i18n.t('Report'), reverseButtons: true, focusCancel: true });
   return value;
 }
 
 export async function openYouTubeChaptersDialog(text: string) {
   const { isConfirmed } = await getSwal().ReactSwal.fire({
     showCloseButton: true,
-    showCancelButton: true,
-    title: i18n.t('YouTube Chapters'),
-    confirmButtonText: i18n.t('Copy to clipboard'),
-    cancelButtonText: i18n.t('Close'),
+    title: i18n.t('YouTube chapters'),
+    confirmButtonText: i18n.t('Copy'),
     html: (
-      <div style={{ textAlign: 'left', overflow: 'auto', maxHeight: 300, overflowY: 'auto' }}>
-
-        <p>{i18n.t('Copy to YouTube description/comment:')}</p>
-
-        <div style={{ fontWeight: 600, fontSize: 12, whiteSpace: 'pre-wrap' }} contentEditable suppressContentEditableWarning>
+      <>
+        <div>{i18n.t('For the video\'s description or a comment.')}</div>
+        <div className="clippress-prompt-text" role="textbox" aria-multiline aria-label={i18n.t('YouTube chapters')} contentEditable suppressContentEditableWarning>
           {text}
         </div>
-      </div>
+      </>
     ),
   });
 
@@ -567,10 +570,10 @@ export async function askForPlaybackRate({ detectedFps, outputPlaybackRate }: { 
   }
 
   const { value, isConfirmed } = await getSwal().Swal.fire<string>({
-    title: i18n.t('Change FPS'),
+    title: i18n.t('Change the frame rate'),
     input: 'text',
     inputValue: currentFps.toFixed(5),
-    text: i18n.t('This option lets you losslessly change the speed at which media players will play back the exported file. For example if you double the FPS, the playback speed will double (and duration will halve), however all the frames will be intact and played back (but faster). Be careful not to set it too high, as the player might not be able to keep up (playback CPU usage will increase proportionally to the speed!)'),
+    text: i18n.t('Plays the exported file faster or slower without re-encoding it: twice the frame rate is twice the speed, with every frame kept. A very high one may not play smoothly.'),
     showCancelButton: true,
     inputValidator: (v) => {
       const parsed = parseValue(v);
@@ -589,7 +592,8 @@ export async function promptDownloadMediaUrl(outPath: string) {
     title: i18n.t('Open media from URL'),
     input: 'text',
     inputPlaceholder: 'https://example.com/video.m3u8',
-    text: i18n.t('Losslessly download a whole media file from the specified URL, mux it into an mkv file and open it in ClipPress. This can be useful if you need to download a video from a website, e.g. a HLS streaming video. For example in Chrome you can open Developer Tools and view the network traffic, find the playlist (e.g. m3u8) and copy paste its URL here.'),
+    text: i18n.t('Downloads it as it is into an MKV file, then opens it. Takes a link to a video file or to a stream\'s playlist (.m3u8).'),
+    confirmButtonText: i18n.t('Download'),
     showCancelButton: true,
   });
 

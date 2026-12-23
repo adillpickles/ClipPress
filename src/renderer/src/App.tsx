@@ -9121,15 +9121,9 @@ function App() {
               >
                 <Dialog.Portal>
                   <Dialog.Overlay />
-                  <Dialog.Content style={{ width: simpleMode ? '28rem' : '80em' }}>
+                  <Dialog.Content style={{ width: simpleMode ? '28rem' : '48rem' }}>
                     <Dialog.Title>{t('Tracks')}</Dialog.Title>
-                    <Dialog.Description>
-                      {simpleMode
-                        ? t('What the export keeps.')
-                        : t(
-                          'Click to select which tracks to keep when exporting:',
-                        )}
-                    </Dialog.Description>
+                    <Dialog.Description>{t('What the export keeps.')}</Dialog.Description>
 
                     {mainStreams && filePath != null && (
                       <StreamsSelector

@@ -1,0 +1,21 @@
+.content {
+  --dialog-width: 30rem;
+}
+
+/* Under a parent class, so it outweighs the text field's own. */
+.content .value {
+  width: 6rem;
+  text-align: right;
+}
+
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: .5rem;
+  margin-top: 1rem;
+}
+
+.buttons .help {
+  margin-right: auto;
+}
