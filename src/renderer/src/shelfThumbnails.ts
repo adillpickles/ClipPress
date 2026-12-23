@@ -10,8 +10,8 @@ export interface ShelfThumbnailJob {
 interface ShelfThumbnailsOptions {
   render: (path: string, signal: AbortSignal) => Promise<string | undefined>,
   revoke: (url: string) => void,
-  /** A thumbnail someone asked for is ready (or couldn't be made): time to take a new snapshot. */
-  onChange: () => void,
+  /** This one is ready (or couldn't be made), or was dropped to make room. */
+  onChange: (key: string) => void,
   maxEntries?: number,
   concurrency?: number,
   backgroundConcurrency?: number,
@@ -57,9 +57,6 @@ export default class ShelfThumbnails {
 
   private readonly inFlight = new Set<string>();
 
-  // Asked for by a row or Up next: shown once it arrives. Background ones are shown with the next snapshot.
-  private readonly waitingFor = new Set<string>();
-
   private running = 0;
 
   private runningBackground = 0;
@@ -70,22 +67,20 @@ export default class ShelfThumbnails {
     this.options = options;
   }
 
-  snapshot(): ReadonlyMap<string, ShelfThumbnail> {
-    return new Map(this.cache);
+  /** Undefined while it isn't made. */
+  get(key: string) {
+    return this.cache.get(key);
   }
 
   /** A row needs this one now. */
   request({ key, path }: ShelfThumbnailJob) {
     if (this.controller.signal.aborted) return;
     if (this.cache.has(key)) {
-      // Made in the background since the last snapshot.
       const thumbnail = this.cache.get(key)!;
       this.cache.delete(key);
       this.cache.set(key, thumbnail);
-      this.options.onChange();
       return;
     }
-    this.waitingFor.add(key);
     if (this.inFlight.has(key) || this.wanted.some((job) => job.key === key)) return;
     this.background = this.background.filter((job) => job.key !== key);
     this.wanted.push({ key, path });
@@ -150,21 +145,20 @@ export default class ShelfThumbnails {
         this.cache.delete(key);
         this.cache.set(key, url ?? null);
         // One dropped to make room may be showing in a list: shown again without it, the row asks for it anew.
-        const evicted = this.evict();
-        if (this.waitingFor.delete(key) || evicted) this.options.onChange();
+        [key, ...this.evict()].forEach((changed) => this.options.onChange(changed));
         this.pump();
       });
   }
 
-  /** True if any were dropped. */
+  /** The ones dropped. */
   private evict() {
     const { maxEntries = defaultMaxEntries } = this.options;
-    let evicted = false;
+    const evicted: string[] = [];
     for (const [key, thumbnail] of this.cache) {
       if (this.cache.size <= maxEntries) break;
       this.cache.delete(key);
       if (thumbnail != null) this.options.revoke(thumbnail);
-      evicted = true;
+      evicted.push(key);
     }
     return evicted;
   }

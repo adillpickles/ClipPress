@@ -4,7 +4,7 @@ import type {
   FocusEventHandler,
   DragEventHandler,
 } from 'react';
-import { Fragment, lazy, memo, Suspense, useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { Fragment, lazy, memo, Suspense, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
 import { FaRegTimesCircle } from 'react-icons/fa';
 import { MdRotate90DegreesCcw } from 'react-icons/md';
 import { AnimatePresence, MotionConfig } from 'motion/react';
@@ -961,7 +961,9 @@ function App() {
     [detectedFileFormat, outFormatLocked, setFileFormat, setOutFormatLocked],
   );
 
-  const previousPlaybackVolume = useRef(playbackVolume);
+  const previewMuted = useSyncExternalStore(playbackVolume.subscribe, () => playbackVolume.get() === 0);
+  const [initialPlaybackVolume] = useState(playbackVolume.get);
+  const previousPlaybackVolume = useRef(initialPlaybackVolume);
   const toggleMuted = useCallback(() => {
     setPlaybackVolume((volume) => {
       if (volume === 0) {
@@ -1073,7 +1075,9 @@ function App() {
 
   // Also when a recording opens: the <video> is only there once one is.
   useEffect(() => {
-    if (videoRef.current) videoRef.current.volume = playbackVolume;
+    const apply = () => { if (videoRef.current) videoRef.current.volume = playbackVolume.get(); };
+    apply();
+    return playbackVolume.subscribe(apply);
   }, [playbackVolume, videoRef, filePath]);
 
   const mainStreams = useMemo(
@@ -8497,11 +8501,10 @@ function App() {
     onOrderChange: setShelfOrder,
     onOpen: openShelfClip,
     onChooseFolder: chooseShelfFolder,
-    thumbnails: shelf.thumbnails,
-    requestThumbnail: shelf.requestThumbnail,
+    thumbnails: thumbnailStore,
     // Without automatic saving, opening the others would drop the open recording's unsaved edits.
     onExportEdited: autoSaveProjectFile ? startEditedBatch : undefined,
-  }), [autoSaveProjectFile, chooseShelfFolder, filePath, nextClip?.path, openShelfClip, setShelfOrder, shelf.queue, shelf.requestThumbnail, shelf.thumbnails, shelfFolder, shelfOrder, startEditedBatch]);
+  }), [autoSaveProjectFile, chooseShelfFolder, filePath, nextClip?.path, openShelfClip, setShelfOrder, shelf.queue, shelfFolder, shelfOrder, startEditedBatch, thumbnailStore]);
   // The audio track's one Track volume is "the whole recording, in the export": with a second track in the recording
   // (OBS's game + mic, say) that only plays in the export, it changes that one too, not just the track you hear.
   const setTrackVolume = useCallback((streamId: number, audioGainDb: number) => {
@@ -8656,16 +8659,14 @@ function App() {
                         {nextClip != null && (
                           <ShelfUpNext
                             file={nextClip}
-                            thumbnail={shelf.thumbnails.get(shelfThumbnailKey(nextClip))}
-                            requestThumbnail={shelf.requestThumbnail}
+                            thumbnails={thumbnailStore}
                             onOpen={openShelfClip}
                           />
                         )}
                         <ClipsFolderList
                           folder={clipsFolder}
                           clips={clipsFolderClips.clips}
-                          thumbnails={thumbnailStore.thumbnails}
-                          requestThumbnail={thumbnailStore.requestThumbnail}
+                          thumbnails={thumbnailStore}
                           onOpen={openShelfClip}
                           offer={recorderFolderOffer}
                           // Taken once is enough: unlinking it later in Settings doesn't bring the offer back.
@@ -8681,8 +8682,7 @@ function App() {
                           customOutDir={customOutDir}
                           onOpen={openRecentFile}
                           wasExported={wasExportedSource}
-                          thumbnails={thumbnailStore.thumbnails}
-                          requestThumbnail={thumbnailStore.requestThumbnail}
+                          thumbnails={thumbnailStore}
                           onRemove={(path) => setRecentFiles((list) => removeRecentFile(list, path, isWindows || isMac))}
                           onForget={forgetRecentFiles}
                           onClear={() => setRecentFiles([])}
@@ -8743,7 +8743,7 @@ function App() {
                             <video
                               className={styles['video']}
                               tabIndex={-1}
-                              muted={playbackVolume === 0 || compatPlayerEnabled}
+                              muted={previewMuted || compatPlayerEnabled}
                               ref={videoRef}
                               style={videoStyle}
                               src={fileUri}

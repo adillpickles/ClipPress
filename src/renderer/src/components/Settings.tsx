@@ -1,5 +1,5 @@
 import type { ChangeEventHandler, KeyboardEventHandler, ReactNode } from 'react';
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { FiChevronRight, FiFolder, FiSearch } from 'react-icons/fi';
 import { useTranslation } from 'react-i18next';
 import invariant from 'tiny-invariant';
@@ -29,7 +29,10 @@ import TextInput from './TextInput';
 import Slider from './Slider';
 import HelpTip from './HelpTip';
 import SearchHighlight from './SearchHighlight';
-import { SettingsGroupContext, SettingsSearchContext, matchesSearch } from './settingsSearch';
+import SearchMatch from './SearchMatch';
+import { SettingsGroupContext, SettingsSearchContext } from './settingsSearch';
+import { createValueStore, useStoredValue } from '../valueStore';
+import type { ValueStore } from '../valueStore';
 import getAfterExportAction from '../afterExportAction';
 import type { AfterExportAction } from '../afterExportAction';
 
@@ -54,6 +57,38 @@ function SettingsGroup({ title, help, keywords, children }: { title: string, hel
   );
 }
 
+/** The search box: a letter typed draws it and what it changes in the settings, not all of them. */
+function SettingsSearchBox({ search }: { search: ValueStore<string> }) {
+  const { t } = useTranslation();
+  const query = useStoredValue(search);
+  const ref = useRef<HTMLInputElement>(null);
+
+  // Escape in the search box clears a search first; only one with nothing to clear closes Settings. The dialog closes on
+  // any Escape not already handled, from a listener on the document, so this one listens on the window, before it.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (search.get() === '' || e.key !== 'Escape' || e.target !== ref.current) return;
+      e.preventDefault();
+      search.set('');
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [search]);
+
+  return (
+    <div className={styles['settingsSearch']}>
+      <FiSearch aria-hidden />
+      <TextInput ref={ref} value={query} onChange={(e) => search.set(e.target.value)} placeholder={t('Search settings')} aria-label={t('Search settings')} />
+    </div>
+  );
+}
+
+function NoResults({ search }: { search: ValueStore<string> }) {
+  const { t } = useTranslation();
+  const query = useStoredValue(search);
+  return <div className={styles['noResults']}>{t('No settings match "{{query}}".', { query })}</div>;
+}
+
 function Settings({
   category,
   setCategory,
@@ -69,23 +104,10 @@ function Settings({
   onProjectFileLocationChange: (location: ProjectFileLocation) => Promise<void>,
 }) {
   const { t } = useTranslation();
-  // Searching shows the matching settings of every tab at once.
-  const [query, setQuery] = useState('');
-  const searching = query.trim() !== '';
-  const searchRef = useRef<HTMLInputElement>(null);
-
-  // Escape in the search box clears a search first; only one with nothing to clear closes Settings. The dialog closes on
-  // any Escape not already handled, from a listener on the document, so this one listens on the window, before it.
-  useEffect(() => {
-    if (query === '') return undefined;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.target !== searchRef.current) return;
-      e.preventDefault();
-      setQuery('');
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [query]);
+  // Searching shows the matching settings of every tab at once. What's searched for is kept out of this component's own
+  // state, so typing draws only the rows it changes.
+  const [search] = useState(() => createValueStore(''));
+  const searching = useSyncExternalStore(search.subscribe, () => search.get().trim() !== '');
   const projectLocationId = useId();
   const showProjectsFolder = useCallback(() => {
     window.require('electron').shell.openPath(getProjectsDir(getProjectStoreEnv())).catch?.(() => undefined);
@@ -635,7 +657,7 @@ function Settings({
                 </HelpTip>
               )}
             >
-              {matchesSearch(query, t('Quick exports'), t('Original quality'), 'Discord Email Ctrl') && (
+              <SearchMatch texts={[t('Quick exports'), t('Original quality'), 'Discord Email Ctrl']}>
                 <div data-setting-row="">
                   <QuickExportSettings
                     endAction={searching ? undefined : (
@@ -646,7 +668,7 @@ function Settings({
                     )}
                   />
                 </div>
-              )}
+              </SearchMatch>
             </SettingsGroup>
           </>
         );
@@ -716,10 +738,7 @@ function Settings({
     <div className={styles['layout']}>
       <nav className={styles['nav']} aria-label={t('Settings categories')}>
         <div className={styles['navTop']}>
-          <div className={styles['settingsSearch']}>
-            <FiSearch aria-hidden />
-            <TextInput ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Search settings')} aria-label={t('Search settings')} />
-          </div>
+          <SettingsSearchBox search={search} />
           <div className={styles['navList']} role="tablist" aria-orientation="vertical" onKeyDown={onTabListKeyDown}>
             {categories.map((c) => (
               <button
@@ -732,7 +751,7 @@ function Settings({
                 tabIndex={c.id === activeCategory ? 0 : -1}
                 className={[styles['navItem'], ...(!searching && c.id === activeCategory ? [styles['navItemActive']] : [])].join(' ')}
                 onClick={() => {
-                  setQuery('');
+                  search.set('');
                   setCategory(c.id);
                 }}
               >
@@ -749,7 +768,7 @@ function Settings({
       </nav>
 
       {searching ? (
-        <SettingsSearchContext.Provider value={query}>
+        <SettingsSearchContext.Provider value={search}>
           {/* Every tab's matching settings under its name; tabs with none hide (CSS), and so does the "none found". */}
           <div className={`consistent-scrollbar ${styles['content']} ${styles['searchResults']}`} role="region" aria-label={t('Search results')}>
             {categories.map((c) => (
@@ -758,7 +777,7 @@ function Settings({
                 {renderCategory(c.id)}
               </section>
             ))}
-            <div className={styles['noResults']}>{t('No settings match "{{query}}".', { query })}</div>
+            <NoResults search={search} />
           </div>
         </SettingsSearchContext.Provider>
       ) : (

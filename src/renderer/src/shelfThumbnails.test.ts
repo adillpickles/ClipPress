@@ -8,11 +8,11 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 function setup(options: { maxEntries?: number, concurrency?: number } = {}) {
   const started: { path: string, signal: AbortSignal, resolve: (url: string | undefined) => void }[] = [];
   const revoked: string[] = [];
-  let changes = 0;
+  const changed: string[] = [];
   const store = new ShelfThumbnails({
     render: (path, signal) => new Promise((resolve) => started.push({ path, signal, resolve })),
     revoke: (url) => revoked.push(url),
-    onChange: () => { changes += 1; },
+    onChange: (key) => changed.push(key),
     ...options,
   });
   // null: FFmpeg made nothing.
@@ -22,7 +22,7 @@ function setup(options: { maxEntries?: number, concurrency?: number } = {}) {
     job.resolve(url ?? undefined);
     await flush();
   };
-  return { store, started, revoked, finish, changes: () => changes };
+  return { store, started, revoked, finish, changed };
 }
 
 const job = (path: string) => ({ key: `${path}|1|1`, path });
@@ -43,30 +43,28 @@ describe('shelf thumbnails', () => {
     expect(started.map((entry) => entry.path)).toEqual(['a', 'x', 'y', 'b']);
   });
 
-  it('shows what was asked for as it arrives, and the background ones with the next snapshot', async () => {
-    const { store, finish, changes } = setup();
+  it('names each one as it arrives, asked for by a row or made in the background', async () => {
+    const { store, finish, changed } = setup();
+    expect(store.get(job('a').key)).toBeUndefined();
     store.prefetch([job('a')]);
     await finish('a');
-    expect(changes()).toBe(0);
-    expect(store.snapshot().get(job('a').key)).toBe('blob:a');
-    // A row asking for one made in the background gets it at once.
-    store.request(job('a'));
-    expect(changes()).toBe(1);
+    expect(changed).toEqual([job('a').key]);
+    expect(store.get(job('a').key)).toBe('blob:a');
     store.request(job('b'));
     await finish('b', null);
-    expect(changes()).toBe(2);
+    expect(changed).toEqual([job('a').key, job('b').key]);
     // None could be made: remembered, so the row stops waiting and it isn't tried again.
-    expect(store.snapshot().get(job('b').key)).toBeNull();
+    expect(store.get(job('b').key)).toBeNull();
   });
 
   it('makes each one once, even when asked for while the background is already making it', async () => {
-    const { store, started, finish, changes } = setup();
+    const { store, started, finish, changed } = setup();
     store.prefetch([job('a')]);
     store.request(job('a'));
     store.request(job('a'));
     expect(started).toHaveLength(1);
     await finish('a');
-    expect(changes()).toBe(1);
+    expect(changed).toEqual([job('a').key]);
     store.prefetch([job('a')]);
     store.request(job('a'));
     expect(started).toHaveLength(1);
@@ -110,20 +108,19 @@ describe('shelf thumbnails', () => {
     store.request(job('c'));
     await finish('c');
     expect(revoked).toEqual(['blob:b']);
-    expect([...store.snapshot().keys()]).toEqual([job('a').key, job('c').key]);
+    expect(['a', 'b', 'c'].map((path) => store.get(job(path).key))).toEqual(['blob:a', undefined, 'blob:c']);
   });
 
-  it('shows the lists again when one made in the background drops one they show', async () => {
-    const { store, finish, revoked, changes } = setup({ maxEntries: 1 });
+  it('names the one dropped when one made in the background takes its room', async () => {
+    const { store, finish, revoked, changed } = setup({ maxEntries: 1 });
     store.request(job('a'));
     await finish('a');
-    const before = changes();
     store.prefetch([job('b')]);
     await finish('b');
     expect(revoked).toEqual(['blob:a']);
-    // Not asked for, but 'a' went: the lists get a snapshot without it, and a row showing it asks again.
-    expect(changes()).toBe(before + 1);
-    expect([...store.snapshot().keys()]).toEqual([job('b').key]);
+    // 'a' went too: a row showing it draws again without it, and asks again.
+    expect(changed).toEqual([job('a').key, job('b').key, job('a').key]);
+    expect(store.get(job('a').key)).toBeUndefined();
   });
 
   it('cancels and frees everything when disposed (the folder changed)', async () => {
@@ -139,7 +136,7 @@ describe('shelf thumbnails', () => {
     await finish('b');
     expect(revoked).toEqual(['blob:a', 'blob:b']);
     expect(started.map((entry) => entry.path)).toEqual(['a', 'b', 'c']);
-    expect(store.snapshot().size).toBe(0);
+    expect(store.get(job('a').key)).toBeUndefined();
   });
 });
 

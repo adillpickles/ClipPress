@@ -1,11 +1,13 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import type { RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FiArrowUp, FiCheck, FiFilm, FiFolder, FiUpload } from 'react-icons/fi';
 import { useTranslation } from 'react-i18next';
 import prettyBytes from 'pretty-bytes';
 
 import type { ShelfFile, ShelfItem } from '../shelf';
-import { parseShelfOrder, shelfPathKey, shelfThumbnailKey, toggleShelfOrder } from '../shelf';
-import type { ShelfThumbnail } from '../shelfThumbnails';
+import { parseShelfOrder, shelfPathKey, toggleShelfOrder } from '../shelf';
+import { useThumbnail } from '../hooks/useThumbnailStore';
+import type { ThumbnailStore } from '../hooks/useThumbnailStore';
 import type { ShelfOrder } from '../../../common/types';
 import styles from './Shelf.module.css';
 
@@ -13,40 +15,55 @@ const { basename, extname } = window.require('path');
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-/** The thumbnail's box is always the same size, so nothing moves when it arrives; a soft shimmer until then. */
-export function ShelfThumb({ thumbnail }: { thumbnail: ShelfThumbnail | undefined }) {
+/** One pass of the shimmer (Shelf.module.css). */
+const shimmerMs = 1300;
+
+/**
+ * A clip's picture from the app's one store (useThumbnailStore), asked for when it shows, or once `rowRef` scrolls into
+ * view. It reads the store itself, so its arrival draws nothing else. Its box is always the same size, so nothing moves
+ * when it arrives; a soft shimmer until then. No file (a recording that's gone): the film icon.
+ */
+export function ShelfThumb({ file, thumbnails, rowRef }: { file: ShelfFile | undefined, thumbnails: ThumbnailStore, rowRef?: RefObject<HTMLElement> }) {
+  const thumbnail = useThumbnail(thumbnails, file);
+  // In view, for a row that scrolls: how far into its pass the shimmer starts, so all rows' lights move as one.
+  const [shimmerAt, setShimmerAt] = useState<number>();
+  useEffect(() => {
+    if (file == null || thumbnail !== undefined) return undefined;
+    if (rowRef?.current == null) {
+      thumbnails.request(file);
+      return undefined;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      const inView = entries.at(-1)?.isIntersecting === true;
+      setShimmerAt(inView ? performance.now() % shimmerMs : undefined);
+      if (inView) thumbnails.request(file);
+    });
+    observer.observe(rowRef.current);
+    return () => observer.disconnect();
+  }, [file, rowRef, thumbnail, thumbnails]);
+
+  const loading = thumbnail === undefined;
+  const shimmers = loading && (rowRef == null || shimmerAt != null);
   return (
-    <span className={[styles['thumb'], ...(thumbnail === undefined ? [styles['thumbLoading']] : [])].join(' ')}>
+    <span
+      className={[styles['thumb'], ...(loading ? [styles['thumbLoading']] : []), ...(shimmers ? [styles['thumbShimmer']] : [])].join(' ')}
+      style={shimmers && shimmerAt != null ? { animationDelay: `${-shimmerAt}ms` } : undefined}
+    >
       {thumbnail != null && <img src={thumbnail} alt="" draggable={false} />}
       {thumbnail === null && <FiFilm aria-hidden />}
     </span>
   );
 }
 
-function ShelfRowInner({ item, state, thumbnail, requestThumbnail, onOpen }: {
+function ShelfRowInner({ item, state, thumbnails, onOpen }: {
   item: ShelfItem,
   state: 'open' | 'next' | undefined,
-  thumbnail: ShelfThumbnail | undefined,
-  requestThumbnail: (forFile: ShelfFile) => void,
+  thumbnails: ThumbnailStore,
   onOpen: (path: string) => void,
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLButtonElement>(null);
   const { file, exported } = item;
-
-  // Make the thumbnail once the row scrolls into view.
-  useEffect(() => {
-    const el = ref.current;
-    if (el == null || thumbnail !== undefined) return undefined;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        requestThumbnail(file);
-        observer.disconnect();
-      }
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [file, requestThumbnail, thumbnail]);
 
   return (
     <button
@@ -59,7 +76,7 @@ function ShelfRowInner({ item, state, thumbnail, requestThumbnail, onOpen }: {
       title={file.name}
       data-tip-if-cut=""
     >
-      <ShelfThumb thumbnail={thumbnail} />
+      <ShelfThumb file={file} thumbnails={thumbnails} rowRef={ref} />
       <span className={styles['text']}>
         <span className={styles['name']} data-cuttable="">{basename(file.name, extname(file.name))}</span>
         <span className={styles['meta']}>
@@ -83,7 +100,7 @@ const ShelfRow = memo(ShelfRowInner);
  * The shelf: the videos in the open clip's folder, oldest recording first (or newest first, or by name either
  * way). Clips already exported sink to the bottom; ClipPress's own exports aren't listed.
  */
-function Shelf({ folder, queue, currentPath, nextPath, caseInsensitive, order, onOrderChange, onOpen, onChooseFolder, thumbnails, requestThumbnail, autoFocus = false, onExportEdited }: {
+function Shelf({ folder, queue, currentPath, nextPath, caseInsensitive, order, onOrderChange, onOpen, onChooseFolder, thumbnails, autoFocus = false, onExportEdited }: {
   folder: string | undefined,
   queue: ShelfItem[],
   currentPath: string | undefined,
@@ -95,8 +112,7 @@ function Shelf({ folder, queue, currentPath, nextPath, caseInsensitive, order, o
   onChooseFolder: () => void,
   /** Exports every clip here with edits not yet exported, with the export options chosen once (Beta 7). */
   onExportEdited?: ((paths: string[]) => void) | undefined,
-  thumbnails: ReadonlyMap<string, ShelfThumbnail>,
-  requestThumbnail: (forFile: ShelfFile) => void,
+  thumbnails: ThumbnailStore,
   /** Move focus to the first clip that can be opened (opened from the keyboard or a click). */
   autoFocus?: boolean,
 }) {
@@ -193,8 +209,7 @@ function Shelf({ folder, queue, currentPath, nextPath, caseInsensitive, order, o
                 key={item.file.path}
                 item={item}
                 state={state}
-                thumbnail={thumbnails.get(shelfThumbnailKey(item.file))}
-                requestThumbnail={requestThumbnail}
+                thumbnails={thumbnails}
                 onOpen={onOpen}
               />
             );
@@ -210,19 +225,15 @@ function Shelf({ folder, queue, currentPath, nextPath, caseInsensitive, order, o
 }
 
 /** The welcome screen's way back in: the next clip from the shelf, one click away. */
-function ShelfUpNextInner({ file, thumbnail, requestThumbnail, onOpen }: {
+function ShelfUpNextInner({ file, thumbnails, onOpen }: {
   file: ShelfFile,
-  thumbnail: ShelfThumbnail | undefined,
-  requestThumbnail: (forFile: ShelfFile) => void,
+  thumbnails: ThumbnailStore,
   onOpen: (path: string) => void,
 }) {
   const { t } = useTranslation();
-  useEffect(() => {
-    if (thumbnail === undefined) requestThumbnail(file);
-  }, [file, requestThumbnail, thumbnail]);
   return (
     <button type="button" className={styles['upNext']} onClick={() => onOpen(file.path)} title={file.name} data-tip-if-cut="">
-      <ShelfThumb thumbnail={thumbnail} />
+      <ShelfThumb file={file} thumbnails={thumbnails} />
       <span className={styles['text']}>
         <span className={styles['upNextLabel']}>{t('Up next')}</span>
         <span className={styles['name']} data-cuttable="">{basename(file.name, extname(file.name))}</span>

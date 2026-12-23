@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FiSearch } from 'react-icons/fi';
 
@@ -22,7 +22,10 @@ import SearchHighlight from './SearchHighlight';
 import ShortcutField, { FixedShortcut, GestureField } from './ShortcutField';
 import Switch from './Switch';
 import TextInput from './TextInput';
-import { SettingsSearchContext, matchesSearch, useSettingsSearch } from './settingsSearch';
+import SearchMatch from './SearchMatch';
+import { SettingsSearchContext, combineSearches } from './settingsSearch';
+import { createValueStore, useStoredValue } from '../valueStore';
+import type { ValueStore } from '../valueStore';
 import styles from './Settings.module.css';
 
 interface ShortcutItem { action: KeyboardAction, label: string }
@@ -139,6 +142,31 @@ export function useShortcutGroups() {
   return { groups, getActionName };
 }
 
+/** The tab's own search box: a letter typed draws it and the rows it changes (as Settings' one). */
+function ShortcutSearchBox({ id, search }: { id: string, search: ValueStore<string> }) {
+  const { t } = useTranslation();
+  const query = useStoredValue(search);
+
+  // As in the settings search: Escape clears a search first, and only one with nothing to clear closes Settings (the
+  // dialog closes from a listener on the document, so this one listens on the window, before it).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (search.get() === '' || e.key !== 'Escape' || !(e.target instanceof HTMLElement) || e.target.id !== id) return;
+      e.preventDefault();
+      search.set('');
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [id, search]);
+
+  return (
+    <div className={styles['shortcutSearch']}>
+      <FiSearch aria-hidden />
+      <TextInput id={id} value={query} onChange={(e) => search.set(e.target.value)} placeholder={t('Search shortcuts')} aria-label={t('Search shortcuts')} />
+    </div>
+  );
+}
+
 /**
  * Settings > Shortcuts: the shortcuts of everything one makes sense for, grouped, each changed by clicking its keys
  * and pressing new ones. The mouse's sit beside their keyboard twins, recorded the same way with the wheel or a click.
@@ -150,8 +178,9 @@ export default function ShortcutSettings({ onAllShortcutsRequested, showAdvanced
 }) {
   const { t } = useTranslation();
   const { keyboardLayoutMap } = useAppContext();
-  const outerQuery = useSettingsSearch();
-  const [ownQuery, setOwnQuery] = useState('');
+  const outerSearch = useContext(SettingsSearchContext);
+  const [ownSearch] = useState(() => createValueStore(''));
+  const search = useMemo(() => combineSearches(outerSearch, ownSearch), [outerSearch, ownSearch]);
   const searchId = useId();
   const {
     keyBindings, setKeyBindings, mouseBindings, setMouseBindings, resetShortcuts,
@@ -211,20 +240,6 @@ export default function ShortcutSettings({ onAllShortcutsRequested, showAdvanced
   };
 
   const { groups, getActionName } = useShortcutGroups();
-  // As in the settings search: Escape clears a search first, and only one with nothing to clear closes Settings (the
-  // dialog closes from a listener on the document, so this one listens on the window, before it).
-  useEffect(() => {
-    if (ownQuery === '') return undefined;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !(e.target instanceof HTMLElement) || e.target.id !== searchId) return;
-      e.preventDefault();
-      setOwnQuery('');
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [ownQuery, searchId]);
-
-  const query = [outerQuery, ownQuery].filter(Boolean).join(' ');
   const keysText = (action: KeyboardAction) => keyBindings.filter((b) => b.action === action).map((b) => b.keys.replaceAll(/Left|Right|Key|Digit/g, '').replaceAll('Control', 'Ctrl')).join(' ');
 
   // The keys a row goes back to, in words ("Ctrl + Shift + Z", "Ctrl + Scroll"; none: "no shortcut").
@@ -260,62 +275,62 @@ export default function ShortcutSettings({ onAllShortcutsRequested, showAdvanced
     // A drag the editor in use does itself does nothing as this gesture here, so isn't shown.
     const shown = getActiveMouseBindings(mouseBindings.filter((binding) => binding.gesture === gesture), simpleMode);
     const defaultKeys = defaultMouseBindings.find((binding) => binding.gesture === gesture)?.keys;
-    if (!matchesSearch(query, label, `${shown.map((binding) => keysInWords(binding.keys)).join(' ')} ${input === 'Wheel' ? 'mouse wheel scroll' : 'mouse drag click'}`)) return null;
     return (
-      <div key={gesture} className={styles['row']} data-setting-row="">
-        <div className={styles['rowText']}>
-          <div className={styles['rowLabel']}>
-            <SearchHighlight text={label} />
+      <SearchMatch key={gesture} texts={[label, `${shown.map((binding) => keysInWords(binding.keys)).join(' ')} ${input === 'Wheel' ? 'mouse wheel scroll' : 'mouse drag click'}`]}>
+        <div className={styles['row']} data-setting-row="">
+          <div className={styles['rowText']}>
+            <div className={styles['rowLabel']}>
+              <SearchHighlight text={label} />
+            </div>
+          </div>
+          {/* Mouse caps are wider than keys: two of them need more than half the row. */}
+          <div className={[styles['rowControl'], styles['rowControlWide']].join(' ')}>
+            {isMouseGestureChanged(mouseBindings, gesture, simpleMode) && <RevertButton title={t('Back to {{value}}', { value: keysInWords(defaultKeys) })} onClick={() => changeMouseBindings((bindings) => revertMouseGesture(bindings, gesture, simpleMode))} />}
+            <GestureField
+              gesture={gesture}
+              label={label}
+              shown={shown}
+              mouseBindings={mouseBindings}
+              setMouseBindings={changeMouseBindings}
+              getGestureName={getGestureName}
+              getReservedName={input === 'Drag' ? getReservedName : undefined}
+            />
           </div>
         </div>
-        {/* Mouse caps are wider than keys: two of them need more than half the row. */}
-        <div className={[styles['rowControl'], styles['rowControlWide']].join(' ')}>
-          {isMouseGestureChanged(mouseBindings, gesture, simpleMode) && <RevertButton title={t('Back to {{value}}', { value: keysInWords(defaultKeys) })} onClick={() => changeMouseBindings((bindings) => revertMouseGesture(bindings, gesture, simpleMode))} />}
-          <GestureField
-            gesture={gesture}
-            label={label}
-            shown={shown}
-            mouseBindings={mouseBindings}
-            setMouseBindings={changeMouseBindings}
-            getGestureName={getGestureName}
-            getReservedName={input === 'Drag' ? getReservedName : undefined}
-          />
-        </div>
-      </div>
+      </SearchMatch>
     );
   };
 
   return (
-    <SettingsSearchContext.Provider value={query}>
-      <div className={styles['shortcutSearch']}>
-        <FiSearch aria-hidden />
-        <TextInput id={searchId} value={ownQuery} onChange={(e) => setOwnQuery(e.target.value)} placeholder={t('Search shortcuts')} aria-label={t('Search shortcuts')} />
-      </div>
+    <SettingsSearchContext.Provider value={search}>
+      <ShortcutSearchBox id={searchId} search={ownSearch} />
 
       {groups.map((group) => (
         <section key={group.id} className={styles['group']}>
           <h3 className={styles['groupTitle']}>{group.title}</h3>
-          {group.items.filter((item) => matchesSearch(query, item.label, keysText(item.action))).map(({ action, label }) => (
-            <div key={action} className={styles['row']} data-setting-row="">
-              <div className={styles['rowText']}>
-                <div className={styles['rowLabel']}>
-                  <SearchHighlight text={label} />
+          {group.items.map(({ action, label }) => (
+            <SearchMatch key={action} texts={[label, keysText(action)]}>
+              <div className={styles['row']} data-setting-row="">
+                <div className={styles['rowText']}>
+                  <div className={styles['rowLabel']}>
+                    <SearchHighlight text={label} />
+                  </div>
+                </div>
+                <div className={styles['rowControl']}>
+                  {!sameBindingKeys(getShownBindings(keyBindings.filter((binding) => binding.action === action)), getShownBindings(defaultKeyBindings.filter((binding) => binding.action === action))) && (
+                    <RevertButton title={t('Back to {{value}}', { value: keysInWords(getShownBindings(defaultKeyBindings.filter((binding) => binding.action === action))[0]?.keys) })} onClick={() => revertAction(action)} />
+                  )}
+                  <ShortcutField
+                    action={action}
+                    label={label}
+                    shown={getShownBindings(keyBindings.filter((binding) => binding.action === action))}
+                    keyBindings={keyBindings}
+                    setKeyBindings={changeKeyBindings}
+                    getActionName={getActionName}
+                  />
                 </div>
               </div>
-              <div className={styles['rowControl']}>
-                {!sameBindingKeys(getShownBindings(keyBindings.filter((binding) => binding.action === action)), getShownBindings(defaultKeyBindings.filter((binding) => binding.action === action))) && (
-                  <RevertButton title={t('Back to {{value}}', { value: keysInWords(getShownBindings(defaultKeyBindings.filter((binding) => binding.action === action))[0]?.keys) })} onClick={() => revertAction(action)} />
-                )}
-                <ShortcutField
-                  action={action}
-                  label={label}
-                  shown={getShownBindings(keyBindings.filter((binding) => binding.action === action))}
-                  keyBindings={keyBindings}
-                  setKeyBindings={changeKeyBindings}
-                  getActionName={getActionName}
-                />
-              </div>
-            </div>
+            </SearchMatch>
           ))}
           {/* The mouse's shortcuts, each beside its keyboard twin. */}
           {group.id === 'playback' && renderGesture('frameSeek')}
@@ -346,11 +361,13 @@ export default function ShortcutSettings({ onAllShortcutsRequested, showAdvanced
             <>
               {/* The menu's own keys: fixed. */}
               {[{ label: t('Open a clip'), keys: isMac ? 'MetaLeft+KeyO' : 'ControlLeft+KeyO' }, { label: t('Close the clip'), keys: isMac ? 'MetaLeft+KeyW' : 'ControlLeft+KeyW' }, { label: t('Settings'), keys: isMac ? 'MetaLeft+Comma' : 'ControlLeft+Comma' }]
-                .filter((item) => matchesSearch(query, item.label)).map((item) => (
-                  <div key={item.label} className={styles['row']} data-setting-row="">
-                    <div className={styles['rowText']}><div className={styles['rowLabel']}><SearchHighlight text={item.label} /></div></div>
-                    <div className={styles['rowControl']}><FixedShortcut keys={item.keys} title={t('Set by the menu')} /></div>
-                  </div>
+                .map((item) => (
+                  <SearchMatch key={item.label} texts={[item.label]}>
+                    <div className={styles['row']} data-setting-row="">
+                      <div className={styles['rowText']}><div className={styles['rowLabel']}><SearchHighlight text={item.label} /></div></div>
+                      <div className={styles['rowControl']}><FixedShortcut keys={item.keys} title={t('Set by the menu')} /></div>
+                    </div>
+                  </SearchMatch>
                 ))}
             </>
           )}

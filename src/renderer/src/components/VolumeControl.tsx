@@ -9,6 +9,8 @@ import IconButton from './IconButton';
 import PreviewButton from './PreviewButton';
 import Slider from './Slider';
 import styles from './VolumeControl.module.css';
+import { useStoredValue } from '../valueStore';
+import type { ValueStore } from '../valueStore';
 import {
   defaultAudioGainDb,
   isMutedAudioGain,
@@ -122,4 +124,10 @@ function VolumeControl({
   );
 }
 
-export default memo(VolumeControl);
+/** Reads the volume itself, so changing it draws this and not the whole editor. */
+function StoredVolumeControl({ playbackVolume, ...props }: Omit<VolumeControlProps, 'playbackVolume'> & { playbackVolume: ValueStore<number> }) {
+  // eslint-disable-next-line react/jsx-props-no-spreading
+  return <VolumeControl {...props} playbackVolume={useStoredValue(playbackVolume)} />;
+}
+
+export default memo(StoredVolumeControl);

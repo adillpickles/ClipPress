@@ -13,6 +13,7 @@ import {
   getTextOverlayOutlineWidth,
   getTextOverlayUnderlineRects,
   isOverlayActiveAtTime,
+  createTextOverlayLayouts,
   layoutTextOverlay,
   maxTextOverlayFontSize,
   minTextOverlayFontSize,
@@ -309,6 +310,8 @@ function TextOverlayEditor({
     return () => observer.disconnect();
   }, [hasStyleBar]);
 
+  const [getLayout] = useState(createTextOverlayLayouts);
+
   const surfaceStyle = useMemo<CSSProperties>(() => ({
     position: 'relative',
     width: surfaceSize.width,
@@ -324,7 +327,7 @@ function TextOverlayEditor({
           const typing = selected && typingId === overlayClip.overlayId;
           const fontSizePx = getOverlayFontSize(overlayClip) * video.height;
           const widthPx = overlayClip.box.width * video.width;
-          const layout = layoutTextOverlay({ text: overlayClip.text, widthPx, fontSizePx, style: overlayClip });
+          const layout = getLayout(overlayClip.overlayId, { text: overlayClip.text, widthPx, fontSizePx, style: overlayClip });
           const height = layout.heightPx * previewScale;
           const scaledTextStyle: CSSProperties = {
             ...getPreviewTextStyle(overlayClip, fontSizePx),
@@ -416,7 +419,7 @@ function TextOverlayEditor({
           // Under the text, or over it when there's no room below; within the preview at the sides.
           const boxLeft = styleBarClip.box.x * surfaceSize.width;
           const boxTop = styleBarClip.box.y * surfaceSize.height;
-          const boxHeight = layoutTextOverlay({ text: styleBarClip.text, widthPx: styleBarClip.box.width * video.width, fontSizePx: getOverlayFontSize(styleBarClip) * video.height, style: styleBarClip }).heightPx * previewScale;
+          const boxHeight = getLayout(styleBarClip.overlayId, { text: styleBarClip.text, widthPx: styleBarClip.box.width * video.width, fontSizePx: getOverlayFontSize(styleBarClip) * video.height, style: styleBarClip }).heightPx * previewScale;
           const barWidth = styleBarSize.width || 420;
           const barHeight = styleBarSize.height || 40;
           const spare = (wrapperSize.width - surfaceSize.width) / 2;

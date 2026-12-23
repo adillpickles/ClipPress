@@ -1,10 +1,32 @@
-import { createContext, isValidElement, useContext } from 'react';
+import { createContext, isValidElement, useContext, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 
-/** What the Settings search box holds: rows that don't match it hide (an empty query shows everything). */
-export const SettingsSearchContext = createContext('');
+import { createValueStore } from '../valueStore';
+import type { ValueStore } from '../valueStore';
 
-export const useSettingsSearch = () => useContext(SettingsSearchContext);
+/** What the Settings search box holds: rows that don't match it hide (an empty query shows everything). */
+export type SettingsSearch = Pick<ValueStore<string>, 'get' | 'subscribe'>;
+
+/** Always the same one while a search is on, so a letter typed draws nothing by itself (see useSettingsSearch). */
+export const SettingsSearchContext = createContext<SettingsSearch>(createValueStore(''));
+
+/**
+ * Something worked out from the search, for what shows it: drawn again only when that changes, not for every letter.
+ * It has to be a primitive.
+ */
+export function useSettingsSearch<T extends string | number | boolean>(select: (query: string) => T) {
+  const search = useContext(SettingsSearchContext);
+  return useSyncExternalStore(search.subscribe, () => select(search.get()));
+}
+
+/** Two searches as one (the Shortcuts tab's own inside the settings'): both have to match. */
+export const combineSearches = (a: SettingsSearch, b: SettingsSearch): SettingsSearch => ({
+  get: () => [a.get(), b.get()].filter(Boolean).join(' '),
+  subscribe: (listener) => {
+    const leave = [a.subscribe(listener), b.subscribe(listener)];
+    return () => leave.forEach((fn) => fn());
+  },
+});
 
 /** The heading of the group a setting sits under ("Snapshots"), which finds it too. */
 export const SettingsGroupContext = createContext<string | undefined>(undefined);

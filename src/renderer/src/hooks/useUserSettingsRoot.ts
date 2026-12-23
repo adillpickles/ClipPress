@@ -11,6 +11,7 @@ import isDev from '../isDev';
 import lazyRemote from '../lazyRemote';
 import mainApi from '../mainApi';
 import { startSettings } from '../startSettings';
+import { createValueStore } from '../valueStore';
 import { mySpring, emitter as animationsEmitter } from '../animations';
 
 const configStore = lazyRemote(() => window.require('@electron/remote').require('./index.js').configStore);
@@ -86,17 +87,29 @@ export default function useUserSettingsRoot() {
   useEffect(() => safeSetConfig({ enableImportChapters }), [enableImportChapters]);
   const [enableAskForFileOpenAction, setEnableAskForFileOpenAction] = useState(safeGetConfigInitial('enableAskForFileOpenAction'));
   useEffect(() => safeSetConfig({ enableAskForFileOpenAction }), [enableAskForFileOpenAction]);
-  const [playbackVolume, setPlaybackVolume] = useState(safeGetConfigInitial('playbackVolume'));
+  // Not React state: dragging its slider changes it at every step, and only the player and the volume control need it.
+  const [playbackVolume] = useState(() => createValueStore(safeGetConfigInitial('playbackVolume')()));
+  const setPlaybackVolume = useCallback((volume: number | ((current: number) => number)) => {
+    playbackVolume.set(typeof volume === 'function' ? volume(playbackVolume.get()) : volume);
+  }, [playbackVolume]);
   // Saved once it stops changing: a save rewrites the whole settings file in a synchronous call (~30 ms), and the
   // volume changes many times a second while a key is held or the slider dragged.
-  const savedPlaybackVolumeRef = useRef(playbackVolume);
   useEffect(() => {
-    if (playbackVolume === savedPlaybackVolumeRef.current) return undefined;
-    const timer = setTimeout(() => {
-      savedPlaybackVolumeRef.current = playbackVolume;
-      safeSetConfig({ playbackVolume });
-    }, 400);
-    return () => clearTimeout(timer);
+    let saved = playbackVolume.get();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = playbackVolume.subscribe(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const volume = playbackVolume.get();
+        if (volume === saved) return;
+        saved = volume;
+        safeSetConfig({ playbackVolume: volume });
+      }, 400);
+    });
+    return () => {
+      unsubscribe();
+      clearTimeout(timer);
+    };
   }, [playbackVolume]);
   const [autoSaveProjectFile, setAutoSaveProjectFile] = useState(safeGetConfigInitial('autoSaveProjectFile'));
   useEffect(() => safeSetConfig({ autoSaveProjectFile }), [autoSaveProjectFile]);
@@ -775,10 +788,9 @@ export default function useUserSettingsRoot() {
     setSizeLimitCutFileTemplate,
     setSizeLimitCutMergedFileTemplate,
     setQuickExportPresets,
-  }), [settings, springAnimation, customOutDir, setCustomOutDir, resetShortcuts, resetAllSettings, toggleDarkMode, prefersReducedMotion, recentFiles, shelfExports, shelfOrder, clipsFolder]);
+  }), [settings, springAnimation, customOutDir, setCustomOutDir, resetShortcuts, resetAllSettings, toggleDarkMode, prefersReducedMotion, recentFiles, shelfExports, shelfOrder, clipsFolder, setPlaybackVolume]);
 
-  // The preview volume beside the rest, not in `settings`: dragging its slider changes it at every step, and every
-  // component that reads the settings would draw again with it. Only the player and the volume control need it.
+  // The preview volume (a store) beside the rest, not in `settings`, which every component that reads them draws again with.
   return { root, playbackVolume };
 }
 

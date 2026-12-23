@@ -4,9 +4,8 @@ import { FiX } from 'react-icons/fi';
 
 import type { RecentFile } from '../../../common/types';
 import { getProjectLookupPaths, getProjectStoreEnv } from '../projectStore';
-import { shelfThumbnailKey } from '../shelf';
 import type { ShelfFile } from '../shelf';
-import type { ShelfThumbnail } from '../shelfThumbnails';
+import type { ThumbnailStore } from '../hooks/useThumbnailStore';
 import { ShelfThumb } from './Shelf';
 import formatRelativeTime from '../util/relativeTime';
 import styles from './RecentFiles.module.css';
@@ -34,20 +33,6 @@ async function statFile(path: string): Promise<{ size: number, mtimeMs: number }
 /** `file`: the recording as the clip lists know it (its picture's key), while it's there. */
 interface FileState { missing: boolean, edited: boolean, file?: ShelfFile | undefined }
 
-/** A row's picture from the app's one store (useThumbnailStore), asked for when the row shows. */
-function RecentThumb({ file, thumbnails, requestThumbnail }: {
-  file: ShelfFile | undefined,
-  thumbnails: ReadonlyMap<string, ShelfThumbnail>,
-  requestThumbnail: (forFile: ShelfFile) => void,
-}) {
-  // A recording that's gone has no picture to make: the film icon.
-  const thumbnail = file != null ? thumbnails.get(shelfThumbnailKey(file)) : null;
-  useEffect(() => {
-    if (file != null && thumbnail === undefined) requestThumbnail(file);
-  }, [file, requestThumbnail, thumbnail]);
-  return <ShelfThumb thumbnail={thumbnail} />;
-}
-
 function useRelativeTime() {
   const { t, i18n } = useTranslation();
   return useMemo(() => {
@@ -66,13 +51,12 @@ function displayName(path: string) {
  * Recordings opened lately, on the welcome screen. Marks the ones with saved edits (in ClipPress's folder, next to
  * them or in the export folder), so it is easy to pick up where you left off (#64).
  */
-function RecentFiles({ files, customOutDir, wasExported, thumbnails, requestThumbnail, onOpen, onRemove, onForget, onClear }: {
+function RecentFiles({ files, customOutDir, wasExported, thumbnails, onOpen, onRemove, onForget, onClear }: {
   files: RecentFile[],
   customOutDir: string | undefined,
   /** ClipPress exported this recording (the shelf's export list). */
   wasExported: (path: string) => boolean,
-  thumbnails: ReadonlyMap<string, ShelfThumbnail>,
-  requestThumbnail: (file: ShelfFile) => void,
+  thumbnails: ThumbnailStore,
   onOpen: (path: string) => void,
   onRemove: (path: string) => void,
   /** Recordings gone with nothing left to come back for: they leave the list rather than show as Missing. */
@@ -138,7 +122,7 @@ function RecentFiles({ files, customOutDir, wasExported, thumbnails, requestThum
                 // The path only when the name or folder is cut short; a missing one always says what's wrong.
                 data-tip-if-cut={missing ? undefined : ''}
               >
-                <RecentThumb file={state?.file} thumbnails={thumbnails} requestThumbnail={requestThumbnail} />
+                <ShelfThumb file={state?.file} thumbnails={thumbnails} />
                 <span className={styles['text']}>
                   <span className={styles['name']} data-cuttable="">{displayName(path)}</span>
                   <span className={styles['meta']} data-cuttable="">
