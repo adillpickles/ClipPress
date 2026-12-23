@@ -83,6 +83,9 @@ light values inside the dark theme.
   --cp-accent-hover: var(--accent-10);
   --cp-accent-text: var(--accent-11);
   --cp-accent-soft: color-mix(in srgb, var(--accent-9) 16%, transparent);
+  /* A switched-on control pointed at. */
+  --cp-accent-soft-hover: color-mix(in srgb, var(--accent-9) 26%, transparent);
+  --cp-accent-text-hover: var(--accent-11);
 
   /* Sliders: Chromium gives them a black track in the light theme when their colour is under 3:1 on the pale one, so light
      has a slightly deeper one (below). */
